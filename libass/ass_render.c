@@ -697,6 +697,33 @@ static inline size_t bitmap_size(const Bitmap *bm)
     return bm->stride * bm->h;
 }
 
+// Allocate a zeroed bitmap covering rect with additional padding on each side
+static bool alloc_combined_bitmap(ASS_Renderer *render_priv, Bitmap *bm,
+                                  const ASS_Rect *rect, int padding)
+{
+    if (!ass_alloc_bitmap(&render_priv->engine, bm,
+                          rect->x_max - rect->x_min + 2 * padding,
+                          rect->y_max - rect->y_min + 2 * padding, true))
+        return false;
+    bm->left = rect->x_min - padding;
+    bm->top  = rect->y_min - padding;
+    return true;
+}
+
+// Add src to dst, which has to be large enough to contain src placed at pos
+static void combine_bitmap(ASS_Renderer *render_priv, Bitmap *dst,
+                           const Bitmap *src, ASS_Vector pos)
+{
+    int x = pos.x + src->left - dst->left;
+    int y = pos.y + src->top  - dst->top;
+    assert(x >= 0 && x + src->w <= dst->w);
+    assert(y >= 0 && y + src->h <= dst->h);
+    unsigned char *buf = dst->buffer + y * dst->stride + x;
+    render_priv->engine.add_bitmaps(buf, dst->stride,
+                                    src->buffer, src->stride,
+                                    src->w, src->h);
+}
+
 /**
  * Iterate through a list of bitmaps and blend with clip vector, if
  * applicable. The blended bitmaps are added to a free list which is freed
@@ -2640,7 +2667,6 @@ int ass_be_padding(int be)
     return 5;
 }
 
-
 size_t ass_composite_construct(void *key, void *value, void *priv)
 {
     RenderContext *state = priv;
@@ -2674,50 +2700,22 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
         v->bm.left += last->pos.x;
         v->bm.top  += last->pos.y;
-    } else if (n_bm && ass_alloc_bitmap(&render_priv->engine, &v->bm,
-                                        rect.x_max - rect.x_min + 2 * bord,
-                                        rect.y_max - rect.y_min + 2 * bord,
-                                        true)) {
-        Bitmap *dst = &v->bm;
-        dst->left = rect.x_min - bord;
-        dst->top  = rect.y_min - bord;
+    } else if (n_bm && alloc_combined_bitmap(render_priv, &v->bm, &rect, bord)) {
         for (int i = 0; i < k->bitmap_count; i++) {
-            Bitmap *src = k->bitmaps[i].bm;
-            if (!src)
-                continue;
-            int x = k->bitmaps[i].pos.x + src->left - dst->left;
-            int y = k->bitmaps[i].pos.y + src->top  - dst->top;
-            assert(x >= 0 && x + src->w <= dst->w);
-            assert(y >= 0 && y + src->h <= dst->h);
-            unsigned char *buf = dst->buffer + y * dst->stride + x;
-            render_priv->engine.add_bitmaps(buf, dst->stride,
-                                            src->buffer, src->stride,
-                                            src->w, src->h);
+            BitmapRef *ref = &k->bitmaps[i];
+            if (ref->bm)
+                combine_bitmap(render_priv, &v->bm, ref->bm, ref->pos);
         }
     }
     if (!bord && n_bm_o == 1) {
         ass_copy_bitmap(&render_priv->engine, &v->bm_o, last_o->bm_o);
         v->bm_o.left += last_o->pos_o.x;
         v->bm_o.top  += last_o->pos_o.y;
-    } else if (n_bm_o && ass_alloc_bitmap(&render_priv->engine, &v->bm_o,
-                                          rect_o.x_max - rect_o.x_min + 2 * bord,
-                                          rect_o.y_max - rect_o.y_min + 2 * bord,
-                                          true)) {
-        Bitmap *dst = &v->bm_o;
-        dst->left = rect_o.x_min - bord;
-        dst->top  = rect_o.y_min - bord;
+    } else if (n_bm_o && alloc_combined_bitmap(render_priv, &v->bm_o, &rect_o, bord)) {
         for (int i = 0; i < k->bitmap_count; i++) {
-            Bitmap *src = k->bitmaps[i].bm_o;
-            if (!src)
-                continue;
-            int x = k->bitmaps[i].pos_o.x + src->left - dst->left;
-            int y = k->bitmaps[i].pos_o.y + src->top  - dst->top;
-            assert(x >= 0 && x + src->w <= dst->w);
-            assert(y >= 0 && y + src->h <= dst->h);
-            unsigned char *buf = dst->buffer + y * dst->stride + x;
-            render_priv->engine.add_bitmaps(buf, dst->stride,
-                                            src->buffer, src->stride,
-                                            src->w, src->h);
+            BitmapRef *ref = &k->bitmaps[i];
+            if (ref->bm_o)
+                combine_bitmap(render_priv, &v->bm_o, ref->bm_o, ref->pos_o);
         }
     }
 
