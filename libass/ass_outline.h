@@ -83,12 +83,12 @@ typedef struct {
     char *segments;
 } ASS_Outline;
 
-// Solid-coloured part of an outline.
+// Single-colored part of an outline.
 // Layers are stored one after another, from bottom to top.
 typedef struct {
     size_t n_points, n_segments;    // length of the layer's part
     uint32_t color;                 // RGBA like in ASS_Image
-    bool foreground;                // use the text's colour, but keep alpha
+    bool foreground;                // use the text's color instead
 } ColorLayer;
 
 // outline point coordinates should always be in [-OUTLINE_MAX, +OUTLINE_MAX] range
@@ -104,6 +104,7 @@ static inline bool vec_in_range(ASS_Vector pt, int32_t lim)
 void ass_outline_clear(ASS_Outline *outline);
 bool ass_outline_alloc(ASS_Outline *outline, size_t n_points, size_t n_segments);
 void ass_outline_free(ASS_Outline *outline);
+bool ass_outline_append(ASS_Outline *outline, const ASS_Outline *source);
 
 // expects preallocated outline and works inplace
 bool ass_outline_convert(ASS_Outline *outline, const FT_Outline *source);

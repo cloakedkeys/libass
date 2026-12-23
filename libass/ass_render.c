@@ -1301,25 +1301,22 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
         {
             GlyphHashKey *k = &outline_key->u.glyph;
             ass_face_set_size(k->font->faces[k->face_index], k->size);
-            if (!ass_font_get_glyph(k->font, k->face_index, k->glyph_index,
-                                    render_priv->settings.hinting))
-                return 1;
-            if (!ass_get_glyph_outline(&v->outline[0], &v->advance,
-                                       k->font->faces[k->face_index],
-                                       k->flags))
-                return 1;
 #ifdef USE_COLOR_GLYPHS
-            if (k->flags & GLYPH_COLOR) {
-                ASS_Outline outline;
-                v->n_layers = ass_font_get_color_glyph(k->font, k->face_index,
-                                                       k->glyph_index, k->flags,
-                                                       &outline, &v->layers);
-                if (v->n_layers) {
-                    ass_outline_free(&v->outline[0]);
-                    v->outline[0] = outline;
-                }
-            }
+            if (k->flags & GLYPH_COLOR)
+                v->n_layers =
+                    ass_font_get_color_glyph(k->font, k->face_index, k->glyph_index,
+                                             render_priv->settings.hinting, k->flags,
+                                             &v->outline[0], &v->advance, &v->layers);
 #endif
+            if (!v->n_layers) {
+                if (!ass_font_get_glyph(k->font, k->face_index, k->glyph_index,
+                                        render_priv->settings.hinting))
+                    return 1;
+                if (!ass_get_glyph_outline(&v->outline[0], &v->advance,
+                                           k->font->faces[k->face_index],
+                                           k->flags))
+                    return 1;
+            }
             ass_font_get_asc_desc(k->font, k->face_index,
                                   &v->asc, &v->desc);
             break;

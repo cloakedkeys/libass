@@ -76,6 +76,36 @@ void ass_outline_free(ASS_Outline *outline)
     ass_outline_clear(outline);
 }
 
+/*
+ * \brief Append all contours of source, enlarging outline as needed
+ */
+bool ass_outline_append(ASS_Outline *outline, const ASS_Outline *source)
+{
+    if (!source->n_points)
+        return true;
+
+    size_t n_points   = outline->n_points   + source->n_points;
+    size_t n_segments = outline->n_segments + source->n_segments;
+    if (n_points > outline->max_points) {
+        if (!ASS_REALLOC_ARRAY(outline->points, n_points))
+            return false;
+        outline->max_points = n_points;
+    }
+    if (n_segments > outline->max_segments) {
+        if (!ASS_REALLOC_ARRAY(outline->segments, n_segments))
+            return false;
+        outline->max_segments = n_segments;
+    }
+
+    memcpy(outline->points + outline->n_points, source->points,
+           source->n_points * sizeof(*source->points));
+    memcpy(outline->segments + outline->n_segments, source->segments,
+           source->n_segments);
+    outline->n_points   = n_points;
+    outline->n_segments = n_segments;
+    return true;
+}
+
 
 static bool valid_point(const FT_Vector *pt)
 {

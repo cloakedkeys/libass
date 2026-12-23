@@ -30,6 +30,11 @@ typedef struct ass_shaper ASS_Shaper;
 #define USE_FRIBIDI_EX_API
 #endif
 
+// hb_ot_color_*
+#if HB_VERSION_ATLEAST(2, 1, 0)
+#define USE_COLOR_GLYPHS
+#endif
+
 void ass_shaper_info(ASS_Library *lib);
 ASS_Shaper *ass_shaper_new(Cache *metrics_cache, Cache *face_size_metrics_cache);
 void ass_shaper_free(ASS_Shaper *shaper);

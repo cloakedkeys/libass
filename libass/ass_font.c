@@ -776,12 +776,8 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
     return 1;
 }
 
-/**
- * \brief Get a glyph
- * \param ch character code
- **/
-bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
-                        ASS_Hinting hinting)
+static bool load_glyph(ASS_Font *font, int face_index, int index,
+                       ASS_Hinting hinting, bool allow_bold)
 {
     FT_Int32 flags = FT_LOAD_NO_BITMAP | FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH
             | FT_LOAD_IGNORE_TRANSFORM;
@@ -810,10 +806,20 @@ bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
     FT_Long style_flags = ass_face_get_style_flags(face);
     if (!(style_flags & FT_STYLE_FLAG_ITALIC) && (font->desc.italic > 55))
         ass_glyph_italicize(face);
-    if (!(style_flags & FT_STYLE_FLAG_BOLD) &&
+    if (allow_bold && !(style_flags & FT_STYLE_FLAG_BOLD) &&
         font->desc.bold > ass_face_get_weight(face) + 150)
         ass_glyph_embolden(face->glyph);
     return true;
+}
+
+/**
+ * \brief Get a glyph
+ * \param ch character code
+ **/
+bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
+                        ASS_Hinting hinting)
+{
+    return load_glyph(font, face_index, index, hinting, true);
 }
 
 /**
@@ -906,7 +912,9 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
 
     if (!n_lines)
         return true;
-    FT_Orientation dir = FT_Outline_Get_Orientation(source);
+    // all layers of color glyphs use the same orientation, see load_layer()
+    FT_Orientation dir = flags & DECO_ONLY ? FT_ORIENTATION_TRUETYPE :
+        FT_Outline_Get_Orientation(source);
     int iy = (dir == FT_ORIENTATION_TRUETYPE ? 0 : 1);
     for (int i = 0; i < n_lines; i++)
         ass_outline_add_rect(outline, 0, line_y[i][iy], adv, line_y[i][iy ^ 1]);
@@ -923,58 +931,49 @@ static bool append_layer(ASS_Outline *dst, ASS_Outline *src, ColorLayer *layer)
 {
     layer->n_points   = src->n_points;
     layer->n_segments = src->n_segments;
-    if (!src->n_points)
-        return true;
-
-    // converted outlines are always small enough to never overflow here
-    size_t n_points   = dst->n_points   + src->n_points;
-    size_t n_segments = dst->n_segments + src->n_segments;
-    if (n_points > dst->max_points) {
-        size_t new_size = 2 * n_points;
-        if (!ASS_REALLOC_ARRAY(dst->points, new_size))
-            return false;
-        dst->max_points = new_size;
-    }
-    if (n_segments > dst->max_segments) {
-        size_t new_size = 2 * n_segments;
-        if (!ASS_REALLOC_ARRAY(dst->segments, new_size))
-            return false;
-        dst->max_segments = new_size;
-    }
-    memcpy(dst->points + dst->n_points, src->points,
-           src->n_points * sizeof(*src->points));
-    memcpy(dst->segments + dst->n_segments, src->segments, src->n_segments);
-    dst->n_points   = n_points;
-    dst->n_segments = n_segments;
-    return true;
-}
-
-static bool load_layer(ASS_Font *font, int face_index, int index,
-                       unsigned flags, ASS_Outline *outline, ColorLayer *layer)
-{
-    // Independently hinted layers would no longer fit together
-    if (!ass_font_get_glyph(font, face_index, index, ASS_HINTING_NONE))
-        return false;
-
-    int32_t advance;
-    ASS_Outline ol;
-    if (!ass_get_glyph_outline(&ol, &advance, font->faces[face_index], flags))
-        return false;
-    bool res = append_layer(outline, &ol, layer);
-    ass_outline_free(&ol);
+    bool res = ass_outline_append(dst, src);
+    ass_outline_free(src);
     return res;
 }
 
+static bool load_layer(ASS_Font *font, int face_index, int index,
+                       unsigned flags, FT_Pos vert_advance,
+                       ASS_Outline *outline, ColorLayer *layer)
+{
+    // Layers wouldn't fit together anymore after being hinted independently,
+    // and emboldening would make them cover each other
+    if (!load_glyph(font, face_index, index, ASS_HINTING_NONE, false))
+        return false;
+
+    // The stroker sees all layers at once,
+    // so opposite orientations would cancel each other out where they overlap
+    FT_GlyphSlot slot = font->faces[face_index]->glyph;
+    if (FT_Outline_Get_Orientation(&slot->outline) == FT_ORIENTATION_POSTSCRIPT)
+        FT_Outline_Reverse(&slot->outline);
+
+    // DECO_ROTATE has to move all layers by the same distance
+    slot->metrics.vertAdvance = vert_advance;
+
+    int32_t advance;
+    ASS_Outline ol;
+    return ass_get_glyph_outline(&ol, &advance, font->faces[face_index],
+                                 flags & DECO_ROTATE) &&
+        append_layer(outline, &ol, layer);
+}
+
 /**
- * \brief Get a glyph with inherent colours (COLR version 0)
+ * \brief Get a glyph with inherent colors (COLR version 0)
+ * \param hinting only affects advance and decorations
  * \param flags decoration flags
  * \param outline out: outlines of all layers, from bottom to top
- * \param layers out: colours of the layers and their extents within outline
- * \return number of layers, 0 if this isn't a (valid) colour glyph
+ * \param advance out: same as for ass_get_glyph_outline
+ * \param layers out: colors of the layers and their extents within outline
+ * \return number of layers, 0 if this isn't a (valid) color glyph
  * The face size must already have been set.
  */
 size_t ass_font_get_color_glyph(ASS_Font *font, int face_index, int index,
-                                unsigned flags, ASS_Outline *outline,
+                                ASS_Hinting hinting, unsigned flags,
+                                ASS_Outline *outline, int32_t *advance,
                                 ColorLayer **layers)
 {
     hb_face_t *hb_face = hb_font_get_face(font->hb_fonts[face_index]);
@@ -984,9 +983,17 @@ size_t ass_font_get_color_glyph(ASS_Font *font, int face_index, int index,
         return 0;
     if (n_layers > MAX_COLOR_LAYERS) {
         ass_msg(font->library, MSGL_WARN,
-                "Too many colour layers in glyph, index %d", index);
+                "Too many color layers in glyph, index %d", index);
         return 0;
     }
+
+    // Metrics and decorations are those of the base glyph
+    ASS_Outline deco;
+    FT_Face face = font->faces[face_index];
+    if (!load_glyph(font, face_index, index, hinting, false) ||
+            !ass_get_glyph_outline(&deco, advance, face, flags | DECO_ONLY))
+        return 0;
+    FT_Pos vert_advance = face->glyph->metrics.vertAdvance;
 
     ass_outline_clear(outline);
     hb_ot_color_layer_t *hb_layers = calloc(n_layers, sizeof(*hb_layers));
@@ -1009,21 +1016,23 @@ size_t ass_font_get_color_glyph(ASS_Font *font, int face_index, int index,
                                            &n_colors, &color);
             if (!n_colors)
                 goto fail;
+            // Leave invisible layers empty, they shouldn't have borders either
+            if (!hb_color_get_alpha(color))
+                continue;
             out[i].color = (uint32_t) hb_color_get_red(color) << 24 |
                            (uint32_t) hb_color_get_green(color) << 16 |
                            (uint32_t) hb_color_get_blue(color) << 8 |
                            (255 - hb_color_get_alpha(color));
         }
-        if (!load_layer(font, face_index, hb_layers[i].glyph,
-                        flags & DECO_ROTATE, outline, &out[i]))
+        if (!load_layer(font, face_index, hb_layers[i].glyph, flags,
+                        vert_advance, outline, &out[i]))
             goto fail;
     }
 
     // Underline and strikethrough are part of the text rather than the glyph
-    if (flags & (DECO_UNDERLINE | DECO_STRIKETHROUGH)) {
+    if (deco.n_points) {
         out[n_layers].foreground = true;
-        if (!load_layer(font, face_index, index, flags | DECO_ONLY,
-                        outline, &out[n_layers]))
+        if (!append_layer(outline, &deco, &out[n_layers]))
             goto fail;
         n_layers++;
     }
@@ -1034,8 +1043,9 @@ size_t ass_font_get_color_glyph(ASS_Font *font, int face_index, int index,
 
 fail:
     ass_msg(font->library, MSGL_WARN,
-            "Error loading colour glyph, index %d", index);
+            "Error loading color glyph, index %d", index);
     ass_outline_free(outline);
+    ass_outline_free(&deco);
     free(hb_layers);
     free(out);
     return 0;
