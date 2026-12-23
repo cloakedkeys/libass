@@ -1,0 +1,21 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 400
+PlayResY: 300
+ScaledBorderAndShadow: yes
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,libass Color Test,60,&H00FFFFFF,&H8000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,5)}ACA{\u1\s1}C
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,5)\1a&H80&\1c&H00FF00&}ACAC
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,75)\blur4}ACAC
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,75)\bord3\shad4}ACAC
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(20,155)\frx45\fry-40\frz15\bord2}ACA
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,150)\be2\kf200}ACAC
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,220)\fad(1000,0)\fsp-25}CCACC
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,220)\clip(m 210 220 l 390 230 330 290 220 280)}ACAC

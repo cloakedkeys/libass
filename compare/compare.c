@@ -536,7 +536,7 @@ static bool process_input(ItemList *list, const char *path, ASS_Library *lib)
 
 
 enum {
-    OUTPUT, SCALE, LEVEL, INPUT
+    OUTPUT, SCALE, LEVEL, COLOR, INPUT
 };
 
 static int *parse_cmdline(int argc, char *argv[])
@@ -558,6 +558,11 @@ static int *parse_cmdline(int argc, char *argv[])
         case 'o':  index = OUTPUT;   break;
         case 's':  index = SCALE;    break;
         case 'p':  index = LEVEL;    break;
+        case 'c':
+            if (argv[i][2])
+                goto fail;
+            pos[COLOR] = i;
+            continue;
         default:   goto fail;
         }
         if (argv[i][2] || ++i >= argc || pos[index])
@@ -570,7 +575,7 @@ static int *parse_cmdline(int argc, char *argv[])
 fail:
     free(pos);
     const char *fmt =
-        "Usage: %s ([-i] <input-dir>)+ [-o <output-dir>] [-s <scale:1-8>[x<scale:1-8>]] [-p <pass-level:0-3>]\n"
+        "Usage: %s ([-i] <input-dir>)+ [-o <output-dir>] [-s <scale:1-8>[x<scale:1-8>]] [-p <pass-level:0-3>] [-c]\n"
         "\n"
         "Scale can be a single uniform scaling factor or a pair of independent horizontal and vertical factors. -s N is equivalent to -s NxN.\n";
     printf(fmt, argv[0] ? argv[0] : "compare");
@@ -680,8 +685,15 @@ int main(int argc, char *argv[])
             if (list.items[i].time >= 0) {
                 printf("Missing subtitle file '%.*s.ass'!\n", (int) len, name);
                 total++;
-            } else if (i + 1 < list.n_items && list.items[i + 1].time >= 0)
+            } else if (i + 1 < list.n_items && list.items[i + 1].time >= 0) {
                 track = load_track(lib, list.items[i].dir, prev);
+                if (track && pos[COLOR] &&
+                        ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1)) {
+                    printf("Colour glyphs are not supported by this build!\n");
+                    ass_free_track(track);
+                    track = NULL;
+                }
+            }
             continue;
         }
         if (list.items[i].time < 0) {
