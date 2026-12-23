@@ -42,6 +42,7 @@ void ass_free_bitmap(Bitmap *bm);
 
 struct render_context;
 
+ASS_Rect ass_bitmap_rect(const ASS_Rect *bbox);
 bool ass_outline_to_bitmap(struct render_context *state, Bitmap *bm,
                            ASS_Outline *outline1, ASS_Outline *outline2);
 

@@ -287,20 +287,20 @@ typedef enum {
     ASS_FEATURE_WRAP_UNICODE,
 
     /**
-     * Render glyphs which define their own colours, most notably emoji,
-     * in these colours instead of in a single one.
+     * Render glyphs which define their own colors, most notably emoji,
+     * in these colors instead of in a single one.
      * Only layered vector glyphs (COLR version 0) are supported.
      * This does not affect which font is used for a character.
      *
-     * Inherent colours replace the RGB part of PrimaryColour and
+     * Inherent colors replace the RGB part of PrimaryColour and
      * SecondaryColour, including any changes to those, e.g. by \1c.
      * Everything else applies as usual: in particular alpha and fades affect
      * the glyph as a whole, and outlines and shadows follow the glyph's shape
      * and use OutlineColour and BackColour.
      *
      * No change is required to how API users handle ASS_Image, but there can be
-     * several images of IMAGE_TYPE_CHARACTER per glyph. Their colours are
-     * to be treated like any other ASS colour, see ASS_YCbCrMatrix.
+     * several images of IMAGE_TYPE_CHARACTER per glyph. Their colors are
+     * to be treated like any other ASS color, see ASS_YCbCrMatrix.
      *
      * This is incompatible with VSFilter and disabled by default.
      *

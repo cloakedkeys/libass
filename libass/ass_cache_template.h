@@ -122,7 +122,6 @@ START(filter, filter_desc)
     GENERIC(int, be)
     GENERIC(int, blur_x)
     GENERIC(int, blur_y)
-    GENERIC(int, fill_alpha)  // only set if there are glyphs with inherent colours
     VECTOR(shadow)
 END(FilterDesc)
 
@@ -134,6 +133,13 @@ START(bitmap_ref, bitmap_ref_key)
     VECTOR(pos)
     VECTOR(pos_o)
 END(BitmapRef)
+
+// describes color planes prepared for being blended
+// composite is refed when inserted and unrefed when dropped
+START(fill, fill_hash_key)
+    GENERIC(CompositeHashValue *, composite)
+    GENERIC(int, alpha)
+END(FillHashKey)
 
 #undef START
 #undef GENERIC

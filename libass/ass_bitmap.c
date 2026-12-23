@@ -144,6 +144,21 @@ bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src)
     return true;
 }
 
+/**
+ * \brief Get the pixels needed for the bitmap of an outline
+ * \param bbox bounding box of the outline
+ */
+ASS_Rect ass_bitmap_rect(const ASS_Rect *bbox)
+{
+    // enlarge by 1/64th of pixel to bypass slow rasterizer path, add 1 pixel for shift_bitmap
+    return (ASS_Rect) {
+        .x_min = (bbox->x_min -   1) >> 6,
+        .y_min = (bbox->y_min -   1) >> 6,
+        .x_max = (bbox->x_max + 127) >> 6,
+        .y_max = (bbox->y_max + 127) >> 6,
+    };
+}
+
 bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
                            ASS_Outline *outline1, ASS_Outline *outline2)
 {
@@ -160,13 +175,9 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
     if (rst->bbox.x_min > rst->bbox.x_max || rst->bbox.y_min > rst->bbox.y_max)
         return false;
 
-    // enlarge by 1/64th of pixel to bypass slow rasterizer path, add 1 pixel for shift_bitmap
-    int32_t x_min = (rst->bbox.x_min -   1) >> 6;
-    int32_t y_min = (rst->bbox.y_min -   1) >> 6;
-    int32_t x_max = (rst->bbox.x_max + 127) >> 6;
-    int32_t y_max = (rst->bbox.y_max + 127) >> 6;
-    int32_t w = x_max - x_min;
-    int32_t h = y_max - y_min;
+    ASS_Rect rect = ass_bitmap_rect(&rst->bbox);
+    int32_t w = rect.x_max - rect.x_min;
+    int32_t h = rect.y_max - rect.y_min;
 
     int mask = (1 << render_priv->engine.tile_order) - 1;
 
@@ -181,11 +192,11 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
     int32_t tile_h = (h + mask) & ~mask;
     if (!ass_alloc_bitmap(&render_priv->engine, bm, tile_w, tile_h, false))
         return false;
-    bm->left = x_min;
-    bm->top  = y_min;
+    bm->left = rect.x_min;
+    bm->top  = rect.y_min;
 
     if (!ass_rasterizer_fill(&render_priv->engine, rst, bm->buffer,
-                             x_min, y_min, bm->stride, tile_h, bm->stride)) {
+                             bm->left, bm->top, bm->stride, tile_h, bm->stride)) {
         ass_msg(render_priv->library, MSGL_WARN, "Failed to rasterize glyph!\n");
         ass_free_bitmap(bm);
         return false;

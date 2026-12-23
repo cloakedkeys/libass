@@ -30,29 +30,36 @@ typedef uint64_t ass_hashcode;
 
 // cache values
 
-// Part of a bitmap that is covered by a single colour
+// Part of a bitmap that is covered by a single color
 typedef struct {
     uint32_t color;     // RGBA like in ASS_Image, but alpha is always 0
-    bool foreground;    // use the text colour instead
+    bool foreground;    // use the text color instead
     Bitmap bm;
 } ColorPlane;
 
 typedef struct {
-    Bitmap bm;
-    // Only present for glyphs with inherent colours.
-    // The planes always add up to bm.
+    Bitmap bm;          // shape of the glyph, regardless of any inherent alpha
+    // Only present for glyphs with inherent colors.
+    // The values of all planes add up to the opacity of a pixel.
     size_t n_planes;
     ColorPlane *planes;
+    bool translucent;   // has inherent alpha
 } BitmapHashValue;
 
 typedef struct {
     Bitmap bm, bm_o, bm_s;
-    // Only present if there are glyphs with inherent colours.
-    // To be used instead of bm; the planes give the correct result when blended
-    // in order with the text's opacity, see resolve_color_planes().
+    // Only present if there are glyphs with inherent colors, replaces bm then.
+    // As in BitmapHashValue the planes are additive,
+    // see FillHashValue for bitmaps that can be blended.
     size_t n_planes;
     ColorPlane *planes;
 } CompositeHashValue;
+
+// Color planes to be blended one after another, using a specific alpha
+typedef struct {
+    size_t n_planes;
+    ColorPlane *planes;
+} FillHashValue;
 
 typedef struct {
     bool valid;
@@ -60,7 +67,7 @@ typedef struct {
     ASS_Rect cbox;  // bounding box of all control points
     int advance;    // 26.6, advance distance to the next outline in line
     int asc, desc;  // ascender/descender
-    // Only present for glyphs with inherent colours,
+    // Only present for glyphs with inherent colors,
     // splits outline[0] into consecutive parts
     size_t n_layers;
     ColorLayer *layers;
@@ -138,5 +145,6 @@ Cache *ass_face_size_metrics_cache_create(void);
 Cache *ass_glyph_metrics_cache_create(void);
 Cache *ass_bitmap_cache_create(void);
 Cache *ass_composite_cache_create(void);
+Cache *ass_fill_cache_create(void);
 
 #endif                          /* LIBASS_CACHE_H */

@@ -45,6 +45,7 @@
 #define BITMAP_CACHE_MAX_SIZE (128 * MEGABYTE)
 #define COMPOSITE_CACHE_RATIO 2
 #define COMPOSITE_CACHE_MAX_SIZE (BITMAP_CACHE_MAX_SIZE / COMPOSITE_CACHE_RATIO)
+#define FILL_CACHE_RATIO 8  // relative to composite cache
 #define SCRATCH_BUFFER_MAX_SIZE (8 * MEGABYTE)
 
 #define PARSED_FADE (1<<0)
@@ -52,7 +53,7 @@
 
 typedef struct {
     ASS_Image result;
-    CompositeHashValue *source;
+    void *source;
     unsigned char *buffer;
     size_t ref_count;
 } ASS_ImagePriv;
@@ -115,9 +116,6 @@ typedef struct {
     int x, y;
     Bitmap *bm, *bm_o, *bm_s;   // glyphs, outline, shadow bitmaps
     CompositeHashValue *image;
-    // image for the part to the right of effect_timing;
-    // only set if it has colour planes and needs different ones than the left part
-    CompositeHashValue *image_right;
 } CombinedBitmapInfo;
 
 typedef struct {
@@ -307,6 +305,7 @@ typedef struct {
     Cache *outline_cache;
     Cache *bitmap_cache;
     Cache *composite_cache;
+    Cache *fill_cache;
     Cache *face_size_metrics_cache;
     Cache *metrics_cache;
     size_t glyph_max;

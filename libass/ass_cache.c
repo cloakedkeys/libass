@@ -190,6 +190,38 @@ const CacheDesc composite_cache_desc = {
 };
 
 
+// fill cache
+static bool fill_key_move(void *dst, void *src)
+{
+    FillHashKey *d = dst, *s = src;
+    if (d) {
+        *d = *s;
+        ass_cache_inc_ref(d->composite);
+    }
+    return true;
+}
+
+static void fill_destruct(void *key, void *value)
+{
+    FillHashValue *v = value;
+    FillHashKey *k = key;
+    ass_free_color_planes(v->planes, v->n_planes);
+    ass_cache_dec_ref(k->composite);
+}
+
+size_t ass_fill_construct(void *key, void *value, void *priv);
+
+const CacheDesc fill_cache_desc = {
+    .hash_func = fill_hash,
+    .compare_func = fill_compare,
+    .key_move_func = fill_key_move,
+    .construct_func = ass_fill_construct,
+    .destruct_func = fill_destruct,
+    .key_size = sizeof(FillHashKey),
+    .value_size = sizeof(FillHashValue)
+};
+
+
 // outline cache
 static ass_hashcode outline_hash(void *key, ass_hashcode hval)
 {
@@ -586,4 +618,9 @@ Cache *ass_bitmap_cache_create(void)
 Cache *ass_composite_cache_create(void)
 {
     return ass_cache_create(&composite_cache_desc);
+}
+
+Cache *ass_fill_cache_create(void)
+{
+    return ass_cache_create(&fill_cache_desc);
 }
