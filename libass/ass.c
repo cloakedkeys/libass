@@ -24,6 +24,7 @@
 #include <string.h>
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <inttypes.h>
@@ -1538,7 +1539,15 @@ char *ass_load_file(ASS_Library *library, const char *fname, FileNameSource hint
 
     ass_msg(library, MSGL_V, "File size: %ld", sz);
 
-    buf = sz < SIZE_MAX ? malloc(sz + 1) : NULL;
+    // ftell returns -1 on failure and, on some systems, LONG_MAX for directories
+    if (sz < 0 || sz == LONG_MAX) {
+        ass_msg(library, MSGL_INFO,
+                "ass_read_file(%s): invalid file size", fname);
+        fclose(fp);
+        return NULL;
+    }
+
+    buf = malloc((size_t) sz + 1);
     if (!buf) {
         fclose(fp);
         return NULL;
