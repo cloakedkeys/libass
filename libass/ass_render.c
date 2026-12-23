@@ -871,21 +871,34 @@ static ASS_Image **render_fill(RenderContext *state, CombinedBitmapInfo *info,
         if (alpha[side] == 0xFF)
             continue;
 
-        // a single plane is the same for all values
-        FillHashKey key = { info->image, info->image->n_planes > 1 ? alpha[side] : 0 };
-        FillHashValue *fill =
-            ass_cache_get(state->renderer->cache.fill_cache, &key, state);
-        if (!fill)
-            continue;
-        for (size_t i = 0; i < fill->n_planes; i++) {
-            ColorPlane *plane = &fill->planes[i];
+        // A single plane doesn't need any preparation.
+        // If running out of memory, draw everything with the text color instead.
+        const ColorPlane plain = { .foreground = true, .bm = *info->bm };
+        const ColorPlane *planes = &plain;
+        size_t n_planes = 1;
+        void *source = info->image;
+        if (info->image->n_planes == 1) {
+            planes = info->image->planes;
+        } else {
+            FillHashKey key = { info->image, alpha[side] };
+            FillHashValue *fill =
+                ass_cache_get(state->renderer->cache.fill_cache, &key, state);
+            if (fill && fill->n_planes) {
+                planes = fill->planes;
+                n_planes = fill->n_planes;
+                source = fill;
+            }
+        }
+        for (size_t i = 0; i < n_planes; i++) {
+            const ColorPlane *plane = &planes[i];
+            Bitmap bm = plane->bm;
             uint32_t c[2];
             for (int j = 0; j < 2; j++)
                 c[j] = n_sides == 2 && j != side ? 0xFF :
                     plane->foreground ? (j ? color2 : color) :
                     plane->color | alpha[side];
-            tail = render_glyph(state, &plane->bm, info->x, info->y, c[0], c[1],
-                                brk, tail, IMAGE_TYPE_CHARACTER, fill);
+            tail = render_glyph(state, &bm, info->x, info->y, c[0], c[1],
+                                brk, tail, IMAGE_TYPE_CHARACTER, source);
         }
     }
     return tail;
@@ -2923,18 +2936,36 @@ static void drop_color_planes(CompositeHashValue *v)
  * \param total sum of all planes, limits how much can still be added to a pixel
  * \param map indices of the planes in v to add each of the glyph's planes to
  */
-static void add_color_glyph(CompositeHashValue *v, Bitmap *total,
+static void add_color_glyph(ASS_Renderer *render_priv,
+                            CompositeHashValue *v, Bitmap *total,
                             const ColorPlane *planes, size_t n_planes, const size_t *map,
                             const Bitmap *bm, ASS_Vector pos, uint8_t *scratch)
 {
-    pos.x += bm->left;
-    pos.y += bm->top;
+    ASS_Vector origin = { pos.x + bm->left, pos.y + bm->top };
+
+    // Fast path, most glyphs don't overlap
+    bool overlap = false;
+    for (int32_t y = 0; y < bm->h && !overlap; y++) {
+        const uint8_t *s = bm->buffer + y * bm->stride;
+        const uint8_t *t = total->buffer + (origin.y + y - total->top) * total->stride +
+            (origin.x - total->left);
+        for (int32_t x = 0; x < bm->w; x++)
+            overlap |= s[x] && t[x];
+    }
+    if (!overlap) {
+        for (size_t i = 0; i < n_planes; i++) {
+            combine_bitmap(render_priv, &v->planes[map[i]].bm, &planes[i].bm, pos);
+            combine_bitmap(render_priv, total, &planes[i].bm, pos);
+        }
+        return;
+    }
+
     // What's left of the current row to be added: before and after hiding
     // the parts below other glyphs
     uint8_t *sum = scratch, *visible = scratch + bm->w;
     for (int32_t y = 0; y < bm->h; y++) {
-        uint8_t *t = total->buffer + (pos.y + y - total->top) * total->stride +
-            (pos.x - total->left);
+        uint8_t *t = total->buffer + (origin.y + y - total->top) * total->stride +
+            (origin.x - total->left);
         memset(sum, 0, bm->w);
         for (int pass = 0; pass < 2; pass++) {
             for (size_t i = 0; i < n_planes; i++) {
@@ -2951,8 +2982,8 @@ static void add_color_glyph(CompositeHashValue *v, Bitmap *total,
                 }
 
                 Bitmap *dst = &v->planes[map[i]].bm;
-                uint8_t *d = dst->buffer + (pos.y + y - dst->top) * dst->stride +
-                    (pos.x + left - dst->left);
+                uint8_t *d = dst->buffer + (origin.y + y - dst->top) * dst->stride +
+                    (origin.x + left - dst->left);
                 for (int32_t x = 0; x < src->w; x++) {
                     if (!s[x])
                         continue;
@@ -3039,7 +3070,7 @@ static bool combine_color_planes(RenderContext *state, const CompositeHashKey *k
         const ColorPlane *planes = ref->bm->n_planes ? ref->bm->planes : &plain;
         size_t n_planes = FFMAX(ref->bm->n_planes, 1);
         next -= n_planes;
-        add_color_glyph(v, total, planes, n_planes, next,
+        add_color_glyph(render_priv, v, total, planes, n_planes, next,
                         &ref->bm->bm, ref->pos, scratch);
     }
     res = true;
@@ -3069,6 +3100,10 @@ static ASS_Rect color_planes_rect(const ColorPlane *planes, size_t n_planes)
 static bool blur_color_planes(RenderContext *state, CompositeHashValue *v,
                               Bitmap *total, int be, double r2x, double r2y)
 {
+    // same condition as in ass_synth_blur
+    if (!be && r2x <= 0.001 && r2y <= 0.001)
+        return true;
+
     const BitmapEngine *engine = &state->renderer->engine;
     ass_synth_blur(engine, total, be, r2x, r2y, &state->scratch_buffer);
     for (size_t i = 0; i < v->n_planes; i++)
@@ -3145,8 +3180,10 @@ size_t ass_fill_construct(void *key, void *value, void *priv)
         goto end;
     uint32_t *transparency =
         ass_scratch_alloc(&state->scratch_buffer, w * h * sizeof(uint32_t));
+    if (!transparency)
+        goto end;
     v->planes = calloc(src->n_planes, sizeof(ColorPlane));
-    if (!transparency || !v->planes)
+    if (!v->planes)
         goto end;
     for (size_t i = 0; i < w * h; i++)
         transparency[i] = COVERAGE_ONE;
