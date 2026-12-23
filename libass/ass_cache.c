@@ -90,10 +90,19 @@ static bool bitmap_key_move(void *dst, void *src)
     return true;
 }
 
+void ass_free_color_planes(ColorPlane *planes, size_t n_planes)
+{
+    for (size_t i = 0; i < n_planes; i++)
+        ass_free_bitmap(&planes[i].bm);
+    free(planes);
+}
+
 static void bitmap_destruct(void *key, void *value)
 {
     BitmapHashKey *k = key;
-    ass_free_bitmap(value);
+    BitmapHashValue *v = value;
+    ass_free_bitmap(&v->bm);
+    ass_free_color_planes(v->planes, v->n_planes);
     ass_cache_dec_ref(k->outline);
 }
 
@@ -106,7 +115,7 @@ const CacheDesc bitmap_cache_desc = {
     .construct_func = ass_bitmap_construct,
     .destruct_func = bitmap_destruct,
     .key_size = sizeof(BitmapHashKey),
-    .value_size = sizeof(Bitmap)
+    .value_size = sizeof(BitmapHashValue)
 };
 
 
@@ -160,6 +169,7 @@ static void composite_destruct(void *key, void *value)
     ass_free_bitmap(&v->bm);
     ass_free_bitmap(&v->bm_o);
     ass_free_bitmap(&v->bm_s);
+    ass_free_color_planes(v->planes, v->n_planes);
     for (size_t i = 0; i < k->bitmap_count; i++) {
         ass_cache_dec_ref(k->bitmaps[i].bm);
         ass_cache_dec_ref(k->bitmaps[i].bm_o);
@@ -238,6 +248,7 @@ static void outline_destruct(void *key, void *value)
     OutlineHashKey *k = key;
     ass_outline_free(&v->outline[0]);
     ass_outline_free(&v->outline[1]);
+    free(v->layers);
     switch (k->type) {
     case OUTLINE_GLYPH:
         ass_cache_dec_ref(k->u.glyph.font);

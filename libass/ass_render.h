@@ -115,6 +115,9 @@ typedef struct {
     int x, y;
     Bitmap *bm, *bm_o, *bm_s;   // glyphs, outline, shadow bitmaps
     CompositeHashValue *image;
+    // image for the part to the right of effect_timing;
+    // only set if it has colour planes and needs different ones than the left part
+    CompositeHashValue *image_right;
 } CombinedBitmapInfo;
 
 typedef struct {
@@ -174,7 +177,7 @@ typedef struct glyph_info {
     int shape_run_id;
 
     ASS_Vector shift;
-    Bitmap *bm, *bm_o;
+    BitmapHashValue *bm, *bm_o;
 
     // next glyph in this cluster
     struct glyph_info *next;

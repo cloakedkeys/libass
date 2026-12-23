@@ -30,8 +30,28 @@ typedef uint64_t ass_hashcode;
 
 // cache values
 
+// Part of a bitmap that is covered by a single colour
+typedef struct {
+    uint32_t color;     // RGBA like in ASS_Image, but alpha is always 0
+    bool foreground;    // use the text colour instead
+    Bitmap bm;
+} ColorPlane;
+
+typedef struct {
+    Bitmap bm;
+    // Only present for glyphs with inherent colours.
+    // The planes always add up to bm.
+    size_t n_planes;
+    ColorPlane *planes;
+} BitmapHashValue;
+
 typedef struct {
     Bitmap bm, bm_o, bm_s;
+    // Only present if there are glyphs with inherent colours.
+    // To be used instead of bm; the planes give the correct result when blended
+    // in order with the text's opacity, see resolve_color_planes().
+    size_t n_planes;
+    ColorPlane *planes;
 } CompositeHashValue;
 
 typedef struct {
@@ -40,6 +60,10 @@ typedef struct {
     ASS_Rect cbox;  // bounding box of all control points
     int advance;    // 26.6, advance distance to the next outline in line
     int asc, desc;  // ascender/descender
+    // Only present for glyphs with inherent colours,
+    // splits outline[0] into consecutive parts
+    size_t n_layers;
+    ColorLayer *layers;
 } OutlineHashValue;
 
 // Create definitions for bitmap, outline and composite hash keys
@@ -97,6 +121,8 @@ typedef struct
     size_t key_size;
     size_t value_size;
 } CacheDesc;
+
+void ass_free_color_planes(ColorPlane *planes, size_t n_planes);
 
 Cache *ass_cache_create(const CacheDesc *desc);
 void *ass_cache_get(Cache *cache, void *key, void *priv);

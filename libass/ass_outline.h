@@ -83,6 +83,14 @@ typedef struct {
     char *segments;
 } ASS_Outline;
 
+// Solid-coloured part of an outline.
+// Layers are stored one after another, from bottom to top.
+typedef struct {
+    size_t n_points, n_segments;    // length of the layer's part
+    uint32_t color;                 // RGBA like in ASS_Image
+    bool foreground;                // use the text's colour, but keep alpha
+} ColorLayer;
+
 // outline point coordinates should always be in [-OUTLINE_MAX, +OUTLINE_MAX] range
 #define OUTLINE_MAX  (((int32_t) 1 << 28) - 1)
 // cubic spline splitting requires 8 * OUTLINE_MAX + 4 <= INT32_MAX

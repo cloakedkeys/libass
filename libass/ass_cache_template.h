@@ -95,7 +95,7 @@ START(glyph, glyph_hash_key)
     GENERIC(int, glyph_index)
     GENERIC(int, bold)
     GENERIC(int, italic)
-    GENERIC(unsigned, flags) // glyph decoration flags
+    GENERIC(unsigned, flags) // glyph decoration flags and GLYPH_COLOR
 END(GlyphHashKey)
 
 // describes an outline drawing
@@ -122,14 +122,15 @@ START(filter, filter_desc)
     GENERIC(int, be)
     GENERIC(int, blur_x)
     GENERIC(int, blur_y)
+    GENERIC(int, fill_alpha)  // only set if there are glyphs with inherent colours
     VECTOR(shadow)
 END(FilterDesc)
 
 // describes glyph bitmap reference
 // bm and bm_o are refed when inserted and unrefed when dropped
 START(bitmap_ref, bitmap_ref_key)
-    GENERIC(Bitmap *, bm)
-    GENERIC(Bitmap *, bm_o)
+    GENERIC(BitmapHashValue *, bm)
+    GENERIC(BitmapHashValue *, bm_o)
     VECTOR(pos)
     VECTOR(pos_o)
 END(BitmapRef)

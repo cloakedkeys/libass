@@ -37,6 +37,10 @@
 #include "ass_utils.h"
 #include "ass_shaper.h"
 
+#ifdef USE_COLOR_GLYPHS
+#include <hb-ot.h>
+#endif
+
 #if FREETYPE_MAJOR == 2 && FREETYPE_MINOR < 6
 // The lowercase name is still included (as a macro) but deprecated as of 2.6, so avoid using it if we can
 #define FT_SFNT_OS2 ft_sfnt_os2
@@ -870,17 +874,18 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
 
     assert(face->glyph->format == FT_GLYPH_FORMAT_OUTLINE);
     FT_Outline *source = &face->glyph->outline;
-    if (!source->n_points && !n_lines) {
+    size_t n_points = flags & DECO_ONLY ? 0 : source->n_points;
+    if (!n_points && !n_lines) {
         ass_outline_clear(outline);
         return true;
     }
 
-    size_t max_points = 2 * source->n_points + 4 * n_lines;
-    size_t max_segments = source->n_points + 4 * n_lines;
+    size_t max_points = 2 * n_points + 4 * n_lines;
+    size_t max_segments = n_points + 4 * n_lines;
     if (!ass_outline_alloc(outline, max_points, max_segments))
         return false;
 
-    if (!ass_outline_convert(outline, source))
+    if (n_points && !ass_outline_convert(outline, source))
         goto fail;
 
     if (flags & DECO_ROTATE) {
@@ -911,3 +916,129 @@ fail:
     ass_outline_free(outline);
     return false;
 }
+
+#ifdef USE_COLOR_GLYPHS
+
+static bool append_layer(ASS_Outline *dst, ASS_Outline *src, ColorLayer *layer)
+{
+    layer->n_points   = src->n_points;
+    layer->n_segments = src->n_segments;
+    if (!src->n_points)
+        return true;
+
+    // converted outlines are always small enough to never overflow here
+    size_t n_points   = dst->n_points   + src->n_points;
+    size_t n_segments = dst->n_segments + src->n_segments;
+    if (n_points > dst->max_points) {
+        size_t new_size = 2 * n_points;
+        if (!ASS_REALLOC_ARRAY(dst->points, new_size))
+            return false;
+        dst->max_points = new_size;
+    }
+    if (n_segments > dst->max_segments) {
+        size_t new_size = 2 * n_segments;
+        if (!ASS_REALLOC_ARRAY(dst->segments, new_size))
+            return false;
+        dst->max_segments = new_size;
+    }
+    memcpy(dst->points + dst->n_points, src->points,
+           src->n_points * sizeof(*src->points));
+    memcpy(dst->segments + dst->n_segments, src->segments, src->n_segments);
+    dst->n_points   = n_points;
+    dst->n_segments = n_segments;
+    return true;
+}
+
+static bool load_layer(ASS_Font *font, int face_index, int index,
+                       unsigned flags, ASS_Outline *outline, ColorLayer *layer)
+{
+    // Independently hinted layers would no longer fit together
+    if (!ass_font_get_glyph(font, face_index, index, ASS_HINTING_NONE))
+        return false;
+
+    int32_t advance;
+    ASS_Outline ol;
+    if (!ass_get_glyph_outline(&ol, &advance, font->faces[face_index], flags))
+        return false;
+    bool res = append_layer(outline, &ol, layer);
+    ass_outline_free(&ol);
+    return res;
+}
+
+/**
+ * \brief Get a glyph with inherent colours (COLR version 0)
+ * \param flags decoration flags
+ * \param outline out: outlines of all layers, from bottom to top
+ * \param layers out: colours of the layers and their extents within outline
+ * \return number of layers, 0 if this isn't a (valid) colour glyph
+ * The face size must already have been set.
+ */
+size_t ass_font_get_color_glyph(ASS_Font *font, int face_index, int index,
+                                unsigned flags, ASS_Outline *outline,
+                                ColorLayer **layers)
+{
+    hb_face_t *hb_face = hb_font_get_face(font->hb_fonts[face_index]);
+    unsigned n_layers =
+        hb_ot_color_glyph_get_layers(hb_face, index, 0, NULL, NULL);
+    if (!n_layers)
+        return 0;
+    if (n_layers > MAX_COLOR_LAYERS) {
+        ass_msg(font->library, MSGL_WARN,
+                "Too many colour layers in glyph, index %d", index);
+        return 0;
+    }
+
+    ass_outline_clear(outline);
+    hb_ot_color_layer_t *hb_layers = calloc(n_layers, sizeof(*hb_layers));
+    ColorLayer *out = calloc(n_layers + 1, sizeof(*out));
+    if (!hb_layers || !out)
+        goto fail;
+
+    unsigned count = n_layers;
+    hb_ot_color_glyph_get_layers(hb_face, index, 0, &count, hb_layers);
+    if (count != n_layers)
+        goto fail;
+
+    for (unsigned i = 0; i < n_layers; i++) {
+        if (hb_layers[i].color_index == 0xFFFF) {
+            out[i].foreground = true;
+        } else {
+            hb_color_t color;
+            unsigned n_colors = 1;
+            hb_ot_color_palette_get_colors(hb_face, 0, hb_layers[i].color_index,
+                                           &n_colors, &color);
+            if (!n_colors)
+                goto fail;
+            out[i].color = (uint32_t) hb_color_get_red(color) << 24 |
+                           (uint32_t) hb_color_get_green(color) << 16 |
+                           (uint32_t) hb_color_get_blue(color) << 8 |
+                           (255 - hb_color_get_alpha(color));
+        }
+        if (!load_layer(font, face_index, hb_layers[i].glyph,
+                        flags & DECO_ROTATE, outline, &out[i]))
+            goto fail;
+    }
+
+    // Underline and strikethrough are part of the text rather than the glyph
+    if (flags & (DECO_UNDERLINE | DECO_STRIKETHROUGH)) {
+        out[n_layers].foreground = true;
+        if (!load_layer(font, face_index, index, flags | DECO_ONLY,
+                        outline, &out[n_layers]))
+            goto fail;
+        n_layers++;
+    }
+
+    free(hb_layers);
+    *layers = out;
+    return n_layers;
+
+fail:
+    ass_msg(font->library, MSGL_WARN,
+            "Error loading colour glyph, index %d", index);
+    ass_outline_free(outline);
+    free(hb_layers);
+    free(out);
+    return 0;
+}
+
+#endif

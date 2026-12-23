@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <hb.h>
 
 typedef struct ass_font ASS_Font;
 
@@ -38,6 +39,16 @@ typedef struct ass_font ASS_Font;
 #define DECO_UNDERLINE     1
 #define DECO_STRIKETHROUGH 2
 #define DECO_ROTATE        4
+#define DECO_ONLY          8    // decorations without the glyph they belong to
+#define GLYPH_COLOR       16    // use the glyph's own colours, if it has any
+
+// hb_ot_color_*
+#if HB_VERSION_ATLEAST(2, 1, 0)
+#define USE_COLOR_GLYPHS
+#endif
+
+// Bounds the cost of a single glyph; known fonts stay well below 100
+#define MAX_COLOR_LAYERS 256
 
 struct ass_font {
     ASS_FontDesc desc;
@@ -66,6 +77,9 @@ void ass_font_clear(ASS_Font *font);
 
 bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
                            FT_Face face, unsigned flags);
+size_t ass_font_get_color_glyph(ASS_Font *font, int face_index, int index,
+                                unsigned flags, ASS_Outline *outline,
+                                ColorLayer **layers);
 
 FT_Face ass_face_open(ASS_Library *lib, FT_Library ftlib, const char *path,
                       const char *postscript_name, int index);
