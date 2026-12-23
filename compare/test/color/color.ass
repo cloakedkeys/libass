@@ -1,21 +1,37 @@
 [Script Info]
 ScriptType: v4.00+
-PlayResX: 400
-PlayResY: 300
+PlayResX: 600
+PlayResY: 480
 ScaledBorderAndShadow: yes
 WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,libass Color Test,60,&H00FFFFFF,&H8000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Default,libass Color Test,60,&H00A08000,&H8000A0FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,5)}ACA{\u1\s1}C
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,5)\1a&H80&\1c&H00FF00&}ACAC
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,75)\blur4}ACAC
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,75)\bord3\shad4}ACAC
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(20,155)\frx45\fry-40\frz15\bord2}ACA
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,150)\be2\kf200}ACAC
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,220)\fad(1000,0)\fsp-25}CCACC
-Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,220)\clip(m 210 220 l 390 230 330 290 220 280)}ACAC
+Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,basics: text color, decorations, synthetic styles, vertical layout
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,5)}ACD{\u1\s1}C
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,5)\b1\i1}ACD
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(410,5)\fn@libass Color Test}Ａ{\u1}Ｃ{\u0}Ｄ
+Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,opacity and overlapping glyphs, the last one is always on top
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,75)\1a&H80&\1c&H00FF00&}ACAD
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,75)\fad(1000,0)\fsp-25}DCADD
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(410,75)\fsp-25}DCADD
+Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,borders and shadows
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,150)\bord3\shad4}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,150)\bord3\shad4\1a&H80&}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(410,150)\shad4}ACDE
+Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,blur
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,225)\blur4}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,225)\be6}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(410,225)\bord3\blur2\1a&H80&}ACDE
+Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,karaoke
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(10,300)\be1\kf200}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,300)\k100}AC{\k100}DE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(410,300)\bord3\ko100}AC{\ko100}DE
+Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,3D and clipping
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(20,390)\frx45\fry-40\frz15\bord2}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(210,385)\clip(m 210 385 l 390 395 330 455 220 445)}ACDE
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(410,385)\kf200\iclip(m 430 385 l 590 415 530 425 420 425)}ACDE

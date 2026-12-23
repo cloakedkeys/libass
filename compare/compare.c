@@ -559,7 +559,7 @@ static int *parse_cmdline(int argc, char *argv[])
         case 's':  index = SCALE;    break;
         case 'p':  index = LEVEL;    break;
         case 'c':
-            if (argv[i][2])
+            if (argv[i][2] || pos[COLOR])
                 goto fail;
             pos[COLOR] = i;
             continue;
@@ -689,7 +689,7 @@ int main(int argc, char *argv[])
                 track = load_track(lib, list.items[i].dir, prev);
                 if (track && pos[COLOR] &&
                         ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1)) {
-                    printf("Colour glyphs are not supported by this build!\n");
+                    printf("Color glyphs are not supported by this build!\n");
                     ass_free_track(track);
                     track = NULL;
                 }

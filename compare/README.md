@@ -16,7 +16,8 @@ Test program command line:
   - 1: `GOOD` level or less required;
   - 2: `BAD` level or less required, default mode;
   - 3: `FAIL` level or less required, i. e. any difference accepted, error checking mode;
-* `-c` enables `ASS_FEATURE_COLOR_GLYPHS`, required for tests in `test/color`.
+* `-c` enables `ASS_FEATURE_COLOR_GLYPHS`, required for tests in `test/color`
+  (its font is created by `make_font.py`).
 
 An input directory consists of font files (`*.ttf`, `*.otf` and `*.pfb`), subtitle files (`*.ass`), and image files (`*.png`).
 All the fonts required for rendering should be present in the input directories as
