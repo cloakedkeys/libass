@@ -80,6 +80,9 @@ struct font_info {
 
     // unused if the provider has a check_postscript function
     bool is_postscript;
+
+    // consists of bitmaps with colors instead of outlines
+    bool is_color_bitmap;
 };
 
 struct font_selector {
@@ -261,8 +264,9 @@ get_font_info(FT_Library lib, FT_Face face, const char *fallback_family_name,
     char *fullnames[MAX_FULLNAME];
     char *families[MAX_FULLNAME];
 
-    // we're only interested in outlines
-    if (!(face->face_flags & FT_FACE_FLAG_SCALABLE))
+    // we're only interested in outlines and color bitmaps
+    info->is_color_bitmap = ass_face_has_color_bitmaps(face);
+    if (!(face->face_flags & FT_FACE_FLAG_SCALABLE) && !info->is_color_bitmap)
         return false;
 
     for (i = 0; i < num_names; i++) {
@@ -466,6 +470,7 @@ ass_font_provider_add_font(ASS_FontProvider *provider,
     info->n_fullname    = meta->n_fullname;
     info->n_family      = meta->n_family;
     info->is_postscript = meta->is_postscript;
+    info->is_color_bitmap = meta->is_color_bitmap;
 
     info->families = calloc(meta->n_family, sizeof(char *));
     if (info->families == NULL)
@@ -706,10 +711,47 @@ static bool check_glyph(ASS_FontInfo *fi, uint32_t code)
     return provider->funcs.check_glyph(fi->priv, code);
 }
 
+/**
+ * \brief Get everything needed to open a font.
+ * \return path, or some name if there is a stream instead
+ */
+static char *open_font(ASS_FontInfo *selected, int *index, char **postscript_name,
+                       int *uid, ASS_FontStream *stream)
+{
+    ASS_FontProvider *provider = selected->provider;
+    char *result = NULL;
+
+    // successfully matched, set up return values
+    *postscript_name = selected->postscript_name;
+    *uid   = selected->uid;
+
+    // use lazy evaluation for index if applicable
+    if (provider->funcs.get_font_index) {
+        *index = provider->funcs.get_font_index(selected->priv);
+    } else
+        *index = selected->index;
+
+    // set up memory stream if there is no path
+    if (selected->path == NULL) {
+        stream->func = provider->funcs.get_data;
+        stream->priv = selected->priv;
+        // Prefer PostScript name because it is unique. This is only
+        // used for display purposes so it doesn't matter that much,
+        // though.
+        if (selected->postscript_name)
+            result = selected->postscript_name;
+        else
+            result = selected->families[0];
+    } else
+        result = selected->path;
+
+    return result;
+}
+
 static char *
 find_font(ASS_FontSelector *priv,
           ASS_FontProviderMetaData meta, bool match_extended_family,
-          unsigned bold, unsigned italic,
+          const ASS_FontDesc *desc,
           int *index, char **postscript_name, int *uid, ASS_FontStream *stream,
           uint32_t code, bool *name_match)
 {
@@ -721,8 +763,8 @@ find_font(ASS_FontSelector *priv,
         return NULL;
 
     // fill font request
-    req.style_flags = (italic ? FT_STYLE_FLAG_ITALIC : 0);
-    req.weight      = bold;
+    req.style_flags = (desc->italic ? FT_STYLE_FLAG_ITALIC : 0);
+    req.weight      = desc->bold;
 
     // Match font family name against font list
     unsigned score_min = UINT_MAX;
@@ -732,6 +774,9 @@ find_font(ASS_FontSelector *priv,
         for (int x = 0; x < priv->n_font; x++) {
             ASS_FontInfo *font = &priv->font_infos[x];
             unsigned score = UINT_MAX;
+
+            if (font->is_color_bitmap && !desc->color)
+                continue;
 
             if (matches_family_name(font, fullname, match_extended_family)) {
                 // If there's a family match, compare font attributes
@@ -777,42 +822,34 @@ find_font(ASS_FontSelector *priv,
     }
 
     // found anything?
-    char *result = NULL;
-    if (selected) {
-        ASS_FontProvider *provider = selected->provider;
+    return selected ? open_font(selected, index, postscript_name, uid, stream) : NULL;
+}
 
-        // successfully matched, set up return values
-        *postscript_name = selected->postscript_name;
-        *uid   = selected->uid;
-
-        // use lazy evaluation for index if applicable
-        if (provider->funcs.get_font_index) {
-            *index = provider->funcs.get_font_index(selected->priv);
-        } else
-            *index = selected->index;
-
-        // set up memory stream if there is no path
-        if (selected->path == NULL) {
-            stream->func = provider->funcs.get_data;
-            stream->priv = selected->priv;
-            // Prefer PostScript name because it is unique. This is only
-            // used for display purposes so it doesn't matter that much,
-            // though.
-            if (selected->postscript_name)
-                result = selected->postscript_name;
-            else
-                result = selected->families[0];
-        } else
-            result = selected->path;
-
+/**
+ * \brief Find any font with a color bitmap for the given character.
+ * Attached fonts are preferred, as they are what the author has seen.
+ */
+static char *find_color_font(ASS_FontSelector *priv, int *index,
+                             char **postscript_name, int *uid,
+                             ASS_FontStream *stream, uint32_t code)
+{
+    ASS_FontInfo *selected = NULL;
+    for (int i = 0; i < priv->n_font; i++) {
+        ASS_FontInfo *font = &priv->font_infos[i];
+        bool is_embedded = font->provider == priv->embedded_provider;
+        if (!font->is_color_bitmap || (selected && !is_embedded) ||
+                !check_glyph(font, code))
+            continue;
+        selected = font;
+        if (is_embedded)
+            break;
     }
-
-    return result;
+    return selected ? open_font(selected, index, postscript_name, uid, stream) : NULL;
 }
 
 static char *select_font(ASS_FontSelector *priv,
                          const char *family, bool match_extended_family,
-                         unsigned bold, unsigned italic,
+                         const ASS_FontDesc *desc,
                          int *index, char **postscript_name, int *uid,
                          ASS_FontStream *stream, uint32_t code)
 {
@@ -841,7 +878,7 @@ static char *select_font(ASS_FontSelector *priv,
     }
 
     result = find_font(priv, meta, match_extended_family,
-                       bold, italic, index, postscript_name, uid,
+                       desc, index, postscript_name, uid,
                        stream, code, &name_match);
 
     // If no matching font was found, it might not exist in the font list
@@ -857,7 +894,7 @@ static char *select_font(ASS_FontSelector *priv,
                                                 meta.fullnames[i]);
         }
         result = find_font(priv, meta, match_extended_family,
-                           bold, italic, index, postscript_name, uid,
+                           desc, index, postscript_name, uid,
                            stream, code, &name_match);
     }
 
@@ -880,11 +917,13 @@ static char *select_font(ASS_FontSelector *priv,
  * \param italic font slant value
  * \param index out: font index inside a file
  * \param code: the character that should be present in the font, can be 0
+ * \param color_only only look for fonts with color bitmaps, regardless of name
  * \return font file path
 */
 char *ass_font_select(ASS_FontSelector *priv,
                       const ASS_Font *font, int *index, char **postscript_name,
-                      int *uid, ASS_FontStream *data, uint32_t code)
+                      int *uid, ASS_FontStream *data, uint32_t code,
+                      bool color_only)
 {
     char *res = 0;
     const char *family = font->desc.family.str;  // always zero-terminated
@@ -892,13 +931,19 @@ char *ass_font_select(ASS_FontSelector *priv,
     unsigned italic = font->desc.italic;
     ASS_FontProvider *default_provider = priv->default_provider;
 
-    if (family && *family)
-        res = select_font(priv, family, false, bold, italic, index,
+    if (color_only) {
+        res = find_color_font(priv, index, postscript_name, uid, data, code);
+        if (!res)
+            return NULL;    // will be called again without color_only
+    }
+
+    if (!res && family && *family)
+        res = select_font(priv, family, false, &font->desc, index,
                 postscript_name, uid, data, code);
 
     if (!res && priv->family_default) {
-        res = select_font(priv, priv->family_default, false, bold,
-                italic, index, postscript_name, uid, data, code);
+        res = select_font(priv, priv->family_default, false,
+                &font->desc, index, postscript_name, uid, data, code);
         if (res)
             ass_msg(priv->library, MSGL_WARN, "fontselect: Using default "
                     "font family: (%s, %d, %d) -> %s, %d, %s",
@@ -914,11 +959,14 @@ char *ass_font_select(ASS_FontSelector *priv,
                 default_provider->priv, priv->library, search_family, code);
 
         if (fallback_family) {
-            res = select_font(priv, fallback_family, true, bold, italic,
+            res = select_font(priv, fallback_family, true, &font->desc,
                     index, postscript_name, uid, data, code);
             free(fallback_family);
         }
     }
+
+    if (!res && font->desc.color && code)
+        res = find_color_font(priv, index, postscript_name, uid, data, code);
 
     if (!res && priv->path_default) {
         res = priv->path_default;

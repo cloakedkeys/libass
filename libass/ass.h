@@ -108,7 +108,8 @@ typedef enum {
 
     /**
      * Inherent color of a font, always sRGB. Not affected by ASS_YCbCrMatrix.
-     * Reserved, no such colors are currently rendered.
+     * See ASS_FEATURE_COLOR_GLYPHS. As the function isn't called for each
+     * pixel, results are interpolated between a limited number of colors.
      */
     ASS_COLOR_FONT,
 
@@ -351,6 +352,30 @@ typedef enum {
      * libass was compiled without libunibreak support.
      */
     ASS_FEATURE_WRAP_UNICODE,
+
+    /**
+     * Use fonts with color bitmaps (CBDT or sbix), most notably for emoji.
+     *
+     * Colors are only rendered by ASS_Compositor. The images returned by
+     * ass_render_frame() contain the shapes of these glyphs instead, using
+     * the color of the text. The layout is the same in both cases.
+     *
+     * Inherent colors of a glyph replace the RGB part of PrimaryColour and
+     * SecondaryColour, including any changes to those, e.g. by \1c.
+     * Everything else applies as usual: in particular alpha and fades affect
+     * the glyph as a whole, and outlines and shadows follow the glyph's shape
+     * and use OutlineColour and BackColour.
+     *
+     * Emoji are taken from such fonts by default, unless a font requested
+     * by name contains them. If a character is followed by U+FE0F (or U+FE0E),
+     * a glyph with (or without) colors is preferred in any case.
+     *
+     * This is incompatible with VSFilter and disabled by default.
+     *
+     * If FreeType was compiled without support for PNG, these glyphs are
+     * missing.
+     */
+    ASS_FEATURE_COLOR_GLYPHS,
 
     // New enum values can be added here in new ABI-compatible library releases.
 } ASS_Feature;

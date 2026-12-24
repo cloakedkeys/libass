@@ -52,6 +52,7 @@ libass_src = files(
     'ass_bitmap_engine.c',
     'ass_blur.c',
     'ass_cache.c',
+    'ass_color_glyph.c',
     'ass_compositor.c',
     'ass_drawing.c',
     'ass_filesystem.c',

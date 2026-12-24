@@ -126,10 +126,20 @@ static bool scan_fonts(FcConfig *config, ASS_FontProvider *provider)
         char *fullnames[MAX_NAME];
         char *families[MAX_NAME];
 
-        // skip non-outline fonts
+        // skip non-outline fonts, except for color bitmaps
         FcResult result = FcPatternGetBool(pat, FC_OUTLINE, 0, &outline);
-        if (result != FcResultMatch || outline != FcTrue)
+        if (result != FcResultMatch)
             continue;
+        meta.is_color_bitmap = false;
+        if (outline != FcTrue) {
+#ifdef FC_COLOR
+            FcBool color;
+            result = FcPatternGetBool(pat, FC_COLOR, 0, &color);
+            meta.is_color_bitmap = result == FcResultMatch && color == FcTrue;
+#endif
+            if (!meta.is_color_bitmap)
+                continue;
+        }
 
         // simple types
         result  = FcPatternGetInteger(pat, FC_SLANT, 0, &slant);

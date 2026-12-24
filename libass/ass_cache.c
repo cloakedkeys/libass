@@ -328,6 +328,72 @@ const CacheDesc glyph_metrics_cache_desc = {
 };
 
 
+// color glyph cache
+static bool color_source_key_move(void *dst, void *src)
+{
+    ColorSourceHashKey *d = dst, *s = src;
+    if (!d)
+        return true;
+
+    *d = *s;
+    ass_cache_inc_ref(s->font);
+    return true;
+}
+
+static void color_source_destruct(void *key, void *value)
+{
+    ColorSourceHashKey *k = key;
+    ColorSource *v = value;
+    free(v->levels[0]);     // contains all levels
+    ass_cache_dec_ref(k->font);
+}
+
+size_t ass_color_source_construct(void *key, void *value, void *priv);
+
+const CacheDesc color_source_cache_desc = {
+    .hash_func = color_source_hash,
+    .compare_func = color_source_compare,
+    .key_move_func = color_source_key_move,
+    .construct_func = ass_color_source_construct,
+    .destruct_func = color_source_destruct,
+    .key_size = sizeof(ColorSourceHashKey),
+    .value_size = sizeof(ColorSource)
+};
+
+
+// distance field cache
+static bool distance_field_key_move(void *dst, void *src)
+{
+    DistanceFieldHashKey *d = dst, *s = src;
+    if (!d)
+        return true;
+
+    *d = *s;
+    ass_cache_inc_ref(s->source);
+    return true;
+}
+
+static void distance_field_destruct(void *key, void *value)
+{
+    DistanceFieldHashKey *k = key;
+    DistanceField *v = value;
+    free(v->dist);
+    ass_cache_dec_ref(k->source);
+}
+
+size_t ass_distance_field_construct(void *key, void *value, void *priv);
+
+const CacheDesc distance_field_cache_desc = {
+    .hash_func = distance_field_hash,
+    .compare_func = distance_field_compare,
+    .key_move_func = distance_field_key_move,
+    .construct_func = ass_distance_field_construct,
+    .destruct_func = distance_field_destruct,
+    .key_size = sizeof(DistanceFieldHashKey),
+    .value_size = sizeof(DistanceField)
+};
+
+
 
 // Cache data
 typedef struct cache_item {
@@ -575,4 +641,14 @@ Cache *ass_bitmap_cache_create(void)
 Cache *ass_composite_cache_create(void)
 {
     return ass_cache_create(&composite_cache_desc);
+}
+
+Cache *ass_color_source_cache_create(void)
+{
+    return ass_cache_create(&color_source_cache_desc);
+}
+
+Cache *ass_distance_field_cache_create(void)
+{
+    return ass_cache_create(&distance_field_cache_desc);
 }

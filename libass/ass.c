@@ -1824,6 +1824,7 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable)
         FEATURE_MASK(ASS_FEATURE_WRAP_UNICODE) |
 #endif
         FEATURE_MASK(ASS_FEATURE_WHOLE_TEXT_LAYOUT) |
+        FEATURE_MASK(ASS_FEATURE_COLOR_GLYPHS) |
         0;
     uint32_t requested = 0;
 

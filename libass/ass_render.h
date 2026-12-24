@@ -46,6 +46,9 @@
 #define COMPOSITE_CACHE_RATIO 2
 #define COMPOSITE_CACHE_MAX_SIZE (BITMAP_CACHE_MAX_SIZE / COMPOSITE_CACHE_RATIO)
 #define SCRATCH_BUFFER_MAX_SIZE (8 * MEGABYTE)
+// Relative to the size of the bitmap cache
+#define COLOR_SOURCE_CACHE_RATIO 8
+#define DISTANCE_FIELD_CACHE_RATIO 16
 
 #define PARSED_FADE (1<<0)
 #define PARSED_A    (1<<1)
@@ -310,6 +313,8 @@ typedef struct {
     Cache *outline_cache;
     Cache *bitmap_cache;
     Cache *composite_cache;
+    Cache *color_source_cache;
+    Cache *distance_field_cache;
     Cache *face_size_metrics_cache;
     Cache *metrics_cache;
     size_t glyph_max;

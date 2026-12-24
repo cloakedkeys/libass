@@ -34,9 +34,37 @@ typedef struct {
     Bitmap bm, bm_o, bm_s;
 } CompositeHashValue;
 
+#define MAX_COLOR_LEVELS 12
+
+// Bitmap of a color glyph as stored in the font
+typedef struct {
+    int w, h;
+    int left, top;              // position, like in FT_GlyphSlotRec
+    int n_levels;               // 0 if empty or invalid
+    // Each level has half the size of the previous one.
+    // Pixels consist of alpha, premultiplied RGB, and shape.
+    uint8_t *levels[MAX_COLOR_LEVELS];
+} ColorSource;
+
+typedef struct {
+    int w, h;
+    float *dist;                // negative inside, NULL if invalid
+} DistanceField;
+
+// How to draw a ColorSource
+typedef struct {
+    bool present;
+    bool is_border;
+    double map[2][3];           // from pixels to coordinates of the outline
+    double min[2], max[2];      // extents in coordinates of the outline
+    double border[2];           // border size in pixels
+} ColorGlyph;
+
 typedef struct {
     bool valid;
+    // In case of a color glyph, these are only its decorations
     ASS_Outline outline[2];
+    ColorGlyph color;
     ASS_Rect cbox;  // bounding box of all control points
     int advance;    // 26.6, advance distance to the next outline in line
     int asc, desc;  // ascender/descender
@@ -112,5 +140,7 @@ Cache *ass_face_size_metrics_cache_create(void);
 Cache *ass_glyph_metrics_cache_create(void);
 Cache *ass_bitmap_cache_create(void);
 Cache *ass_composite_cache_create(void);
+Cache *ass_color_source_cache_create(void);
+Cache *ass_distance_field_cache_create(void);
 
 #endif                          /* LIBASS_CACHE_H */

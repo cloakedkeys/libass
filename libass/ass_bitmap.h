@@ -28,17 +28,41 @@
 #include "ass_bitmap_engine.h"
 #include "ass_utils.h"
 
-typedef struct {
+typedef struct bitmap {
     int32_t left, top;
     int32_t w, h;         // width, height
     ptrdiff_t stride;
     uint8_t *buffer;      // h * stride buffer
+    struct bitmap *color; // NULL or array of N_COLOR_PLANES bitmaps, see below
 } Bitmap;
+
+/*
+ * Color planes of bitmaps which contain glyphs with inherent colors
+ *
+ * They all have the same position, size and stride as the bitmap itself, which
+ * contains the shape regardless of colors and translucency. Pixels consist of
+ * text, which gets its color later on, and of parts with inherent colors:
+ *     color = text * text_color + (red, green, blue)
+ *     alpha = text + alpha <= 255
+ * Hence, inherent colors are premultiplied, i. e. never larger than alpha.
+ */
+enum {
+    PLANE_TEXT,
+    PLANE_ALPHA,
+    PLANE_RED,
+    PLANE_GREEN,
+    PLANE_BLUE,
+    N_COLOR_PLANES
+};
 
 bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h, bool zero);
 bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h);
 bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src);
 void ass_free_bitmap(Bitmap *bm);
+
+// adds empty planes to an existing bitmap
+bool ass_alloc_color_planes(const BitmapEngine *engine, Bitmap *bm);
+void ass_free_color_planes(Bitmap *bm);
 
 struct render_context;
 

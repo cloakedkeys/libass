@@ -31,6 +31,7 @@
 #include "ass.h"
 #include "ass_outline.h"
 #include "ass_render.h"
+#include "ass_color_glyph.h"
 #include "ass_parse.h"
 #include "ass_priv.h"
 #include "ass_shaper.h"
@@ -144,10 +145,13 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
     priv->cache.bitmap_cache = ass_bitmap_cache_create();
     priv->cache.composite_cache = ass_composite_cache_create();
     priv->cache.outline_cache = ass_outline_cache_create();
+    priv->cache.color_source_cache = ass_color_source_cache_create();
+    priv->cache.distance_field_cache = ass_distance_field_cache_create();
     priv->cache.face_size_metrics_cache = ass_face_size_metrics_cache_create();
     priv->cache.metrics_cache = ass_glyph_metrics_cache_create();
     if (!priv->cache.font_cache || !priv->cache.bitmap_cache ||
         !priv->cache.composite_cache || !priv->cache.outline_cache ||
+        !priv->cache.color_source_cache || !priv->cache.distance_field_cache ||
         !priv->cache.face_size_metrics_cache || !priv->cache.metrics_cache)
         goto fail;
 
@@ -189,6 +193,8 @@ void ass_renderer_done(ASS_Renderer *render_priv)
 
     ass_cache_done(render_priv->cache.composite_cache);
     ass_cache_done(render_priv->cache.bitmap_cache);
+    ass_cache_done(render_priv->cache.distance_field_cache);
+    ass_cache_done(render_priv->cache.color_source_cache);
     ass_cache_done(render_priv->cache.outline_cache);
     ass_cache_done(render_priv->cache.face_size_metrics_cache);
     ass_cache_done(render_priv->cache.metrics_cache);
@@ -695,7 +701,7 @@ static void restore_transform(double m[3][3], const BitmapHashKey *key)
 // Calculate bitmap memory footprint
 static inline size_t bitmap_size(const Bitmap *bm)
 {
-    return bm->stride * bm->h;
+    return bm->stride * bm->h * (bm->color ? 1 + N_COLOR_PLANES : 1);
 }
 
 /**
@@ -1253,13 +1259,20 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
     case OUTLINE_GLYPH:
         {
             GlyphHashKey *k = &outline_key->u.glyph;
-            ass_face_set_size(k->font->faces[k->face_index], k->size);
+            FT_Face face = k->font->faces[k->face_index];
+            if (ass_face_has_color_bitmaps(face)) {
+                if (!ass_color_glyph_init(render_priv, k, v))
+                    return 1;
+                ass_font_get_asc_desc(k->font, k->face_index,
+                                      &v->asc, &v->desc);
+                break;
+            }
+            ass_face_set_size(face, k->size);
             if (!ass_font_get_glyph(k->font, k->face_index, k->glyph_index,
                                     render_priv->settings.hinting))
                 return 1;
             if (!ass_get_glyph_outline(&v->outline[0], &v->advance,
-                                       k->font->faces[k->face_index],
-                                       k->flags))
+                                       face, k->flags))
                 return 1;
             ass_font_get_asc_desc(k->font, k->face_index,
                                   &v->asc, &v->desc);
@@ -1282,6 +1295,8 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             BorderHashKey *k = &outline_key->u.border;
             if (!k->border.x && !k->border.y)
                 break;
+            if (k->outline->color.present)
+                ass_color_glyph_init_border(k, STROKER_PRECISION, v);
             if (!k->outline->outline[0].n_points)
                 break;
 
@@ -1325,6 +1340,13 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
     rectangle_reset(&v->cbox);
     ass_outline_update_cbox(&v->outline[0], &v->cbox);
     ass_outline_update_cbox(&v->outline[1], &v->cbox);
+    if (v->color.present) {
+        for (int i = 0; i < 2; i++)
+            if (!(v->color.min[i] >= -OUTLINE_MAX && v->color.max[i] <= OUTLINE_MAX))
+                return 1;
+        rectangle_update(&v->cbox, floor(v->color.min[0]), floor(v->color.min[1]),
+                         ceil(v->color.max[0]), ceil(v->color.max[1]));
+    }
     if (v->cbox.x_min > v->cbox.x_max || v->cbox.y_min > v->cbox.y_max)
         v->cbox.x_min = v->cbox.y_min = v->cbox.x_max = v->cbox.y_max = 0;
     v->valid = true;
@@ -1412,8 +1434,19 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
     }
     memcpy(m, m2, sizeof(m));
 
-    if (info->effect_type == EF_KARAOKE_KF)
-        ass_outline_update_min_transformed_x(&info->outline->outline[0], m, leftmost_x);
+    if (info->effect_type == EF_KARAOKE_KF) {
+        ASS_Rect *cbox = &info->outline->cbox;
+        ASS_Outline *ol = &info->outline->outline[0], box;
+        ASS_Vector corners[] = {
+            { cbox->x_min, cbox->y_min }, { cbox->x_max, cbox->y_min },
+            { cbox->x_max, cbox->y_max }, { cbox->x_min, cbox->y_max },
+        };
+        if (info->outline->color.present) {
+            box = (ASS_Outline) { .n_points = 4, .points = corners };
+            ol = &box;
+        }
+        ass_outline_update_min_transformed_x(ol, m, leftmost_x);
+    }
 
     BitmapHashKey key;
     key.outline = info->outline;
@@ -1565,6 +1598,13 @@ size_t ass_bitmap_construct(void *key, void *value, void *priv)
 
     double m[3][3];
     restore_transform(m, k);
+
+    if (k->outline->color.present) {
+        if (!ass_color_glyph_to_bitmap(state, bm, k->outline, m))
+            memset(bm, 0, sizeof(*bm));
+        return sizeof(BitmapHashKey) + sizeof(Bitmap) + bitmap_size(bm) +
+            sizeof(OutlineHashValue);
+    }
 
     ASS_Outline outline[2];
     if (k->matrix_z.x || k->matrix_z.y) {
@@ -2680,6 +2720,8 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
         v->bm.left += last->pos.x;
         v->bm.top  += last->pos.y;
+        if (v->bm.buffer)
+            ass_combine_color_planes(&render_priv->engine, &v->bm, last, 1);
     } else if (n_bm && ass_alloc_bitmap(&render_priv->engine, &v->bm,
                                         rect.x_max - rect.x_min + 2 * bord,
                                         rect.y_max - rect.y_min + 2 * bord,
@@ -2700,6 +2742,7 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
                                             src->buffer, src->stride,
                                             src->w, src->h);
         }
+        ass_combine_color_planes(&render_priv->engine, dst, k->bitmaps, k->bitmap_count);
     }
     if (!bord && n_bm_o == 1) {
         ass_copy_bitmap(&render_priv->engine, &v->bm_o, last_o->bm_o);
@@ -2731,8 +2774,8 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     double r2x = restore_blur(k->filter.blur_x);
     double r2y = restore_blur(k->filter.blur_y);
     if (!(flags & FILTER_NONZERO_BORDER) || (flags & FILTER_BORDER_STYLE_3))
-        ass_synth_blur(&render_priv->engine, &v->bm,
-                       k->filter.be, r2x, r2y, &state->scratch_buffer);
+        ass_synth_blur_color(&render_priv->engine, &v->bm,
+                             k->filter.be, r2x, r2y, &state->scratch_buffer);
     ass_synth_blur(&render_priv->engine, &v->bm_o,
                    k->filter.be, r2x, r2y, &state->scratch_buffer);
 
@@ -2759,6 +2802,11 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     }
 
     if ((flags & FILTER_FILL_IN_SHADOW) && !(flags & FILTER_FILL_IN_BORDER))
+        ass_fix_outline(&v->bm, &v->bm_o);
+
+    // Opaque text hides the border, but color glyphs can still be translucent
+    if ((flags & FILTER_FILL_IN_BORDER) && !(flags & FILTER_BORDER_STYLE_3) &&
+            ass_is_translucent(&v->bm))
         ass_fix_outline(&v->bm, &v->bm_o);
 
     return sizeof(CompositeHashKey) + sizeof(CompositeHashValue) +
@@ -3032,6 +3080,8 @@ static void check_cache_limits(ASS_Renderer *priv, CacheStore *cache)
 {
     ass_cache_cut(cache->composite_cache, cache->composite_max_size);
     ass_cache_cut(cache->bitmap_cache, cache->bitmap_max_size);
+    ass_cache_cut(cache->distance_field_cache, cache->bitmap_max_size / DISTANCE_FIELD_CACHE_RATIO);
+    ass_cache_cut(cache->color_source_cache, cache->bitmap_max_size / COLOR_SOURCE_CACHE_RATIO);
     ass_cache_cut(cache->outline_cache, cache->glyph_max);
 }
 

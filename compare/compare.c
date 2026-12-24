@@ -378,6 +378,7 @@ static Result process_image(ASS_Renderer *renderer, ASS_Compositor *comp,
     ASS_Image *img = NULL;
     const ASS_Frame *frame = NULL;
     if (comp) {
+        ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
         frame = ass_compositor_render(comp, track, time, NULL);
         if (!frame) {
             free(target.buffer);

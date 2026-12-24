@@ -210,6 +210,7 @@ static void consume_time(ASS_Renderer *renderer, ASS_Track *track, long long tim
 
 static void consume_track(ASS_Renderer *renderer, ASS_Track *track)
 {
+    ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
     for (int n = 0; n < track->n_events; ++n) {
         ASS_Event event = track->events[n];
         consume_time(renderer, track, event.Start, ASS_PIXFMT_RGBA8);

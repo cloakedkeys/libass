@@ -18,4 +18,4 @@ libass_test_compositor = executable(
     link_with: libass_for_tools,
 )
 
-test('compositor', libass_test_compositor, args: files('../compare/test/font1.ttf'))
+test('compositor', libass_test_compositor, args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
