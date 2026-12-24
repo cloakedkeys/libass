@@ -18,7 +18,8 @@ libass_fuzz = executable(
 
 foreach name : ['color', 'colr']
     dir = join_paths(meson.current_source_dir(), '..', 'compare', 'test', name)
-    test('fuzz-' + name, libass_fuzz, args: ['-q', '-f', dir, join_paths(dir, name + '.ass')])
+    # Sanitizers make this very slow, in particular with NEON
+    test('fuzz-' + name, libass_fuzz, args: ['-q', '-f', dir, join_paths(dir, name + '.ass')], timeout: 180)
 endforeach
 
 art_samples = get_option('art-samples')
