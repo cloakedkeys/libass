@@ -1046,8 +1046,11 @@ bool ass_font_load_strike_metrics(FT_Face face, int glyph_index)
 
 /**
  * \brief Get how far bitmaps have to be moved downwards, relative to the em size.
- * Core Text does this for Apple Color Emoji, although nothing within the font
- * says so. Otherwise, emoji would be too high compared to text.
+ * Core Text does this for Apple Color Emoji, as emoji would be too high compared
+ * to text otherwise. The amount can't be found in the font: all offsets in sbix
+ * are 0, and other tables agree with the unshifted position. Core Text looks for
+ * the name too (macOS 26.6): a copy of the font isn't shifted if just its names
+ * are changed, nor is the original if it's opened from its file instead of by name.
  */
 double ass_face_get_strike_shift(FT_Face face)
 {
