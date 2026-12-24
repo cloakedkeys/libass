@@ -5,6 +5,12 @@ test_test_SOURCES = test/test.c
 test_test_LDADD = libass/libass.la
 test_test_LDFLAGS = $(AM_LDFLAGS) $(LIBPNG_LIBS) -static
 
+check_PROGRAMS += test/rasterizer
+TESTS += test/rasterizer$(EXEEXT)
+test_rasterizer_SOURCES = test/rasterizer.c
+test_rasterizer_LDADD = libass/libass_internal.la
+test_rasterizer_LDFLAGS = $(AM_LDFLAGS) -static
+
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile
 endif
