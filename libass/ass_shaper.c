@@ -794,6 +794,11 @@ void ass_shaper_determine_script(ASS_Shaper *shaper, GlyphInfo *glyphs,
         } else {
             last_script = info->script;
         }
+
+        // Without any context, don't split sequences of emoji at characters
+        // like ZWJ. Lines without color glyphs remain compatible.
+        if (info->script == HB_SCRIPT_INHERITED && info->font && info->font->desc.color)
+            info->script = HB_SCRIPT_COMMON;
     }
 }
 
