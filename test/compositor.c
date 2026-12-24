@@ -485,6 +485,63 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
     free(pixels);
 }
 
+/**
+ * \brief Test glyphs of a COLR table, parts of which use the text color.
+ * pixel = font color + text part * text color
+ */
+static void test_text_color(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    static const char *texts[] = {
+        FACE, "{\\bord3\\3c&H000000&\\shad4\\4c&H000000&}" FACE, "{\\blur2}" FACE,
+        "{\\alpha&H60&}" FACE, "{\\frx40\\fry30\\fscx150}" FACE "A",
+    };
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        float *res[3];
+        static const char *colors[] = { "000000", "FFFFFF", "336699" };     // BGR
+        for (int j = 0; j < 3; j++) {
+            char text[128];
+            snprintf(text, sizeof(text), "{\\fnTest COLR\\1c&H%s&}%s", colors[j], texts[i]);
+            res[j] = render_event(lib, renderer, true, text, NULL, NULL);
+        }
+        double error = 0, max_font = 0, max_text = 0;
+        for (int j = 0; j < N_COMPONENTS; j++) {
+            double text = res[1][j] - res[0][j];
+            double val = j % 4 == 3 ? 1 : (0x99 - 0x33 * (j % 4)) / 255.0;
+            error = fmax(error, fabs(res[0][j] + text * val - res[2][j]));
+            if (j % 4 != 3)
+                max_font = fmax(max_font, res[0][j]);
+            max_text = fmax(max_text, text);
+        }
+        for (int j = 0; j < 3; j++)
+            free(res[j]);
+        if (!i && !max_font) {
+            printf("Glyphs from COLR are missing, HarfBuzz may be too old\n");
+            return;
+        }
+        CHECK(max_font > 0.3);
+        CHECK(max_text > 0.3);
+        if (error > 0.1 / 255) {
+            printf("%s: error of %.3f/255\n", texts[i], 255 * error);
+            failures++;
+        }
+    }
+
+    // Glyphs without colors aren't affected at all, even within the same font
+    float *enabled  = render_event(lib, renderer, true,  "{\\fnTest COLR\\b1\\bord2}A", NULL, NULL);
+    float *disabled = render_event(lib, renderer, false, "{\\fnTest COLR\\b1\\bord2}A", NULL, NULL);
+    CHECK(!memcmp(enabled, disabled, N_COMPONENTS * sizeof(*enabled)));
+    free(enabled);
+    free(disabled);
+
+    // The font remains usable as a regular one
+    disabled = render_event(lib, renderer, false, "{\\fnTest COLR\\1c&H000000&}" FACE, NULL, NULL);
+    double max_color = 0, max_alpha = 0;
+    for (int i = 0; i < N_COMPONENTS; i++)
+        *(i % 4 == 3 ? &max_alpha : &max_color) = fmax(i % 4 == 3 ? max_alpha : max_color, disabled[i]);
+    CHECK(!max_color && max_alpha == 1);
+    free(disabled);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -516,6 +573,7 @@ int main(int argc, char *argv[])
     ASS_Library *lib = check_alloc(ass_library_init());
     ass_set_message_cb(lib, msg_callback, NULL);
     bool has_color_font = add_font(lib, dir, "color/cbdt.ttf");
+    bool has_colr_font = add_font(lib, dir, "colr/colr.ttf");
     ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
     ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
     ass_set_storage_size(renderer, WIDTH, HEIGHT);
@@ -531,6 +589,9 @@ int main(int argc, char *argv[])
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
         test_color_glyphs(lib, renderer);
     }
+
+    if (has_colr_font)
+        test_text_color(lib, renderer);
 
     // Frames can outlive everything else
     ASS_Track *track = create_track(lib, EVENT("00", "01", TOP_BOX));
