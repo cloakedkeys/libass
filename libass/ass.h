@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705000
+#define LIBASS_VERSION 0x01705001
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,6 +84,72 @@ typedef struct ass_image {
 
     // New fields can be added here in new ABI-compatible library releases.
 } ASS_Image;
+
+/*
+ * Pixel formats for ASS_Compositor. Components are listed in memory order.
+ */
+typedef enum {
+    ASS_PIXFMT_RGBA8,   // 8 bits per component: R, G, B, A
+    ASS_PIXFMT_BGRA8,   // 8 bits per component: B, G, R, A
+    ASS_PIXFMT_RGBA16,  // native-endian uint16_t per component: R, G, B, A
+    // New enum values can be added here in new ABI-compatible library releases.
+} ASS_PixelFormat;
+
+/*
+ * Where a color passed to the function set with
+ * ass_compositor_set_color_func() comes from.
+ */
+typedef enum {
+    /**
+     * Color from the ASS file. Needs to be transformed as described in
+     * ass_types.h for ASS_YCbCrMatrix for full VSFilter compatibility.
+     */
+    ASS_COLOR_SCRIPT,
+
+    /**
+     * Inherent color of a font, always sRGB. Not affected by ASS_YCbCrMatrix.
+     * Reserved, no such colors are currently rendered.
+     */
+    ASS_COLOR_FONT,
+
+    // New enum values can be added here in new ABI-compatible library releases.
+} ASS_ColorSource;
+
+/*
+ * Part of a frame produced by ASS_Compositor.
+ *
+ * Colors are premultiplied, i.e. never larger than alpha. Alpha is 0 for
+ * transparent and the maximum value for opaque pixels, unlike in ASS_Image.
+ * Regions have to be drawn in-order like this, with alpha from 0 to 1:
+ *     result = region + background * (1 - region_alpha)
+ * They are clipped to the frame size, and w/h are never zero.
+ */
+typedef struct ass_region {
+    int w, h;                       // Region width/height in pixels
+    int stride;                     // Distance between rows in bytes,
+                                    // always a multiple of the pixel size
+    const void *bitmap;             // Pixels in the format of the frame,
+                                    // aligned to at least the pixel size
+    int dst_x, dst_y;               // Placement inside the video frame
+    uint64_t id;                    // Regions of the same compositor with
+                                    // equal ids have equal size and pixels,
+                                    // even if they are from different frames.
+                                    // Never 0.
+
+    const struct ass_region *next;  // Next region, or NULL
+
+    // New fields can be added here in new ABI-compatible library releases.
+} ASS_Region;
+
+/*
+ * Reference-counted frame produced by ASS_Compositor.
+ */
+typedef struct ass_frame {
+    ASS_PixelFormat format;
+    const ASS_Region *regions;      // NULL if there is nothing to draw
+
+    // New fields can be added here in new ABI-compatible library releases.
+} ASS_Frame;
 
 /*
  * Hinting type. (see ass_set_hinting below)
@@ -616,6 +682,82 @@ void ass_set_cache_limits(ASS_Renderer *priv, int glyph_max,
  */
 ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
                             long long now, int *detect_change);
+
+typedef struct ass_compositor ASS_Compositor;
+
+/**
+ * \brief Create a compositor, which renders frames like ass_render_frame(),
+ * but blends the images into a small number of regions with multiple colors.
+ * There can be several compositors using the same renderer, e.g. one for each
+ * track. As they share its caches, they must not be used at the same time.
+ * \param renderer renderer handle; must not be freed before the compositor
+ * \param format format of the resulting frames
+ * \return compositor, or NULL on failure, if the format is not supported,
+ * or if renderer is NULL
+ */
+ASS_Compositor *ass_compositor_new(ASS_Renderer *renderer, ASS_PixelFormat format);
+
+/**
+ * \brief Free a compositor. This has to be done before calling
+ * ass_renderer_done() for its renderer. Frames remain valid.
+ * \param comp compositor or NULL
+ */
+void ass_compositor_free(ASS_Compositor *comp);
+
+/**
+ * \brief Set a function converting colors before they are blended.
+ *
+ * The function gets non-premultiplied R, G, B from 0 to 1 and replaces them.
+ * Results are clamped to this range. It is called during
+ * ass_compositor_render(), but not for each pixel, and must not call libass
+ * functions using the same renderer.
+ *
+ * Blending is done with the converted values. Hence, it is done in linear light
+ * if the function returns linear values. The frames then contain linear values
+ * too, and have to be drawn onto the video in linear light. Use
+ * ASS_PIXFMT_RGBA16 in this case, as 8 bits are not enough for linear values.
+ * By default colors are left unchanged, which is what ASS files expect.
+ *
+ * If the function starts to give different results, e.g. because the video
+ * color space has changed, ass_compositor_set_color_func() must be called again.
+ * \param comp compositor
+ * \param convert conversion function, or NULL to leave colors unchanged
+ * \param data pointer passed to the function
+ */
+void ass_compositor_set_color_func(ASS_Compositor *comp,
+                                   void (*convert)(float rgb[3],
+                                                   ASS_ColorSource source,
+                                                   void *data),
+                                   void *data);
+
+/**
+ * \brief Render a frame.
+ * \param comp compositor
+ * \param track subtitle track
+ * \param now video timestamp in milliseconds
+ * \param detect_change compare to the last frame returned by this compositor
+ * and set to 0 if they are identical, to 1 if only positions of regions have
+ * changed, or to 2 if content may have changed. Can be NULL.
+ * \return new reference to a frame, or NULL on failure.
+ * It has to be released with ass_frame_unref().
+ */
+const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
+                                       long long now, int *detect_change);
+
+/**
+ * \brief Add a reference to a frame.
+ * Frames never change and don't depend on any other object. References can be
+ * added and released by any thread, even after the library has been freed.
+ * \param frame frame or NULL
+ * \return frame
+ */
+const ASS_Frame *ass_frame_ref(const ASS_Frame *frame);
+
+/**
+ * \brief Release a reference to a frame, and free it if it was the last one.
+ * \param frame frame or NULL
+ */
+void ass_frame_unref(const ASS_Frame *frame);
 
 
 /*

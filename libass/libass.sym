@@ -48,3 +48,9 @@ ass_malloc
 ass_free
 ass_prune_events
 ass_configure_prune
+ass_compositor_new
+ass_compositor_free
+ass_compositor_set_color_func
+ass_compositor_render
+ass_frame_ref
+ass_frame_unref

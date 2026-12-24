@@ -52,9 +52,15 @@
 
 typedef struct {
     ASS_Image result;
-    CompositeHashValue *source;
-    unsigned char *buffer;
+    CompositeHashValue *source;     // NULL for solid boxes
+    unsigned char *buffer;          // owned pixels, NULL if source's are used
     size_t ref_count;
+
+    // Only set if buffer was made by applying a vector clip to source
+    Bitmap *clip;
+    const unsigned char *unclipped; // pixels before clipping
+    int clip_x, clip_y;             // position of clip relative to buffer
+    bool clip_inverse;
 } ASS_ImagePriv;
 
 typedef struct {

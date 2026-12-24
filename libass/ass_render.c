@@ -236,6 +236,7 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
     ass_cache_inc_ref(source);
     img->buffer = source ? NULL : bitmap;
     img->ref_count = 0;
+    img->clip = NULL;
 
     return &img->result;
 }
@@ -813,8 +814,13 @@ static void blend_vector_clip(RenderContext *state, ASS_Image *head)
 
         ASS_ImagePriv *priv = (ASS_ImagePriv *) cur;
         priv->buffer = cur->bitmap = nbuffer;
-        ass_cache_dec_ref(priv->source);
-        priv->source = NULL;
+        priv->clip = clip_bm;
+        ass_cache_inc_ref(clip_bm);
+        priv->unclipped = state->clip_drawing_mode ?
+            abuffer : abuffer + atop * as + aleft;
+        priv->clip_x = bx - cur->dst_x;
+        priv->clip_y = by - cur->dst_y;
+        priv->clip_inverse = state->clip_drawing_mode;
     }
 }
 
@@ -3359,6 +3365,7 @@ static ASS_Image *ass_free_image(ASS_Image *img) {
 
     ASS_ImagePriv *priv = (ASS_ImagePriv *) img;
     ass_cache_dec_ref(priv->source);
+    ass_cache_dec_ref(priv->clip);
     ass_aligned_free(priv->buffer);
     free(priv);
 
