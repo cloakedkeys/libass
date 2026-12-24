@@ -70,6 +70,8 @@ static void msg_callback(int level, const char *fmt, va_list va, void *data)
     "{\\an7\\p1" overrides_and_drawing "\n"
 
 #define TOP_BOX    "\\pos(20,10)}m 0 0 l 60 0 60 30 0 30"
+#define TALL_BOX   "\\pos(150,5)}m 0 0 l 10 0 10 170 0 170"
+#define WIDE_BOX   "\\pos(10,80)}m 0 0 l 300 0 300 10 0 10"
 #define BOTTOM_BOX "\\pos(20,120)}m 0 0 l 90 0 90 30 0 30"
 
 static ASS_Track *create_track(ASS_Library *lib, const char *events)
@@ -352,7 +354,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         EVENT("06", "07", "\\clip(m 30 0 l 200 90 30 180)" TOP_BOX)
         EVENT("06", "07", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
         EVENT("07", "08", "\\clip(m 40 0 l 200 90 30 180)" TOP_BOX)
-        EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX));
+        EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
+        EVENT("08", "09", TALL_BOX) EVENT("08", "09", WIDE_BOX)
+        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX));
     static const struct {
         long long now;
         int n_regions, change;
@@ -370,6 +374,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         { 6000, 2, 2, 0 },
         { 6500, 2, 0, 2 },  // vector clips
         { 7500, 2, 2, 1 },
+        { 8500, 2, 2, 0 },
+        { 9500, 2, 2, 2 },  // overlapping regions in a different order
+        { 9600, 2, 0, 2 },
     };
     ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
     const ASS_Frame *prev = NULL;

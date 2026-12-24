@@ -818,7 +818,10 @@ static bool fill_regions(ASS_Compositor *comp, FramePriv *frame,
             region->pixels = old->pixels;
             ass_refcount_inc(&region->pixels->ref_count);
             result->id = old->result.id;
-            if (old->result.dst_x != result->dst_x || old->result.dst_y != result->dst_y)
+            // As regions can overlap, their order matters too
+            if (old != &comp->frame->regions[i])
+                *change = 2;
+            else if (old->result.dst_x != result->dst_x || old->result.dst_y != result->dst_y)
                 *change = FFMAX(*change, 1);
         } else {
             region->pixels = blend_region(comp, region, images + region->first_image);
