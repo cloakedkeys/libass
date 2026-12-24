@@ -53,6 +53,14 @@ typedef enum {
     // max 32 enumerators
 } ScriptInfo;
 
+// Colors of a style with 16 bits per component, in the order used for colors:
+// primary, secondary, outline, back
+typedef struct {
+    bool set[4];
+    uint16_t rgb[4][3];
+    uint32_t color[4];  // fallback of the style, to detect if it was changed
+} StyleColors16;
+
 struct parser_priv {
     ParserState state;
     char *fontname;
@@ -69,6 +77,11 @@ struct parser_priv {
     uint32_t header_flags;
 
     uint32_t feature_flags;
+
+    // for the first n_style_colors styles, only allocated if any of them uses it
+    StyleColors16 *style_colors;
+    int n_style_colors;
+    bool warned_color_tag;  // report invalid tags only once, not for each frame
 
     long long prune_delay;
     long long prune_next_ts;

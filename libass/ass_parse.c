@@ -155,6 +155,48 @@ static void change_color(uint32_t *var, uint32_t new, double pwr)
     (*var) = (ass_bswap32(cc & 0xffffff)) | _a(*var);
 }
 
+/**
+ * \brief Like change_color, but for one of the current colors and with 16 bits.
+ */
+static void change_color16(RenderContext *state, int index, const uint16_t new[3],
+                           double pwr)
+{
+    uint16_t *rgb = state->c16[index];
+    for (int i = 0; i < 3; i++) {
+        double val = calc_anim(new[i], rgb[i], pwr);
+        // Written such that NaN becomes 0
+        rgb[i] = val > 0 ? FFMIN(val, 65535) + 0.5 : 0;
+    }
+    state->c[index] = rgb16_to_color(rgb, state->c[index]);
+}
+
+/**
+ * \brief Change one of the current colors to one with 8 bits per component.
+ */
+static void change_color8(RenderContext *state, int index, uint32_t new, double pwr)
+{
+    memcpy(state->replaced_c16[index], state->c16[index], sizeof(state->c16[index]));
+    state->replaceable[index] = true;
+
+    uint16_t rgb[3];
+    color_to_rgb16(state->c[index], rgb);
+    if (memcmp(rgb, state->c16[index], sizeof(rgb))) {
+        // Only possible in scripts using colors with 16 bits
+        color_to_rgb16(new, rgb);
+        change_color16(state, index, rgb, pwr);
+    } else {
+        change_color(&state->c[index], new, pwr);
+        color_to_rgb16(state->c[index], state->c16[index]);
+    }
+}
+
+// Reset one of the current colors to the one of the style
+static void reset_color(RenderContext *state, int index)
+{
+    change_color16(state, index, state->style_c16[index], 1);
+    state->replaceable[index] = false;
+}
+
 // like change_color, but for alpha component only
 static inline void change_alpha(uint32_t *var, int32_t new, double pwr)
 {
@@ -717,9 +759,11 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
             if (!has_backslash_arg)
                 continue;
             p = args[cnt].start;
+            memset(state->replaceable, 0, sizeof(state->replaceable));
             if (args[cnt].end < end) {
                 assert(!nested);
                 p = ass_parse_tags(state, p, args[cnt].end, k, true);
+                memset(state->replaceable, 0, sizeof(state->replaceable));
             } else {
                 assert(q == end);
                 // No other tags can possibly follow this \t tag,
@@ -751,33 +795,43 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
                     state->clip_drawing_mode = 0;
             }
         } else if (tag("c") || tag("1c")) {
-            if (nargs) {
-                uint32_t val = parse_color_tag(args->start);
-                change_color(&state->c[0], val, pwr);
-            } else
-                change_color(&state->c[0],
-                             state->style->PrimaryColour, 1);
+            if (nargs)
+                change_color8(state, 0, parse_color_tag(args->start), pwr);
+            else
+                reset_color(state, 0);
         } else if (tag("2c")) {
-            if (nargs) {
-                uint32_t val = parse_color_tag(args->start);
-                change_color(&state->c[1], val, pwr);
-            } else
-                change_color(&state->c[1],
-                             state->style->SecondaryColour, 1);
+            if (nargs)
+                change_color8(state, 1, parse_color_tag(args->start), pwr);
+            else
+                reset_color(state, 1);
         } else if (tag("3c")) {
-            if (nargs) {
-                uint32_t val = parse_color_tag(args->start);
-                change_color(&state->c[2], val, pwr);
-            } else
-                change_color(&state->c[2],
-                             state->style->OutlineColour, 1);
+            if (nargs)
+                change_color8(state, 2, parse_color_tag(args->start), pwr);
+            else
+                reset_color(state, 2);
         } else if (tag("4c")) {
-            if (nargs) {
-                uint32_t val = parse_color_tag(args->start);
-                change_color(&state->c[3], val, pwr);
-            } else
-                change_color(&state->c[3],
-                             state->style->BackColour, 1);
+            if (nargs)
+                change_color8(state, 3, parse_color_tag(args->start), pwr);
+            else
+                reset_color(state, 3);
+        } else if (tag("1hc") || tag("2hc") || tag("3hc") || tag("4hc")) {
+            int index = p[-3] - '1';
+            uint16_t rgb[3];
+            if (!nargs)
+                reset_color(state, index);
+            else if (ass_parse_color16(args->start, args->end, rgb)) {
+                // Within \t, both would be animated one after the other
+                if (state->replaceable[index])
+                    memcpy(state->c16[index], state->replaced_c16[index],
+                           sizeof(state->c16[index]));
+                state->replaceable[index] = false;
+                change_color16(state, index, rgb, pwr);
+            } else if (!render_priv->track->parser_priv->warned_color_tag) {
+                render_priv->track->parser_priv->warned_color_tag = true;
+                ass_msg(render_priv->library, MSGL_WARN, "Ignoring invalid \\%dhc%.*s, "
+                        "further ones won't be reported",
+                        index + 1, (int) (args->end - args->start), args->start);
+            }
         } else if (tag("1a")) {
             if (nargs) {
                 uint32_t val = parse_alpha_tag(args->start);

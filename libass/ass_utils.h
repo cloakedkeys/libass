@@ -171,6 +171,7 @@ void ass_utf16be_to_utf8(char *dst, size_t dst_size, uint8_t *src, size_t src_si
 #endif
 void ass_msg(ASS_Library *priv, int lvl, const char *fmt, ...);
 int ass_lookup_style(ASS_Track *track, char *name);
+bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3]);
 
 /* defined in ass_strtod.c */
 double ass_strtod(const char *string, char **endPtr);
@@ -189,6 +190,22 @@ static inline void rskip_spaces(char **str, char *limit)
     while ((p > limit) && ((p[-1] == ' ') || (p[-1] == '\t')))
         --p;
     *str = p;
+}
+
+// Components with 16 bits which are the same as those of a color with 8 bits
+static inline void color_to_rgb16(uint32_t color, uint16_t rgb[3])
+{
+    for (int i = 0; i < 3; i++)
+        rgb[i] = 257 * (color >> (24 - 8 * i) & 0xFF);
+}
+
+// Closest color with 8 bits, with the alpha of another one
+static inline uint32_t rgb16_to_color(const uint16_t rgb[3], uint32_t alpha)
+{
+    uint32_t color = alpha & 0xFF;
+    for (int i = 0; i < 3; i++)
+        color |= (rgb[i] * 255u + 32767) / 65535 << (24 - 8 * i);
+    return color;
 }
 
 /**

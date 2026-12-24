@@ -64,6 +64,7 @@ typedef struct {
     uint32_t clip_inverse;
     uint32_t color;
     int32_t x, y, w, h;         // position is relative to the region
+    uint16_t rgb[3], padding;
 } ImageKey;
 
 typedef struct {
@@ -357,6 +358,7 @@ static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
         .y = img->dst_y - region->dst_y,
         .w = img->w,
         .h = img->h,
+        .rgb = { priv->rgb[0], priv->rgb[1], priv->rgb[2] },
     };
     if (priv->clip) {
         // The buffer is specific to this frame, but not what it was made from
@@ -495,10 +497,13 @@ static void convert_color(const ASS_Compositor *comp, float rgb[3],
     }
 }
 
-static void get_color(const ASS_Compositor *comp, uint32_t color,
+static void get_color(const ASS_Compositor *comp, const ASS_Image *img,
                       ASS_RegionRole role, uint16_t out[4])
 {
-    float rgb[3] = { _r(color) / 255.f, _g(color) / 255.f, _b(color) / 255.f };
+    const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
+    float rgb[3];
+    for (int i = 0; i < 3; i++)
+        rgb[i] = priv->rgb[i] / 65535.f;
     convert_color(comp, rgb, ASS_COLOR_SCRIPT, role, out);
     out[3] = 65535;
 }
@@ -679,7 +684,7 @@ static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
     int clip_row;
     const Bitmap *bm = get_source(img, &offset, &clip_row);
     uint16_t text_color[4];
-    get_color(comp, img->color, role, text_color);
+    get_color(comp, img, role, text_color);
     const uint32_t opacity = 257 * (255 - _a(img->color));
 
     // Planes in the order of the output format
@@ -744,7 +749,7 @@ static bool blend_rows(ASS_Compositor *comp, const RegionPriv *region,
         }
 
         uint16_t color[4];
-        get_color(comp, img->color, role, color);
+        get_color(comp, img, role, color);
         engine->blend_mask(dst, stride, img->bitmap + (top - y) * img->stride,
                            img->stride, img->w, height, color, 255 - _a(img->color));
     }
