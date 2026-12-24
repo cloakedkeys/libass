@@ -23,19 +23,6 @@
 #include <stdint.h>
 
 /*
- * Intrinsics need more support by the compiler than assembly. For AVX2, it has
- * to be possible to enable it for single functions.
- */
-#if CONFIG_ASM && (defined(__clang__) || defined(_MSC_VER) || \
-    (defined(__GNUC__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9))))
-#if ARCH_X86
-#define HAVE_COLOR_AVX2 1
-#elif ARCH_AARCH64
-#define HAVE_COLOR_NEON 1
-#endif
-#endif
-
-/*
  * All of these routines require some basic preconditions about their args:
  * - Widths and heights must be > 0
  * - For be_blur, width and height must be > 1

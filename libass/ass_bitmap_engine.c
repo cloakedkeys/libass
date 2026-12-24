@@ -98,9 +98,15 @@
     engine.align_order = align_order_;
 
 
+#define SAMPLE_PROTOTYPES(suffix) \
+    SampleColorFunc  ass_sample_color_  ## suffix; \
+    SampleBorderFunc ass_sample_border_ ## suffix;
+
+#define SAMPLE_FUNCTIONS(suffix) \
+    GENERIC_FUNCTION(sample_color,  suffix) \
+    GENERIC_FUNCTION(sample_border, suffix)
+
 #define COLOR_PROTOTYPES(suffix) \
-    SampleColorFunc    ass_sample_color_     ## suffix; \
-    SampleBorderFunc   ass_sample_border_    ## suffix; \
     AddColorPlanesFunc ass_add_color_planes_ ## suffix; \
     BlendMaskFunc      ass_blend_mask_       ## suffix; \
     MixColorsFunc      ass_mix_colors_       ## suffix; \
@@ -108,8 +114,6 @@
     RoundTo8BitFunc    ass_round_to_8bit_    ## suffix;
 
 #define COLOR_FUNCTIONS(suffix) \
-    GENERIC_FUNCTION(sample_color,     suffix) \
-    GENERIC_FUNCTION(sample_border,    suffix) \
     GENERIC_FUNCTION(add_color_planes, suffix) \
     GENERIC_FUNCTION(blend_mask,       suffix) \
     GENERIC_FUNCTION(mix_colors,       suffix) \
@@ -183,9 +187,11 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
 {
     ALL_PROTOTYPES(16, c)
     BLUR_PROTOTYPES(32, c)
+    SAMPLE_PROTOTYPES(c)
     COLOR_PROTOTYPES(c)
     BitmapEngine engine = {0};
     engine.tile_order = mask & ASS_FLAG_LARGE_TILES ? 5 : 4;
+    SAMPLE_FUNCTIONS(c)
     COLOR_FUNCTIONS(c)
 
 #if CONFIG_ASM
@@ -194,14 +200,16 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     if (flags & ASS_CPU_FLAG_X86_AVX2) {
         ALL_PROTOTYPES(32, avx2)
         ALL_FUNCTIONS(5, 32, avx2)
-#ifdef HAVE_COLOR_AVX2
+        SAMPLE_PROTOTYPES(avx2)
+        SAMPLE_FUNCTIONS(avx2)
         COLOR_PROTOTYPES(avx2)
         COLOR_FUNCTIONS(avx2)
-#endif
         return engine;
     } else if (flags & ASS_CPU_FLAG_X86_SSE2) {
         ALL_PROTOTYPES(16, sse2)
         ALL_FUNCTIONS(4, 16, sse2)
+        COLOR_PROTOTYPES(sse2)
+        COLOR_FUNCTIONS(sse2)
         if (flags & ASS_CPU_FLAG_X86_SSSE3) {
             ALL_PROTOTYPES(16, ssse3)
             RASTERIZER_FUNCTION(fill_generic, ssse3)
@@ -216,10 +224,10 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     if (flags & ASS_CPU_FLAG_ARM_NEON) {
         ALL_PROTOTYPES(16, neon)
         ALL_FUNCTIONS(4, 16, neon)
-#ifdef HAVE_COLOR_NEON
+        SAMPLE_PROTOTYPES(neon)
+        SAMPLE_FUNCTIONS(neon)
         COLOR_PROTOTYPES(neon)
         COLOR_FUNCTIONS(neon)
-#endif
         return engine;
     }
 #endif

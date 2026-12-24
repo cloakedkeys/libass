@@ -27,7 +27,7 @@ src_x86 = files(
     'x86/be_blur.asm',
     'x86/blend_bitmaps.asm',
     'x86/blur.asm',
-    'x86/color_avx2.c',
+    'x86/color.asm',
     'x86/cpuid.asm',
     'x86/rasterizer.asm',
 )
@@ -36,7 +36,7 @@ src_aarch64 = files(
     'aarch64/be_blur.S',
     'aarch64/blend_bitmaps.S',
     'aarch64/blur.S',
-    'aarch64/color_neon.c',
+    'aarch64/color.S',
     'aarch64/rasterizer.S',
 )
 src_fontconfig = files('ass_fontconfig.c')
