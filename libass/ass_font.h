@@ -76,6 +76,7 @@ uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol);
 bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
                         ASS_Hinting hinting);
 bool ass_font_load_strike_metrics(FT_Face face, int glyph_index);
+double ass_face_get_strike_shift(FT_Face face);
 bool ass_font_load_plain_glyph(ASS_Font *font, int face_index, int glyph_index);
 void ass_font_clear(ASS_Font *font);
 

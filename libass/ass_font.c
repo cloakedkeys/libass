@@ -1015,6 +1015,16 @@ bool ass_font_load_strike_metrics(FT_Face face, int glyph_index)
 }
 
 /**
+ * \brief Get how far bitmaps have to be moved downwards, relative to the em size.
+ * Core Text does this for Apple Color Emoji, although nothing within the font
+ * says so. Otherwise, emoji would be too high compared to text.
+ */
+double ass_face_get_strike_shift(FT_Face face)
+{
+    return face->family_name && !strcmp(face->family_name, "Apple Color Emoji") ? 0.125 : 0;
+}
+
+/**
  * \brief Load a glyph without hinting and without imitating bold or italic
  */
 bool ass_font_load_plain_glyph(ASS_Font *font, int face_index, int glyph_index)

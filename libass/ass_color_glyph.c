@@ -77,6 +77,8 @@ static inline int total_alpha(const uint8_t *pix)
  * \brief Find out how much of each pixel is covered, regardless of translucency.
  * Pixels at an edge are only recognizable as being partly covered
  * because they are more transparent than their neighbors.
+ * Isolated pixels are ignored: Apple Color Emoji uses barely visible ones in
+ * the corners to mark the extents, which must not get a border.
  */
 static void detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
 {
@@ -84,14 +86,20 @@ static void detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
     for (int y = 0; y < h; y++) {
         uint8_t *pix = pixels + y * stride;
         for (int x = 0; x < w; x++, pix += SRC_SIZE) {
-            int alpha = total_alpha(pix), max = alpha;
+            int alpha = total_alpha(pix), max = 0;
             if (alpha < min_alpha || alpha == 255) {
                 pix[SRC_SHAPE] = alpha == 255 ? 255 : 0;
                 continue;
             }
             for (int i = -1; i <= 1; i++)
                 for (int j = -1; j <= 1; j++)
-                    max = FFMAX(max, total_alpha(pix + i * stride + j * SRC_SIZE));
+                    if (i || j)
+                        max = FFMAX(max, total_alpha(pix + i * stride + j * SRC_SIZE));
+            if (max < min_alpha) {
+                pix[SRC_SHAPE] = 0;
+                continue;
+            }
+            max = FFMAX(max, alpha);
             pix[SRC_SHAPE] = (255 * alpha + max / 2) / max;
         }
     }
@@ -175,7 +183,7 @@ static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
     v->h = bitmap->rows;
     v->ppem = FFMAX(face->size->metrics.y_ppem, 1);
     v->left = face->glyph->bitmap_left;
-    v->top  = face->glyph->bitmap_top;
+    v->top  = face->glyph->bitmap_top - ass_lrint(ass_face_get_strike_shift(face) * v->ppem);
     size_t size = alloc_source(v);
     if (!size)
         return 0;
