@@ -26,6 +26,9 @@
 // Bounds both the number of regions in a frame and the time needed to find them
 #define MAX_REGIONS 32
 
+// Rows blended at once for output with 8 bits, few enough to stay in the cache
+#define STRIP_HEIGHT 64
+
 // Entries per component of the table used for converting inherent colors
 #define COLOR_TABLE_SIZE 33
 
@@ -69,6 +72,7 @@ struct ass_compositor {
     void *convert_data;
     uint16_t (*color_table)[3]; // created when needed, NULL if outdated
     uint64_t last_id;
+    Bitmap strip;               // reused buffer, width in bytes
 
     // Previous result, all NULL if there is none
     FramePriv *frame;
@@ -429,9 +433,11 @@ static void get_clip(const ASS_ImagePriv *priv, int x, int y, int width,
 /**
  * \brief Blend text including glyphs with inherent colors.
  * As long as the result is rounded monotonically, colors never exceed alpha.
+ * \param dst position of the first of the rows
  */
 static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
-                              ptrdiff_t dst_stride, const ASS_Image *img)
+                              ptrdiff_t dst_stride, const ASS_Image *img,
+                              int first_row, int n_rows)
 {
     const BitmapEngine *engine = &comp->renderer->engine;
     const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
@@ -454,7 +460,7 @@ static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
     for (int i = 0; i < MAX_WIDTH; i++)
         k[i] = opacity;
 
-    for (int y = 0; y < img->h; y++) {
+    for (int y = first_row; y < first_row + n_rows; y++) {
         for (int x = 0; x < img->w; x += MAX_WIDTH) {
             int width = FFMIN(img->w - x, MAX_WIDTH);
             const uint8_t *planes[N_COLOR_PLANES];
@@ -473,6 +479,44 @@ static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
 }
 
 /**
+ * \brief Blend the parts of images within some rows of a region.
+ * \param buf zeroed buffer for these rows
+ * \param stride distance between rows in pixel components
+ */
+static bool blend_rows(ASS_Compositor *comp, const RegionPriv *region,
+                       const ASS_Image **images, uint16_t *buf, ptrdiff_t stride,
+                       int first_row, int n_rows)
+{
+    const BitmapEngine *engine = &comp->renderer->engine;
+    for (size_t i = 0; i < region->n_images; i++) {
+        const ASS_Image *img = images[i];
+        int x = img->dst_x - region->result.dst_x;
+        int y = img->dst_y - region->result.dst_y;
+        assert(x >= 0 && x + img->w <= region->result.w);
+        assert(y >= 0 && y + img->h <= region->result.h);
+
+        int top = FFMAX(y, first_row);
+        int height = FFMIN(y + img->h, first_row + n_rows) - top;
+        if (height <= 0)
+            continue;
+        uint16_t *dst = buf + (top - first_row) * stride + 4 * x;
+
+        if (has_inherent_colors(img)) {
+            if (comp->convert && !init_color_table(comp))
+                return false;
+            blend_color_image(comp, dst, stride, img, top - y, height);
+            continue;
+        }
+
+        uint16_t color[4];
+        get_color(comp, img->color, color);
+        engine->blend_mask(dst, stride, img->bitmap + (top - y) * img->stride,
+                           img->stride, img->w, height, color, 255 - _a(img->color));
+    }
+    return true;
+}
+
+/**
  * \brief Blend all images of a region.
  * Uses 16 bits per component, as with 8 bits the rounding errors of many
  * faint layers add up to clearly visible differences.
@@ -481,42 +525,40 @@ static PixelBuffer *blend_region(ASS_Compositor *comp, const RegionPriv *region,
                                  const ASS_Image **images)
 {
     const BitmapEngine *engine = &comp->renderer->engine;
-    PixelBuffer *pixels = alloc_pixels(engine, &region->result, 8, true);
+    const int w = region->result.w, h = region->result.h;
+    bool deep = comp->format == ASS_PIXFMT_RGBA16;
+    PixelBuffer *pixels = alloc_pixels(engine, &region->result, deep ? 8 : 4, deep);
     if (!pixels)
         return NULL;
+    Bitmap *bm = &pixels->bm;
 
-    uint16_t *buf = (uint16_t *) pixels->bm.buffer;
-    ptrdiff_t stride = pixels->bm.stride / 2;
-    for (size_t i = 0; i < region->n_images; i++) {
-        const ASS_Image *img = images[i];
-        int x = img->dst_x - region->result.dst_x;
-        int y = img->dst_y - region->result.dst_y;
-        assert(x >= 0 && x + img->w <= region->result.w);
-        assert(y >= 0 && y + img->h <= region->result.h);
-
-        if (has_inherent_colors(img)) {
-            if (comp->convert && !init_color_table(comp)) {
-                unref_pixels(pixels);
-                return NULL;
-            }
-            blend_color_image(comp, buf + y * stride + 4 * x, stride, img);
-            continue;
-        }
-
-        uint16_t color[4];
-        get_color(comp, img->color, color);
-        engine->blend_mask(buf + y * stride + 4 * x, stride, img->bitmap, img->stride,
-                           img->w, img->h, color, 255 - _a(img->color));
-    }
-    if (comp->format == ASS_PIXFMT_RGBA16)
+    if (deep) {
+        if (!blend_rows(comp, region, images, (uint16_t *) bm->buffer, bm->stride / 2, 0, h))
+            goto fail;
         return pixels;
+    }
 
-    PixelBuffer *result = alloc_pixels(engine, &region->result, 4, false);
-    for (int32_t y = 0; result && y < result->bm.h; y++)
-        engine->round_to_8bit(result->bm.buffer + y * result->bm.stride,
-                              buf + y * stride, result->bm.w);
+    if (w > INT_MAX / 8)
+        goto fail;
+    if (comp->strip.w < 8 * w &&
+            !ass_realloc_bitmap(engine, &comp->strip, 8 * w, STRIP_HEIGHT))
+        goto fail;
+    uint16_t *strip = (uint16_t *) comp->strip.buffer;
+    size_t stride = ass_align((size_t) 1 << engine->align_order, 8 * w);
+    for (int top = 0; top < h; top += STRIP_HEIGHT) {
+        int height = FFMIN(h - top, STRIP_HEIGHT);
+        memset(strip, 0, stride * height);
+        if (!blend_rows(comp, region, images, strip, stride / 2, top, height))
+            goto fail;
+        for (int y = 0; y < height; y++)
+            engine->round_to_8bit(bm->buffer + (top + y) * bm->stride,
+                                  strip + y * (stride / 2), bm->w);
+    }
+    return pixels;
+
+fail:
     unref_pixels(pixels);
-    return result;
+    return NULL;
 }
 
 
@@ -571,6 +613,7 @@ void ass_compositor_free(ASS_Compositor *comp)
         return;
     forget_frame(comp);
     free(comp->color_table);
+    ass_free_bitmap(&comp->strip);
     free(comp);
 }
 
