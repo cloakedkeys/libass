@@ -397,16 +397,17 @@ static void convert_by_source(float rgb[3], ASS_ColorSource source, void *data)
     rgb[2] = source == ASS_COLOR_FONT ? srgb_to_linear(rgb[2]) : 0;
 }
 
-static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable,
-                           const char *text, void (*convert)(float *, ASS_ColorSource, void *),
-                           void *data)
+static float *render_format(ASS_Library *lib, ASS_Renderer *renderer,
+                            ASS_PixelFormat format, bool enable, const char *text,
+                            void (*convert)(float *, ASS_ColorSource, void *),
+                            void *data)
 {
     char event[256];
     snprintf(event, sizeof(event), "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
              "{\\an7%s\\fs100\\fnTest CBDT}%s\n", strstr(text, "\\pos") ? "" : "\\pos(20,20)", text);
     ASS_Track *track = create_track(lib, event);
     CHECK(!ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, enable));
-    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, format));
     ass_compositor_set_color_func(comp, convert, data);
     const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 500, NULL));
     float *pixels = flatten(frame);
@@ -414,6 +415,13 @@ static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable
     ass_compositor_free(comp);
     ass_free_track(track);
     return pixels;
+}
+
+static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable,
+                           const char *text, void (*convert)(float *, ASS_ColorSource, void *),
+                           void *data)
+{
+    return render_format(lib, renderer, ASS_PIXFMT_RGBA16, enable, text, convert, data);
 }
 
 #define FACE      "\xF0\x9F\x98\x80" // U+1F600, opaque
@@ -516,6 +524,43 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
             break;
         }
     free(pixels);
+}
+
+/**
+ * \brief Test that output with 8 bits is the one with 16 bits, only rounded.
+ */
+static void test_rounding(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    // Everything is higher than the parts blended at once
+    static const char *texts[] = {
+        "{\\pos(20,3)\\fs170\\bord3\\shad5\\alpha&H30&}" FACE BUBBLE,
+        "{\\pos(20,3)\\fs170\\clip(m 30 0 l 200 90 30 180)}" FACE BUBBLE,
+        "{\\pos(20,3)\\fs170\\iclip(m 30 9 l 200 90 30 170)\\blur4}" FACE BUBBLE,
+        "{\\pos(20,3)\\fs170\\clip(20,63,300,130)}" FACE BUBBLE,
+        "{\\pos(20,3)\\fs170}" FACE "{\\p1\\1a&H90&}m 0 0 l 90 0 40 170 0 90",
+    };
+    static const ASS_PixelFormat formats[] = {
+        ASS_PIXFMT_RGBA16, ASS_PIXFMT_RGBA8, ASS_PIXFMT_BGRA8,
+    };
+    for (size_t i = 0; i < 2 * sizeof(texts) / sizeof(texts[0]); i++) {
+        const char *text = texts[i / 2];
+        int n_calls[2] = {0};
+        float *res[3];
+        for (int j = 0; j < 3; j++)
+            res[j] = render_format(lib, renderer, formats[j], true, text,
+                                   i % 2 ? convert_by_source : NULL, n_calls);
+        int n_wrong = 0;
+        for (int j = 0; j < N_COMPONENTS; j++) {
+            float expected = floorf(res[0][j] * 255 + 0.5f) / 255.0f;
+            n_wrong += res[1][j] != expected || res[2][j] != expected;
+        }
+        if (n_wrong) {
+            printf("%s: %d components aren't rounded correctly\n", text, n_wrong);
+            failures++;
+        }
+        for (int j = 0; j < 3; j++)
+            free(res[j]);
+    }
 }
 
 /**
@@ -640,6 +685,7 @@ int main(int argc, char *argv[])
         // Everything cached belongs to the old fonts
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
         test_color_glyphs(lib, renderer);
+        test_rounding(lib, renderer);
     }
 
     if (has_colr_font)
