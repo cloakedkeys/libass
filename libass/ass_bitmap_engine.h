@@ -62,6 +62,126 @@ typedef void ParamFilterFunc(int16_t *restrict dst, const int16_t *restrict src,
                              size_t src_width, size_t src_height,
                              const int16_t *restrict param);
 
+/*
+ * Functions for color glyphs and ASS_Compositor. None of these require any
+ * alignment, and widths can be 0. Everything is calculated using integers,
+ * and all versions have to return exactly the same.
+ */
+
+// Order of the interleaved components of glyph sources
+enum { SRC_ALPHA, SRC_RED, SRC_GREEN, SRC_BLUE, SRC_SHAPE, SRC_TEXT };
+// Unused components allow handling whole pixels as uint64_t
+#define SRC_SIZE 8
+
+// Number of pixels for which functions that work on blocks get positions
+#define COLOR_BLOCK_SIZE 8
+// Largest number of samples per pixel along each axis
+#define MAX_COLOR_SAMPLES 16
+// Shape, text, alpha, red, green, blue
+#define N_SAMPLED_PLANES 6
+
+typedef struct {
+    // Including one empty pixel on each side. Positions are 24.8 fixed point
+    // and relative to the center of the first one.
+    const uint8_t *pixels;
+    ptrdiff_t stride;
+    int32_t max_x, max_y;       // largest valid integer part of positions
+} ColorSampler;
+
+// Offsets of all samples within a pixel, their number is a power of two
+typedef struct {
+    int order;
+    int32_t x[MAX_COLOR_SAMPLES * MAX_COLOR_SAMPLES];
+    int32_t y[MAX_COLOR_SAMPLES * MAX_COLOR_SAMPLES];
+} SamplePattern;
+
+/**
+ * \brief Resample pixels. Positions outside of the source are transparent.
+ * \param pos_x, pos_y COLOR_BLOCK_SIZE positions
+ * \param n number of pixels to be written, at most COLOR_BLOCK_SIZE
+ */
+typedef void SampleColorFunc(uint8_t *const dst[N_SAMPLED_PLANES],
+                             const ColorSampler *sampler, const SamplePattern *samples,
+                             const int32_t *pos_x, const int32_t *pos_y, size_t n);
+
+typedef struct {
+    // Positions are 24.8 fixed point and relative to the center of the first
+    // pixel. Positions outside are moved to the edge.
+    const int16_t *dist;        // rows without gaps
+    int32_t w, h;               // at least 2
+} DistanceSampler;
+
+/*
+ * Coverage of a pixel is its distance to the edge of the border in pixels on
+ * the screen, plus 0.5. To convert the distance, find out how much it changes
+ * from pixel to pixel. This is measured over a distance of at least about one
+ * pixel of the field, as it isn't precise enough otherwise.
+ */
+typedef struct {
+    int32_t size;               // border size, with 16 more fractional bits
+    int32_t dx[2], dy[2];       // half of the distance used for measuring
+    int shift, depth_shift;     // to get at most MAX_BORDER_GRADIENT
+} BorderParams;
+
+// Limited such that sums of two squares are less than 2^22. Up to that, square
+// roots in single precision are exact when rounded down.
+#define MAX_BORDER_GRADIENT 1447
+// Pixels at least that far from the edge are either 0 or 255 for any gradient
+#define MAX_BORDER_DEPTH 1024
+
+/**
+ * \brief Get the coverage of borders, parameters are like for SampleColorFunc.
+ */
+typedef void SampleBorderFunc(uint8_t *dst, const DistanceSampler *sampler,
+                              const BorderParams *params,
+                              const int32_t *pos_x, const int32_t *pos_y, size_t n);
+
+/**
+ * \brief Add coverage and colors of a glyph below what is there already.
+ * \param dst, src text, alpha, red, green, blue. All except for the first
+ * one of src can be NULL.
+ */
+typedef void AddColorPlanesFunc(uint8_t *const dst[5], const uint8_t *const src[5],
+                                size_t width);
+
+/**
+ * \brief Blend a mask of a single color onto premultiplied 16-bit pixels.
+ * Rounding is monotonic, so color components never exceed alpha.
+ * \param dst_stride distance between rows in pixel components
+ * \param opacity from 0 to 255
+ */
+typedef void BlendMaskFunc(uint16_t *restrict dst, ptrdiff_t dst_stride,
+                           const uint8_t *restrict src, ptrdiff_t src_stride,
+                           size_t width, size_t height,
+                           const uint16_t color[4], unsigned opacity);
+
+/**
+ * \brief Convert planes to premultiplied 16-bit pixels.
+ * \param src text, alpha, and color components in the order of dst
+ * \param color color of the text
+ */
+typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
+                           const uint16_t color[4], size_t width);
+
+/**
+ * \brief Blend premultiplied 16-bit pixels.
+ * \param opacity one value from 0 to 65535 for each pixel
+ */
+typedef void BlendPixelsFunc(uint16_t *restrict dst, const uint16_t *restrict src,
+                             const uint16_t *restrict opacity, size_t width);
+
+/**
+ * \brief Round 16-bit components to 8 bits.
+ */
+typedef void RoundTo8BitFunc(uint8_t *restrict dst, const uint16_t *restrict src,
+                             size_t n);
+
+static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
+{
+    uint32_t val = a * b + 32767;
+    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
+}
+
 typedef struct {
     int align_order;  // log2(alignment)
 
@@ -85,6 +205,15 @@ typedef struct {
     FilterFunc *shrink_horz, *shrink_vert;
     FilterFunc *expand_horz, *expand_vert;
     ParamFilterFunc *blur_horz[5], *blur_vert[5];
+
+    // color functions
+    SampleColorFunc *sample_color;
+    SampleBorderFunc *sample_border;
+    AddColorPlanesFunc *add_color_planes;
+    BlendMaskFunc *blend_mask;
+    MixColorsFunc *mix_colors;
+    BlendPixelsFunc *blend_pixels;
+    RoundTo8BitFunc *round_to_8bit;
 } BitmapEngine;
 
 enum {

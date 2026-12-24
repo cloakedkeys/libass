@@ -61,6 +61,7 @@ static const struct {
     { "blend_bitmaps", checkasm_check_blend_bitmaps },
     { "be_blur", checkasm_check_be_blur },
     { "blur", checkasm_check_blur },
+    { "color", checkasm_check_color },
     { 0 }
 };
 

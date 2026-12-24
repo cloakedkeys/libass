@@ -42,6 +42,12 @@ and there are no stability guarantees for these manual defines.
   - `2` enable additional asserts that may seriously impact performance
   - `3` additionally assert assumptions usually pledged to the compiler for optimization purposes
 
+Using the library
+=================
+All functions are documented in [ass.h](libass/ass.h).
+See [doc/compositor.md](doc/compositor.md) for how to get frames which are
+already blended, including emoji with colors.
+
 Information about the ASS format:
 =================================
 - [ASS format overview](https://github.com/libass/libass/wiki/ASS-File-Format-Guide)

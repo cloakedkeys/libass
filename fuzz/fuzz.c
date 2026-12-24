@@ -50,6 +50,20 @@
 #define STR_(x) #x
 #define STR(x) STR_(x)
 
+// Additional fonts, e.g. compare/test/color to always have some with colors.
+// Can be overridden by an option in standalone builds
+#ifdef ASSFUZZ_FONTS_DIR
+    #define FONTS_DIR STR(ASSFUZZ_FONTS_DIR)
+#else
+    #define FONTS_DIR NULL
+#endif
+
+// Whether to use fonts embedded in the input. This also fuzzes the libraries
+// for reading fonts, so not all of the issues found are in libass
+#ifndef ASSFUZZ_EXTRACT_FONTS
+    #define ASSFUZZ_EXTRACT_FONTS 0
+#endif
+
 // MSAN: will trigger MSAN if any pixel in bitmap not written to (costly)
 #ifndef ASSFUZZ_HASH_WHOLEBITMAP
     #define ASSFUZZ_HASH_WHOLEBITMAP 0
@@ -60,6 +74,8 @@ ASS_Renderer *ass_renderer = NULL;
 // one for each ASS_PixelFormat
 ASS_Compositor *ass_compositors[3] = {0};
 bool quiet = false;
+const char *fonts_dir = FONTS_DIR;
+bool extract_fonts = ASSFUZZ_EXTRACT_FONTS;
 
 uint8_t hval = 0;
 
@@ -142,6 +158,9 @@ static bool init(void)
     }
 
     ass_set_message_cb(ass_library, msg_callback, NULL);
+    if (fonts_dir)
+        ass_set_fonts_dir(ass_library, fonts_dir);
+    ass_set_extract_fonts(ass_library, extract_fonts);
 
     if (!init_renderer()) {
         ass_library_done(ass_library);
@@ -296,6 +315,16 @@ static bool parse_cmdline(int argc, char *argv[], struct settings *settings)
             quiet = true;
             break;
 
+        case 'e':
+            extract_fonts = true;
+            break;
+
+        case 'f':
+            if (argc - i < 2 || !argv[i + 1])
+                return false;
+            fonts_dir = argv[++i];
+            break;
+
         case 'o':
             settings->mode = WRITEOUT_TRACK;
             // optional argument
@@ -352,9 +381,15 @@ int main(int argc, char *argv[])
 
     struct settings settings;
     if (!parse_cmdline(argc, argv, &settings)) {
-        printf("usage: %s [-q] [-o [output_file]] [--] <subtitle file>\n"
+        printf("usage: %s [-q] [-e] [-f <directory>] [-o [output_file]] [--] <subtitle file>\n"
                "  -q:\n"
                "    Hide libass log messages\n"
+               "\n"
+               "  -e:\n"
+               "    Use fonts embedded in the subtitle file\n"
+               "\n"
+               "  -f <directory>:\n"
+               "    Load all fonts from this directory\n"
                "\n"
                "  -o [FILE]:\n"
                "    Write out parsed file content in a standardized form\n"

@@ -269,46 +269,6 @@ static void unref_pixels(PixelBuffer *pixels)
 }
 
 /**
- * \brief Blend a mask of a single color onto premultiplied 16-bit pixels.
- * Rounding is monotonic, so color components never exceed alpha.
- * \param dst_stride distance between rows in pixel components
- * \param color components in the order of the output format
- * \param opacity from 0 to 255
- */
-static void blend_mask(uint16_t *restrict dst, ptrdiff_t dst_stride,
-                       const uint8_t *restrict src, ptrdiff_t src_stride,
-                       size_t width, size_t height,
-                       const uint16_t color[4], unsigned opacity)
-{
-    // Scale such that src = opacity = 255 results in 65535 << 8
-    const uint32_t mul = (opacity * (257 << 8) + 127) / 255;
-
-    for (size_t y = 0; y < height; y++) {
-        for (size_t x = 0; x < width; x++) {
-            uint32_t k = src[x] * mul >> 8;
-            for (int i = 0; i < 4; i++) {
-                uint32_t val = dst[4 * x + i] * (65535 - k) + color[i] * k + 32767;
-                // equivalent to val / 65535
-                dst[4 * x + i] = (val + (val >> 16) + 1) >> 16;
-            }
-        }
-        dst += dst_stride;
-        src += src_stride;
-    }
-}
-
-static void convert_16to8(Bitmap *dst, const Bitmap *src)
-{
-    for (int32_t y = 0; y < dst->h; y++) {
-        uint8_t *restrict out = dst->buffer + y * dst->stride;
-        const uint16_t *restrict in =
-            (const uint16_t *) (src->buffer + y * src->stride);
-        for (int32_t x = 0; x < dst->w; x++)
-            out[x] = (in[x] * 255u + 32895) >> 16;  // round(in / 257)
-    }
-}
-
-/**
  * \param out components in the order of the output format
  */
 static void convert_color(const ASS_Compositor *comp, float rgb[3],
@@ -391,15 +351,9 @@ static void lookup_color(const ASS_Compositor *comp, const float rgb[3], float o
  * \brief Get premultiplied 16-bit components of an inherent color.
  * \param rgb premultiplied by alpha
  */
-static inline void get_inherent_color(const ASS_Compositor *comp, const uint8_t rgb[3],
-                                      uint8_t alpha, uint32_t out[3])
+static inline void convert_inherent_color(const ASS_Compositor *comp, const uint8_t rgb[3],
+                                          uint8_t alpha, uint16_t out[3])
 {
-    if (!comp->convert) {
-        bool bgr = comp->format == ASS_PIXFMT_BGRA8;
-        for (int i = 0; i < 3; i++)
-            out[bgr ? 2 - i : i] = 257 * rgb[i];
-        return;
-    }
     // Conversion isn't linear, so it has to be done without alpha
     float color[3], res[3];
     for (int i = 0; i < 3; i++)
@@ -407,12 +361,6 @@ static inline void get_inherent_color(const ASS_Compositor *comp, const uint8_t 
     lookup_color(comp, color, res);
     for (int i = 0; i < 3; i++)
         out[i] = FFMIN(res[i] * (alpha / 255.f) + 0.5f, 257 * alpha);
-}
-
-static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
-{
-    uint32_t val = a * b + 32767;
-    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
 }
 
 /**
@@ -426,7 +374,7 @@ static const Bitmap *get_source(const ASS_Image *img, ptrdiff_t *offset, int *cl
     *clip_y = 0;
     if (priv->clip) {
         // Rows can have been removed after applying the clip
-        *clip_y = (img->bitmap - priv->buffer) / img->stride;
+        *clip_y = (int) ((img->bitmap - priv->buffer) / img->stride);
         pixels = priv->unclipped + *clip_y * bm->stride;
     }
     *offset = pixels - bm->buffer;
@@ -440,12 +388,52 @@ static inline bool has_inherent_colors(const ASS_Image *img)
 }
 
 /**
+ * \brief Same as MixColorsFunc, but also converts inherent colors.
+ */
+static void mix_converted_colors(const ASS_Compositor *comp, uint16_t *dst,
+                                 const uint8_t *const src[N_COLOR_PLANES],
+                                 const uint16_t text_color[4], int width)
+{
+    int red = comp->format == ASS_PIXFMT_BGRA8 ? 4 : 2;
+    for (int x = 0; x < width; x++, dst += 4) {
+        uint32_t text = src[0][x], alpha = src[1][x];
+        dst[0] = dst[1] = dst[2] = 0;
+        if (alpha) {
+            const uint8_t rgb[3] = { src[red][x], src[3][x], src[6 - red][x] };
+            convert_inherent_color(comp, rgb, alpha, dst);
+        }
+        for (int i = 0; i < 3; i++)
+            dst[i] += mul_16bit(257 * text, text_color[i]);
+        dst[3] = 257 * (text + alpha);
+    }
+}
+
+/**
+ * \brief Combine opacity with a vector clip.
+ * \param x, y position within the image before removing any rows
+ */
+static void get_clip(const ASS_ImagePriv *priv, int x, int y, int width,
+                     uint32_t opacity, uint16_t *out)
+{
+    const Bitmap *clip = priv->clip;
+    int cy = y - priv->clip_y;
+    for (int i = 0; i < width; i++) {
+        int cx = x + i - priv->clip_x;
+        uint32_t val = 0;
+        if (cx >= 0 && cy >= 0 && cx < clip->w && cy < clip->h)
+            val = clip->buffer[cy * clip->stride + cx];
+        out[i] = mul_16bit(opacity, 257 * (priv->clip_inverse ? 255 - val : val));
+    }
+}
+
+/**
  * \brief Blend text including glyphs with inherent colors.
  * As long as the result is rounded monotonically, colors never exceed alpha.
  */
 static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
                               ptrdiff_t dst_stride, const ASS_Image *img)
 {
+    const BitmapEngine *engine = &comp->renderer->engine;
     const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
     const Bitmap *clip = priv->clip;
     ptrdiff_t offset;
@@ -455,38 +443,30 @@ static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
     get_color(comp, img->color, text_color);
     const uint32_t opacity = 257 * (255 - _a(img->color));
 
+    // Planes in the order of the output format
+    static const uint8_t orders[2][N_COLOR_PLANES] = {
+        { PLANE_TEXT, PLANE_ALPHA, PLANE_RED,  PLANE_GREEN, PLANE_BLUE },
+        { PLANE_TEXT, PLANE_ALPHA, PLANE_BLUE, PLANE_GREEN, PLANE_RED  },
+    };
+    const uint8_t *order = orders[comp->format == ASS_PIXFMT_BGRA8];
+    enum { MAX_WIDTH = 64 };
+    uint16_t src[4 * MAX_WIDTH], k[MAX_WIDTH];
+    for (int i = 0; i < MAX_WIDTH; i++)
+        k[i] = opacity;
+
     for (int y = 0; y < img->h; y++) {
-        const uint8_t *planes[N_COLOR_PLANES];
-        for (int i = 0; i < N_COLOR_PLANES; i++)
-            planes[i] = bm->color[i].buffer + offset + y * bm->stride;
-
-        for (int x = 0; x < img->w; x++) {
-            uint32_t text = planes[PLANE_TEXT][x], alpha = planes[PLANE_ALPHA][x];
-            if (!(text + alpha))
-                continue;
-            uint32_t k = opacity;
-            if (clip) {
-                int cx = x - priv->clip_x, cy = y + clip_row - priv->clip_y;
-                uint32_t val = 0;
-                if (cx >= 0 && cy >= 0 && cx < clip->w && cy < clip->h)
-                    val = clip->buffer[cy * clip->stride + cx];
-                k = mul_16bit(k, 257 * (priv->clip_inverse ? 255 - val : val));
-            }
-
-            uint32_t src[4] = {0};
-            if (alpha) {
-                const uint8_t rgb[3] = {
-                    planes[PLANE_RED][x], planes[PLANE_GREEN][x], planes[PLANE_BLUE][x]
-                };
-                get_inherent_color(comp, rgb, alpha, src);
-            }
-            for (int i = 0; i < 3; i++)
-                src[i] += mul_16bit(257 * text, text_color[i]);
-            src[3] = 257 * (text + alpha);
-
-            uint32_t rest = 65535 - mul_16bit(src[3], k);
-            for (int i = 0; i < 4; i++)
-                dst[4 * x + i] = mul_16bit(dst[4 * x + i], rest) + mul_16bit(src[i], k);
+        for (int x = 0; x < img->w; x += MAX_WIDTH) {
+            int width = FFMIN(img->w - x, MAX_WIDTH);
+            const uint8_t *planes[N_COLOR_PLANES];
+            for (int i = 0; i < N_COLOR_PLANES; i++)
+                planes[i] = bm->color[order[i]].buffer + offset + y * bm->stride + x;
+            if (clip)
+                get_clip(priv, x, y + clip_row, width, opacity, k);
+            if (comp->convert)
+                mix_converted_colors(comp, src, planes, text_color, width);
+            else
+                engine->mix_colors(src, planes, text_color, width);
+            engine->blend_pixels(dst + 4 * x, src, k, width);
         }
         dst += dst_stride;
     }
@@ -525,15 +505,16 @@ static PixelBuffer *blend_region(ASS_Compositor *comp, const RegionPriv *region,
 
         uint16_t color[4];
         get_color(comp, img->color, color);
-        blend_mask(buf + y * stride + 4 * x, stride, img->bitmap, img->stride,
-                   img->w, img->h, color, 255 - _a(img->color));
+        engine->blend_mask(buf + y * stride + 4 * x, stride, img->bitmap, img->stride,
+                           img->w, img->h, color, 255 - _a(img->color));
     }
     if (comp->format == ASS_PIXFMT_RGBA16)
         return pixels;
 
     PixelBuffer *result = alloc_pixels(engine, &region->result, 4, false);
-    if (result)
-        convert_16to8(&result->bm, &pixels->bm);
+    for (int32_t y = 0; result && y < result->bm.h; y++)
+        engine->round_to_8bit(result->bm.buffer + y * result->bm.stride,
+                              buf + y * stride, result->bm.w);
     unref_pixels(pixels);
     return result;
 }
@@ -666,7 +647,7 @@ static bool fill_regions(ASS_Compositor *comp, FramePriv *frame,
             *change = 2;
         }
         result->bitmap = region->pixels->bm.buffer;
-        result->stride = region->pixels->bm.stride;
+        result->stride = (int) region->pixels->bm.stride;
     }
     return true;
 }

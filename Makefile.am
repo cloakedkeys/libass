@@ -14,6 +14,7 @@ AM_CPPFLAGS = -I$(top_srcdir)/libass
 AM_CFLAGS = -std=gnu99 -D_GNU_SOURCE -D_XPLATFORM_SOURCE
 
 EXTRA_DIST = libass.pc.in Changelog MAINTAINERS RELEASEVERSION ltnasm.sh
+EXTRA_DIST += doc/compositor.md
 
 # Source of pre-generated C files
 EXTRA_DIST += legacy_arabic_cmap/ArabicPUASimplified.txt \
@@ -45,6 +46,14 @@ include Makefile_util.am
 
 # Tests
 if ENABLE_FUZZ
+check: check-fuzz-color
+.PHONY: check-fuzz-color
+check-fuzz-color: fuzz/fuzz
+	for name in color colr ; do \
+		dir='$(srcdir)'/compare/test/$$name ; \
+		fuzz/fuzz -q -f "$$dir" "$$dir/$$name.ass" || exit 1 ; \
+	done
+
 check: check-art-fuzz
 .PHONY: check-art-fuzz
 check-art-fuzz: fuzz/fuzz

@@ -91,12 +91,6 @@ typedef struct {
 
 // Helpers
 
-static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
-{
-    uint32_t val = a * b + 32767;
-    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
-}
-
 static inline bool rect_is_empty(const ASS_Rect *rect)
 {
     return rect->x_min >= rect->x_max || rect->y_min >= rect->y_max;
@@ -270,7 +264,7 @@ static void push_outline(Painter *p, const ASS_Outline *outline)
     ptrdiff_t stride = ass_align(align, w);
     uint8_t *mask = ass_aligned_alloc(align, stride * h, false);
     if (!mask || !ass_rasterizer_fill(engine, rst, mask, rect.x_min, rect.y_min,
-                                      w, h, stride)) {
+                                      (int) w, (int) h, stride)) {
         ass_aligned_free(mask);
         p->failed = true;
         return;
