@@ -194,7 +194,7 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     if (flags & ASS_CPU_FLAG_X86_AVX2) {
         ALL_PROTOTYPES(32, avx2)
         ALL_FUNCTIONS(5, 32, avx2)
-#if HAVE_COLOR_AVX2
+#ifdef HAVE_COLOR_AVX2
         COLOR_PROTOTYPES(avx2)
         COLOR_FUNCTIONS(avx2)
 #endif
@@ -216,7 +216,7 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     if (flags & ASS_CPU_FLAG_ARM_NEON) {
         ALL_PROTOTYPES(16, neon)
         ALL_FUNCTIONS(4, 16, neon)
-#if HAVE_COLOR_NEON
+#ifdef HAVE_COLOR_NEON
         COLOR_PROTOTYPES(neon)
         COLOR_FUNCTIONS(neon)
 #endif

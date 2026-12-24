@@ -27,7 +27,7 @@
  * to be possible to enable it for single functions.
  */
 #if CONFIG_ASM && (defined(__clang__) || defined(_MSC_VER) || \
-                   __GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9))
+    (defined(__GNUC__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9))))
 #if ARCH_X86
 #define HAVE_COLOR_AVX2 1
 #elif ARCH_AARCH64

@@ -22,7 +22,7 @@
 #include "ass_bitmap_engine.h"
 #include "ass_utils.h"
 
-#if HAVE_COLOR_NEON
+#ifdef HAVE_COLOR_NEON
 
 #include <arm_neon.h>
 #include <string.h>

@@ -22,7 +22,7 @@
 #include "ass_bitmap_engine.h"
 #include "ass_utils.h"
 
-#if HAVE_COLOR_AVX2
+#ifdef HAVE_COLOR_AVX2
 
 #include <immintrin.h>
 #include <string.h>
@@ -293,6 +293,7 @@ AVX2 void ass_add_color_planes_avx2(uint8_t *const dst[5], const uint8_t *const 
             const uint8_t *block_src[5];
             for (int i = 0; i < 5; i++)
                 block_src[i] = src[i] ? src[i] + x : NULL;
+            _mm256_zeroupper();
             ass_add_color_planes_c(block_dst, block_src, 32);
             continue;
         }
