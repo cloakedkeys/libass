@@ -1526,6 +1526,17 @@ char *ass_load_file(ASS_Library *library, const char *fname, FileNameSource hint
                 "ass_read_file(%s): fopen failed", fname);
         return 0;
     }
+#ifdef S_ISDIR
+    // Some systems allow opening directories, NetBSD even reading them.
+    // Without S_ISDIR, i.e. with MSVC, fopen already has failed.
+    struct stat st;
+    if (!fstat(fileno(fp), &st) && S_ISDIR(st.st_mode)) {
+        ass_msg(library, MSGL_INFO,
+                "ass_read_file(%s): is a directory", fname);
+        fclose(fp);
+        return NULL;
+    }
+#endif
     res = fseek(fp, 0, SEEK_END);
     if (res == -1) {
         ass_msg(library, MSGL_WARN,
@@ -1539,7 +1550,7 @@ char *ass_load_file(ASS_Library *library, const char *fname, FileNameSource hint
 
     ass_msg(library, MSGL_V, "File size: %ld", sz);
 
-    // ftell returns -1 on failure and, on some systems, LONG_MAX for directories
+    // ftell returns -1 on failure, and LONG_MAX would overflow below
     if (sz < 0 || sz == LONG_MAX) {
         ass_msg(library, MSGL_INFO,
                 "ass_read_file(%s): invalid file size", fname);

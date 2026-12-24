@@ -19,7 +19,8 @@
 /*
  * Tests that trying to read a directory fails with a message. On Linux, its size
  * can be LONG_MAX. Calculating the buffer size used to overflow then, and only
- * the allocation failed, without any message about it.
+ * the allocation failed, without any message about it. NetBSD allows reading
+ * directories, so their raw content was parsed as a subtitle file.
  */
 
 #include <stdarg.h>
