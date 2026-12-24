@@ -22,6 +22,7 @@ Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(330,185)\fsp-20}A😂�
 Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(10,245)\fs12}😂😁👍
 Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(60,245)\fs22}😂😁👍
 Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(150,245)\fs110}😂😁👍
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(500,300)}👍‍😂
 Dialogue: 0,0:00:00.00,0:00:01.00,Box,,0,0,0,,{\pos(500,245)}A😁
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,5)\bord3\shad4}A😂😁👍B
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,5)\bord12}A😂😁👍B
@@ -31,7 +32,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,145)\blur3}A😂😁�
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,145)\blur2\bord3}A😂😁👍
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,205)\be1}A😂😁👍
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,205)\be8\shad5}A😂😁👍
-Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,265)\1a&H80&\3a&H80&\bord5}A😂😁
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,265)\1a&H80&\3a&H80&\bord5}A😂😁{\fnTest SBIX}😀
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,265)\fscx200\fscy80\bord5\u1}😂😁
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(90,60)\an5\frz30\bord2}A😂😁
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(270,60)\an5\fs80\frx60\fry20\bord3}😀😂

@@ -62,7 +62,7 @@ check: check-compare-color
 check-compare-color: compare/compare
 	compare/compare -c -p 1 -i '$(srcdir)'/compare/test/color
 	@if $(PKG_CONFIG) --atleast-version=7.0.0 harfbuzz ; then \
-		compare/compare -c -p 1 -i '$(srcdir)'/compare/test/colr ; \
+		compare/compare -c -i '$(srcdir)'/compare/test/colr ; \
 	else \
 		echo "HarfBuzz is too old for COLR; skipping test" ; \
 	fi

@@ -2,11 +2,13 @@
 """Create small fonts with color bitmaps for testing. Requires fontTools.
 
 The same glyphs are stored as CBDT in cbdt.ttf and as sbix in sbix.ttf:
-  U+1F600  opaque disc with a gradient
+  U+1F600  opaque disc with a gradient; like in Apple Color Emoji, there are
+           barely visible pixels in two of the corners
   U+1F601  translucent disc with an opaque rim
   U+1F602  star with sharp tips
   U+2764   heart, also contained in many text fonts
-  U+1F44D  square, turns into a triangle if followed by U+1F3FD
+  U+1F44D  square, turns into a triangle if followed by U+1F3FD,
+           or by U+200D and U+1F602
 In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
 
 ../colr/colr.ttf has a COLR table:
@@ -85,6 +87,8 @@ def draw(shape, size):
                 total = [t + c for t, c in zip(total, (r * a, g * a, b * a, a))]
             alpha = total[3]
             pixel = [c / alpha if alpha else 0 for c in total[:3]] + [alpha / SAMPLES ** 2]
+            if shape is disc and (x, y) in ((size - 1, 0), (0, size - 1)):
+                pixel = 0, 0, 0, 40 / 255
             rows += bytes(round(255 * min(c, 1)) for c in pixel)
 
     def chunk(tag, data):
@@ -153,12 +157,13 @@ def add_sbix(font, images):
 
 
 def build(name, path, add_images, images):
-    order = [".notdef", "space"] + list(GLYPHS) + ["skintone"]
+    order = [".notdef", "space"] + list(GLYPHS) + ["skintone", "zwj"]
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(order)
     builder.setupCharacterMap({
         0x20: "space", 0x1F600: "disc", 0x1F601: "bubble", 0x1F602: "star",
         0x2764: "heart", 0x1F44D: "square", 0x1F3FD: "skintone",
+        0x200D: "zwj",
     })
     builder.setupHorizontalMetrics({g: (512 if g == "space" else 1024, 0) for g in order})
     builder.setupHorizontalHeader(ascent=832, descent=-192)
@@ -167,7 +172,8 @@ def build(name, path, add_images, images):
                      usWinDescent=192, yStrikeoutPosition=300, yStrikeoutSize=50)
     builder.setupPost(underlinePosition=-100, underlineThickness=50)
     builder.setupMaxp()
-    builder.addOpenTypeFeatures("feature ccmp { sub square skintone by triangle; } ccmp;")
+    builder.addOpenTypeFeatures("feature ccmp { sub square skintone by triangle;"
+                                   " sub square zwj star by triangle; } ccmp;")
     builder.font["head"].created = builder.font["head"].modified = 0
     builder.font.recalcTimestamp = False
     add_images(builder.font, images)
