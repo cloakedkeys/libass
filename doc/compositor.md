@@ -149,8 +149,8 @@ Performance
 -----------
 
 Functions processing pixels have versions for AVX2 and NEON, which are selected
-when creating the renderer. Older x86 CPUs use C for color glyphs and blending.
-All versions return exactly the same.
+when creating the renderer. Older x86 CPUs use SSE2 for blending, and C for sampling
+color glyphs. All versions return exactly the same.
 
 Average and maximum time per frame in milliseconds, for 20 different emoji of
 Twemoji (`COLR` version 0) with size 72 unless noted, animated for 8 seconds. This

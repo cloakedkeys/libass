@@ -42,7 +42,7 @@ libass_libass_internal_la_SOURCES += \
     libass/x86/blend_bitmaps.asm \
     libass/x86/be_blur.asm \
     libass/x86/blur.asm \
-    libass/x86/color_avx2.c \
+    libass/x86/color.asm \
     libass/x86/cpuid.h libass/x86/cpuid.asm
 endif
 if AARCH64
@@ -51,7 +51,7 @@ libass_libass_internal_la_SOURCES += \
     libass/aarch64/blend_bitmaps.S \
     libass/aarch64/be_blur.S \
     libass/aarch64/blur.S \
-    libass/aarch64/color_neon.c \
+    libass/aarch64/color.S \
     libass/aarch64/asm.S
 endif
 endif
