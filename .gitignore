@@ -19,6 +19,7 @@ Makefile.in
 
 # Test programs
 /test/test
+/test/compositor
 /compare/compare
 /profile/profile
 /fuzz/fuzz
