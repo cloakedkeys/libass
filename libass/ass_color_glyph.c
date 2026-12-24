@@ -1052,7 +1052,7 @@ static void border_block(uint8_t *dst, const DistanceField *field, const BorderP
                       (sample_distance(field, x - dx, y - dy) >> params->shift);
             grad[j] = FFMINMAX(grad[j], -MAX_GRADIENT, MAX_GRADIENT);
         }
-        int32_t len = sqrt(grad[0] * grad[0] + grad[1] * grad[1]);
+        int32_t len = sqrtf(grad[0] * grad[0] + grad[1] * grad[1]);
         len = FFMAX(len, 1);
         int32_t val = 255 * depth + 128 * len;
         dst[i] = val > 0 ? FFMIN(val / len, 255) : 0;

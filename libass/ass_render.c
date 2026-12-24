@@ -2829,7 +2829,8 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         k->filter.clip_min.x, k->filter.clip_min.y,
         k->filter.clip_max.x, k->filter.clip_max.y
     };
-    if (clip.x_min < clip.x_max) {
+    bool has_clip = clip.x_min < clip.x_max;
+    if (has_clip) {
         if (n_bm)
             ass_clip_bitmap_rect(&rect, &clip);
         if (n_bm_o)
@@ -2857,7 +2858,8 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         }
         ass_combine_color_planes(&render_priv->engine, dst, k->bitmaps, k->bitmap_count);
     }
-    if (!bord && n_bm_o == 1) {
+    // Boxes and borders of text haven't been clipped yet
+    if (!bord && n_bm_o == 1 && !has_clip) {
         ass_copy_bitmap(&render_priv->engine, &v->bm_o, last_o->bm_o);
         v->bm_o.left += last_o->pos_o.x;
         v->bm_o.top  += last_o->pos_o.y;
