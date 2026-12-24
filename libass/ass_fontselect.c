@@ -81,8 +81,9 @@ struct font_info {
     // unused if the provider has a check_postscript function
     bool is_postscript;
 
-    // consists of bitmaps with colors instead of outlines
+    // see ASS_FontProviderMetaData
     bool is_color_bitmap;
+    bool has_color;
 };
 
 struct font_selector {
@@ -104,6 +105,7 @@ struct font_selector {
 
     ASS_FontProvider *default_provider;
     ASS_FontProvider *embedded_provider;
+    bool color_font_loaded;     // default_provider's color_font
 };
 
 struct font_provider {
@@ -266,6 +268,7 @@ get_font_info(FT_Library lib, FT_Face face, const char *fallback_family_name,
 
     // we're only interested in outlines and color bitmaps
     info->is_color_bitmap = ass_face_has_color_bitmaps(face);
+    info->has_color = ass_face_has_color(face);
     if (!(face->face_flags & FT_FACE_FLAG_SCALABLE) && !info->is_color_bitmap)
         return false;
 
@@ -471,6 +474,7 @@ ass_font_provider_add_font(ASS_FontProvider *provider,
     info->n_family      = meta->n_family;
     info->is_postscript = meta->is_postscript;
     info->is_color_bitmap = meta->is_color_bitmap;
+    info->has_color = meta->has_color;
 
     info->families = calloc(meta->n_family, sizeof(char *));
     if (info->families == NULL)
@@ -825,26 +829,69 @@ find_font(ASS_FontSelector *priv,
     return selected ? open_font(selected, index, postscript_name, uid, stream) : NULL;
 }
 
-/**
- * \brief Find any font with a color bitmap for the given character.
- * Attached fonts are preferred, as they are what the author has seen.
- */
-static char *find_color_font(ASS_FontSelector *priv, int *index,
-                             char **postscript_name, int *uid,
-                             ASS_FontStream *stream, uint32_t code)
+static ASS_FontInfo *find_loaded_color_font(ASS_FontSelector *priv, uint32_t code)
 {
     ASS_FontInfo *selected = NULL;
     for (int i = 0; i < priv->n_font; i++) {
         ASS_FontInfo *font = &priv->font_infos[i];
         bool is_embedded = font->provider == priv->embedded_provider;
-        if (!font->is_color_bitmap || (selected && !is_embedded) ||
+        if (!font->has_color || (selected && !is_embedded) ||
                 !check_glyph(font, code))
             continue;
         selected = font;
         if (is_embedded)
             break;
     }
+    return selected;
+}
+
+/**
+ * \brief Add the emoji font of the system unless it already has been loaded.
+ * \return whether there may be new fonts
+ */
+static bool load_system_color_font(ASS_FontSelector *priv)
+{
+    ASS_FontProvider *provider = priv->default_provider;
+    if (priv->color_font_loaded || !provider ||
+            !provider->funcs.color_font || !provider->funcs.match_fonts)
+        return false;
+    priv->color_font_loaded = true;
+
+    // The script can have requested it by name before
+    for (int i = 0; i < priv->n_font; i++)
+        if (priv->font_infos[i].provider == provider &&
+                matches_family_name(&priv->font_infos[i], provider->funcs.color_font, true))
+            return false;
+    char *name = strdup(provider->funcs.color_font);
+    if (!name)
+        return false;
+    provider->funcs.match_fonts(provider->priv, priv->library, provider, name);
+    free(name);
+    return true;
+}
+
+/**
+ * \brief Find any font with inherent colors that contains the given character.
+ * Attached fonts are preferred, as they are what the author has seen.
+ */
+static char *find_color_font(ASS_FontSelector *priv, int *index,
+                             char **postscript_name, int *uid,
+                             ASS_FontStream *stream, uint32_t code)
+{
+    ASS_FontInfo *selected = find_loaded_color_font(priv, code);
+    if (!selected && load_system_color_font(priv))
+        selected = find_loaded_color_font(priv, code);
     return selected ? open_font(selected, index, postscript_name, uid, stream) : NULL;
+}
+
+/**
+ * \brief Don't return a font anymore if only those with colors are wanted.
+ */
+void ass_font_mark_without_color(ASS_FontSelector *priv, int uid)
+{
+    for (int i = 0; i < priv->n_font; i++)
+        if (priv->font_infos[i].uid == uid)
+            priv->font_infos[i].has_color = false;
 }
 
 static char *select_font(ASS_FontSelector *priv,
@@ -917,7 +964,7 @@ static char *select_font(ASS_FontSelector *priv,
  * \param italic font slant value
  * \param index out: font index inside a file
  * \param code: the character that should be present in the font, can be 0
- * \param color_only only look for fonts with color bitmaps, regardless of name
+ * \param color_only only look for fonts with inherent colors, regardless of name
  * \return font file path
 */
 char *ass_font_select(ASS_FontSelector *priv,

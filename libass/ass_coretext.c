@@ -305,6 +305,7 @@ static ASS_FontProviderFuncs coretext_callbacks = {
     .match_fonts        = match_fonts,
     .get_substitutions  = get_substitutions,
     .get_fallback       = get_fallback,
+    .color_font         = "Apple Color Emoji",
 };
 
 ASS_FontProvider *

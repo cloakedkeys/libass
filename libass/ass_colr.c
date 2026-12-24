@@ -1,0 +1,1269 @@
+/*
+ * Copyright (C) 2026 libass contributors
+ *
+ * This file is part of libass.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+/*
+ * Renderer for glyphs of the COLR table, both version 0 and 1
+ *
+ * HarfBuzz walks through the graph and calls functions for transforms, clips,
+ * fills and groups. Fills are drawn right away onto the current layer.
+ *
+ * Colors are premultiplied sRGB with 16 bits per component. This includes
+ * interpolation within gradients and all blend modes. The text color isn't
+ * known yet, so what uses it is black, but its part of alpha is tracked
+ * separately. This is exact except for blend modes which aren't linear.
+ */
+
+#include "config.h"
+#include "ass_compat.h"
+
+#include <float.h>
+#include <math.h>
+
+#include "ass_colr.h"
+
+#ifdef USE_COLR
+
+#include <hb-ot.h>
+
+// HarfBuzz limits the depth of the graph to 64, groups need the most memory
+#define MAX_DEPTH 72
+#define MAX_GROUPS 12
+#define MAX_STOPS 1024
+#define MAX_RAMP_SIZE 1024
+// Limit for the number of pixels to be processed, relative to the image size;
+// complex emoji need up to about 150
+#define MAX_OVERDRAW 512
+// Costs of rasterizing a clip, expressed as a number of pixels
+#define CLIP_COST 256
+
+// (x, y) -> (xx * x + xy * y + dx, yx * x + yy * y + dy)
+typedef struct {
+    double xx, yx, xy, yy, dx, dy;
+} Transform;
+
+typedef struct {
+    ASS_Rect rect;              // empty if nothing is visible
+    uint8_t *mask;              // coverage within rect, NULL if complete
+    ptrdiff_t stride;
+} Clip;
+
+typedef struct {
+    ASS_Rect rect;
+    uint16_t *pixels;
+    uint16_t *text;             // NULL as long as there is none
+} Layer;
+
+typedef struct {
+    ASS_Renderer *render_priv;
+    FT_Face face;
+    int64_t budget;             // remaining number of pixels
+    // Callbacks can't be aborted, so they do nothing once this is set.
+    // Everything that is left is freed at the end.
+    bool failed;
+
+    Transform transforms[MAX_DEPTH];    // from font units to pixels
+    Clip clips[MAX_DEPTH];
+    Layer layers[MAX_GROUPS];
+    int n_transforms, n_clips, n_layers;
+
+    hb_color_stop_t stops[MAX_STOPS];
+    uint16_t ramp[MAX_RAMP_SIZE + 1][4];
+    uint16_t ramp_text[MAX_RAMP_SIZE + 1];
+} Painter;
+
+
+// Helpers
+
+static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
+{
+    uint32_t val = a * b + 32767;
+    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
+}
+
+static inline bool rect_is_empty(const ASS_Rect *rect)
+{
+    return rect->x_min >= rect->x_max || rect->y_min >= rect->y_max;
+}
+
+// Signed as positions can be negative
+static inline int rect_width(const ASS_Rect *rect)
+{
+    return rect->x_max - rect->x_min;
+}
+
+static inline int rect_height(const ASS_Rect *rect)
+{
+    return rect->y_max - rect->y_min;
+}
+
+static inline size_t rect_area(const ASS_Rect *rect)
+{
+    return (size_t) rect_width(rect) * rect_height(rect);
+}
+
+static ASS_Rect rect_intersect(const ASS_Rect *a, const ASS_Rect *b)
+{
+    ASS_Rect res = {
+        .x_min = FFMAX(a->x_min, b->x_min), .y_min = FFMAX(a->y_min, b->y_min),
+        .x_max = FFMIN(a->x_max, b->x_max), .y_max = FFMIN(a->y_max, b->y_max),
+    };
+    if (rect_is_empty(&res))
+        res = (ASS_Rect) {0};
+    return res;
+}
+
+static inline size_t layer_offset(const Layer *layer, int x, int y)
+{
+    return (size_t) (y - layer->rect.y_min) * rect_width(&layer->rect) + (x - layer->rect.x_min);
+}
+
+/**
+ * \brief Account for work to be done.
+ * \return false if nothing should be done anymore
+ */
+static bool charge(Painter *p, int64_t cost)
+{
+    p->budget -= cost;
+    if (p->budget < 0)
+        p->failed = true;
+    return !p->failed;
+}
+
+static bool charge_rect(Painter *p, const ASS_Rect *rect)
+{
+    return charge(p, rect_area(rect));
+}
+
+static bool ensure_text(Painter *p, Layer *layer)
+{
+    if (!layer->text)
+        layer->text = calloc(rect_area(&layer->rect), sizeof(*layer->text));
+    if (!layer->text)
+        p->failed = true;
+    return layer->text;
+}
+
+static bool push_layer(Painter *p, ASS_Rect rect)
+{
+    if (p->n_layers == MAX_GROUPS || !charge_rect(p, &rect)) {
+        p->failed = true;
+        return false;
+    }
+    Layer *layer = &p->layers[p->n_layers++];
+    *layer = (Layer) { .rect = rect };
+    layer->pixels = calloc(FFMAX(rect_area(&rect), 1), 4 * sizeof(*layer->pixels));
+    if (!layer->pixels)
+        p->failed = true;
+    return !p->failed;
+}
+
+static void pop_layer(Painter *p)
+{
+    Layer *layer = &p->layers[--p->n_layers];
+    free(layer->pixels);
+    free(layer->text);
+}
+
+static void pop_clip(Painter *p)
+{
+    ass_aligned_free(p->clips[--p->n_clips].mask);
+}
+
+
+// Transforms and clips
+
+static Transform transform_combine(const Transform *t, float xx, float yx,
+                                   float xy, float yy, float dx, float dy)
+{
+    return (Transform) {
+        .xx = t->xx * xx + t->xy * yx,
+        .yx = t->yx * xx + t->yy * yx,
+        .xy = t->xx * xy + t->xy * yy,
+        .yy = t->yx * xy + t->yy * yy,
+        .dx = t->xx * dx + t->xy * dy + t->dx,
+        .dy = t->yx * dx + t->yy * dy + t->dy,
+    };
+}
+
+static void push_transform_func(hb_paint_funcs_t *funcs, void *data,
+                                float xx, float yx, float xy, float yy,
+                                float dx, float dy, void *user_data)
+{
+    Painter *p = data;
+    if (p->n_transforms == MAX_DEPTH)
+        p->failed = true;
+    if (p->failed)
+        return;
+    p->transforms[p->n_transforms] =
+        transform_combine(&p->transforms[p->n_transforms - 1], xx, yx, xy, yy, dx, dy);
+    p->n_transforms++;
+}
+
+static void pop_transform_func(hb_paint_funcs_t *funcs, void *data, void *user_data)
+{
+    Painter *p = data;
+    if (!p->failed)
+        p->n_transforms--;
+}
+
+/**
+ * \brief Intersect the current clip with an outline and push the result.
+ * \param outline in font units, y axis pointing downwards like for ASS_Outline
+ */
+static void push_outline(Painter *p, const ASS_Outline *outline)
+{
+    const Clip *parent = &p->clips[p->n_clips - 1];
+    Clip *clip = &p->clips[p->n_clips];
+    *clip = (Clip) {0};
+    p->n_clips++;
+    if (!outline->n_points || rect_is_empty(&parent->rect) || !charge(p, CLIP_COST))
+        return;
+
+    const Transform *t = &p->transforms[p->n_transforms - 1];
+    const double m[2][3] = {
+        { 64 * t->xx, -64 * t->xy, 64 * t->dx },
+        { 64 * t->yx, -64 * t->yy, 64 * t->dy },
+    };
+    ASS_Outline transformed;
+    if (!ass_outline_transform_2d(&transformed, outline, m)) {
+        p->failed = true;
+        return;
+    }
+    const BitmapEngine *engine = &p->render_priv->engine;
+    RasterizerData *rst = &p->render_priv->state.rasterizer;
+    bool res = ass_rasterizer_set_outline(rst, &transformed, false);
+    ass_outline_free(&transformed);
+    if (!res) {
+        p->failed = true;
+        return;
+    }
+
+    ASS_Rect bbox = {
+        .x_min = rst->bbox.x_min >> 6, .y_min = rst->bbox.y_min >> 6,
+        .x_max = (rst->bbox.x_max + 63) >> 6, .y_max = (rst->bbox.y_max + 63) >> 6,
+    };
+    ASS_Rect rect = rect_intersect(&parent->rect, &bbox);
+    if (rect_is_empty(&rect) || !charge_rect(p, &rect))
+        return;
+
+    size_t tile = (size_t) 1 << engine->tile_order;
+    size_t align = (size_t) 1 << engine->align_order;
+    size_t w = ass_align(tile, rect_width(&rect));
+    size_t h = ass_align(tile, rect_height(&rect));
+    ptrdiff_t stride = ass_align(align, w);
+    uint8_t *mask = ass_aligned_alloc(align, stride * h, false);
+    if (!mask || !ass_rasterizer_fill(engine, rst, mask, rect.x_min, rect.y_min,
+                                      w, h, stride)) {
+        ass_aligned_free(mask);
+        p->failed = true;
+        return;
+    }
+    if (parent->mask) {
+        const uint8_t *src = parent->mask +
+            (rect.y_min - parent->rect.y_min) * parent->stride +
+            rect.x_min - parent->rect.x_min;
+        for (int y = 0; y < rect_height(&rect); y++)
+            for (int x = 0; x < rect_width(&rect); x++) {
+                uint8_t *dst = &mask[y * stride + x];
+                *dst = (*dst * src[y * parent->stride + x] + 127) / 255;
+            }
+    }
+    *clip = (Clip) { rect, mask, stride };
+}
+
+static bool can_push_clip(Painter *p)
+{
+    if (p->n_clips == MAX_DEPTH)
+        p->failed = true;
+    return !p->failed;
+}
+
+static void push_glyph(Painter *p, hb_codepoint_t glyph)
+{
+    ASS_Outline outline;
+    ass_outline_clear(&outline);
+    if (FT_Load_Glyph(p->face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP |
+                                      FT_LOAD_IGNORE_TRANSFORM)) {
+        p->failed = true;
+        return;
+    }
+    FT_Outline *src = &p->face->glyph->outline;
+    if (p->face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && src->n_points) {
+        if (!ass_outline_alloc(&outline, 2 * src->n_points, src->n_points) ||
+                !ass_outline_convert(&outline, src)) {
+            ass_outline_free(&outline);
+            p->failed = true;
+            return;
+        }
+    }
+    push_outline(p, &outline);
+    ass_outline_free(&outline);
+}
+
+static void push_clip_glyph_func(hb_paint_funcs_t *funcs, void *data,
+                                 hb_codepoint_t glyph, hb_font_t *font, void *user_data)
+{
+    Painter *p = data;
+    if (can_push_clip(p))
+        push_glyph(p, glyph);
+}
+
+static void push_clip_rectangle_func(hb_paint_funcs_t *funcs, void *data,
+                                     float x_min, float y_min, float x_max, float y_max,
+                                     void *user_data)
+{
+    Painter *p = data;
+    if (!can_push_clip(p))
+        return;
+
+    const Transform *t = &p->transforms[p->n_transforms - 1];
+    if (!t->xy && !t->yx) {
+        // Usually this only is the bounding box, so there is no need for masks
+        double x0 = t->xx * x_min + t->dx, x1 = t->xx * x_max + t->dx;
+        double y0 = t->yy * y_min + t->dy, y1 = t->yy * y_max + t->dy;
+        const double limit = OUTLINE_MAX;
+        ASS_Rect rect = {
+            .x_min = FFMINMAX(floor(FFMIN(x0, x1)), -limit, limit),
+            .y_min = FFMINMAX(floor(FFMIN(y0, y1)), -limit, limit),
+            .x_max = FFMINMAX(ceil(FFMAX(x0, x1)), -limit, limit),
+            .y_max = FFMINMAX(ceil(FFMAX(y0, y1)), -limit, limit),
+        };
+        const Clip *parent = &p->clips[p->n_clips - 1];
+        if (!parent->mask) {
+            p->clips[p->n_clips++] =
+                (Clip) { .rect = rect_intersect(&parent->rect, &rect) };
+            return;
+        }
+    }
+
+    const double limit = 1 << 24;
+    int32_t x0 = FFMINMAX(x_min, -limit, limit), x1 = FFMINMAX(x_max, -limit, limit);
+    int32_t y0 = FFMINMAX(-y_max, -limit, limit), y1 = FFMINMAX(-y_min, -limit, limit);
+    ASS_Vector points[] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
+    char segments[] = {
+        OUTLINE_LINE_SEGMENT, OUTLINE_LINE_SEGMENT, OUTLINE_LINE_SEGMENT,
+        OUTLINE_LINE_SEGMENT | OUTLINE_CONTOUR_END
+    };
+    ASS_Outline outline = {
+        .n_points = 4, .max_points = 4, .points = points,
+        .n_segments = 4, .max_segments = 4, .segments = segments,
+    };
+    push_outline(p, &outline);
+}
+
+static void pop_clip_func(hb_paint_funcs_t *funcs, void *data, void *user_data)
+{
+    Painter *p = data;
+    if (!p->failed)
+        pop_clip(p);
+}
+
+
+// Fills
+
+/**
+ * \brief Prepare drawing onto the current layer.
+ * \param rect out: area to be drawn
+ */
+static Layer *begin_fill(Painter *p, ASS_Rect *rect)
+{
+    if (p->failed)
+        return NULL;
+    Layer *layer = &p->layers[p->n_layers - 1];
+    *rect = rect_intersect(&p->clips[p->n_clips - 1].rect, &layer->rect);
+    return !rect_is_empty(rect) && charge_rect(p, rect) ? layer : NULL;
+}
+
+// Coverage of the current clip for a row, or NULL if it's complete
+static const uint8_t *clip_row(const Painter *p, const ASS_Rect *rect, int y)
+{
+    const Clip *clip = &p->clips[p->n_clips - 1];
+    if (!clip->mask)
+        return NULL;
+    return clip->mask + (y - clip->rect.y_min) * clip->stride +
+        rect->x_min - clip->rect.x_min;
+}
+
+static inline void blend_pixel(uint16_t *dst, const uint16_t color[4], uint32_t k)
+{
+    uint32_t rest = 65535 - mul_16bit(color[3], k);
+    for (int i = 0; i < 4; i++)
+        dst[i] = mul_16bit(dst[i], rest) + mul_16bit(color[i], k);
+}
+
+static inline void blend_text(uint16_t *dst, uint32_t alpha, uint32_t text, uint32_t k)
+{
+    *dst = mul_16bit(*dst, 65535 - mul_16bit(alpha, k)) + mul_16bit(text, k);
+}
+
+/**
+ * \param text out: part of alpha that uses the text color
+ */
+static void convert_color(hb_color_t color, bool is_text, uint16_t out[4], uint16_t *text)
+{
+    uint32_t alpha = 257 * hb_color_get_alpha(color);
+    out[0] = is_text ? 0 : mul_16bit(257 * hb_color_get_red(color), alpha);
+    out[1] = is_text ? 0 : mul_16bit(257 * hb_color_get_green(color), alpha);
+    out[2] = is_text ? 0 : mul_16bit(257 * hb_color_get_blue(color), alpha);
+    out[3] = alpha;
+    *text = is_text ? alpha : 0;
+}
+
+static void fill_solid(Painter *p, hb_color_t color, bool is_text)
+{
+    ASS_Rect rect;
+    Layer *layer = begin_fill(p, &rect);
+    if (!layer || (is_text && !ensure_text(p, layer)))
+        return;
+    uint16_t src[4], src_text;
+    convert_color(color, is_text, src, &src_text);
+
+    int w = rect_width(&rect);
+    for (int y = rect.y_min; y < rect.y_max; y++) {
+        const uint8_t *mask = clip_row(p, &rect, y);
+        size_t offs = layer_offset(layer, rect.x_min, y);
+        uint16_t *dst = layer->pixels + 4 * offs;
+        for (int x = 0; x < w; x++)
+            if (!mask || mask[x])
+                blend_pixel(dst + 4 * x, src, mask ? 257 * mask[x] : 65535);
+        for (int x = 0; layer->text && x < w; x++)
+            blend_text(&layer->text[offs + x], src[3], src_text,
+                       mask ? 257 * mask[x] : 65535);
+    }
+}
+
+static void color_func(hb_paint_funcs_t *funcs, void *data, hb_bool_t is_foreground,
+                       hb_color_t color, void *user_data)
+{
+    fill_solid(data, color, is_foreground);
+}
+
+typedef struct {
+    float min, scale;           // converts from offsets to positions within ramp
+    int ramp_size;
+    hb_paint_extend_t extend;
+    bool has_text;
+} ColorLine;
+
+/**
+ * \brief Convert color stops to a table, which covers everything between the
+ * first and last one.
+ * \param size size of the area in pixels
+ * \return false if there is nothing to be drawn, or it already has been
+ */
+static bool init_color_line(Painter *p, hb_color_line_t *src, ColorLine *line)
+{
+    if (p->failed)
+        return false;
+    unsigned n = MAX_STOPS;
+    unsigned total = hb_color_line_get_color_stops(src, 0, &n, p->stops);
+    if (total > MAX_STOPS) {
+        p->failed = true;
+        return false;
+    }
+    if (!n)
+        return false;
+
+    // Keep the order of stops at the same position
+    hb_color_stop_t *stops = p->stops;
+    for (unsigned i = 1; i < n; i++) {
+        hb_color_stop_t cur = stops[i];
+        unsigned j = i;
+        for (; j && stops[j - 1].offset > cur.offset; j--)
+            stops[j] = stops[j - 1];
+        stops[j] = cur;
+    }
+    float min = stops[0].offset, max = stops[n - 1].offset;
+    line->extend = hb_color_line_get_extend(src);
+    if (!(max > min)) {
+        if (n == 1) {
+            fill_solid(p, stops[0].color, stops[0].is_foreground);
+            return false;
+        }
+        // A hard edge, but there is nothing that can be repeated
+        if (line->extend != HB_PAINT_EXTEND_PAD)
+            return false;
+    }
+
+    const ASS_Rect *rect = &p->clips[p->n_clips - 1].rect;
+    int size = FFMAX(rect_width(rect), rect_height(rect));
+    line->ramp_size = 64;
+    while (line->ramp_size < size && line->ramp_size < MAX_RAMP_SIZE)
+        line->ramp_size *= 2;
+    line->min = min;
+    line->scale = max > min ? line->ramp_size / (max - min) : FLT_MAX;
+    line->has_text = false;
+
+    unsigned next = 0;
+    uint16_t colors[2][4] = {{0}}, text[2] = {0};
+    convert_color(stops[0].color, stops[0].is_foreground, colors[1], &text[1]);
+    line->has_text |= stops[0].is_foreground;
+    float start = min, end = min;
+    for (int i = 0; i <= line->ramp_size; i++) {
+        float pos = i == line->ramp_size ? max : min + i * (max - min) / line->ramp_size;
+        while (next + 1 < n && (pos >= end || !next)) {
+            next++;
+            start = end;
+            end = stops[next].offset;
+            memcpy(colors[0], colors[1], sizeof(colors[0]));
+            text[0] = text[1];
+            convert_color(stops[next].color, stops[next].is_foreground, colors[1], &text[1]);
+            line->has_text |= stops[next].is_foreground;
+        }
+        float k = pos >= end ? 1 : (pos - start) / (end - start);
+        for (int j = 0; j < 4; j++)
+            p->ramp[i][j] = colors[0][j] + k * ((int) colors[1][j] - colors[0][j]) + 0.5f;
+        p->ramp_text[i] = text[0] + k * ((int) text[1] - text[0]) + 0.5f;
+        // Interpolation is monotonic, but calculation may not be entirely exact
+        for (int j = 0; j < 3; j++)
+            p->ramp[i][j] = FFMIN(p->ramp[i][j], p->ramp[i][3]);
+        p->ramp_text[i] = FFMIN(p->ramp_text[i], p->ramp[i][3]);
+    }
+    if (!(max > min)) {
+        // Both sides of the edge
+        convert_color(stops[0].color, stops[0].is_foreground, p->ramp[0], &p->ramp_text[0]);
+    }
+    return true;
+}
+
+static inline int ramp_index(const ColorLine *line, float t)
+{
+    int size = line->ramp_size;
+    float pos = (t - line->min) * line->scale;
+    if (line->extend == HB_PAINT_EXTEND_PAD)
+        // Written such that NaN is handled too
+        return pos > 0 ? pos < size ? (int) (pos + 0.5f) : size : 0;
+    if (!(fabsf(pos) < 1e9f))
+        return 0;
+    float period = line->extend == HB_PAINT_EXTEND_REFLECT ? 2 * size : size;
+    pos -= floorf(pos / period) * period;
+    int res = FFMINMAX((int) (pos + 0.5f), 0, (int) period);
+    return res > size ? 2 * size - res : res;
+}
+
+typedef enum { LINEAR, RADIAL, SWEEP } GradientType;
+
+typedef struct {
+    GradientType type;
+    double x, y;                // start point or (first) center
+    double dx, dy;              // linear: scaled direction, radial: to second center
+    double r, dr;               // radial: first radius and difference to the second
+    double angle, inv_range;    // sweep
+} Gradient;
+
+/**
+ * \param x, y position in font units
+ * \param t out: position on the color line
+ * \return false if there is no color
+ */
+static inline bool get_gradient_pos(const Gradient *g, double x, double y, float *t)
+{
+    x -= g->x;
+    y -= g->y;
+    switch (g->type) {
+    case LINEAR:
+        *t = x * g->dx + y * g->dy;
+        return true;
+    case SWEEP: {
+        double angle = atan2(y, x);
+        if (angle < 0)
+            angle += 2 * ASS_PI;
+        *t = (angle - g->angle) * g->inv_range;
+        return true;
+    }
+    default: {
+        // Circles with center t * (dx, dy) and radius r + t * dr through (x, y);
+        // the last one drawn is on top, circles with negative radius don't exist
+        double a = g->dx * g->dx + g->dy * g->dy - g->dr * g->dr;
+        double b = x * g->dx + y * g->dy + g->r * g->dr;
+        double c = x * x + y * y - g->r * g->r;
+        double size = g->dx * g->dx + g->dy * g->dy + g->dr * g->dr;
+        double res;
+        if (fabs(a) <= 1e-9 * size) {
+            if (!b)
+                return false;
+            res = c / (2 * b);
+        } else {
+            double root = b * b - a * c;
+            if (root < 0)
+                return false;
+            root = sqrt(root);
+            double t1 = (b + root) / a, t2 = (b - root) / a;
+            res = FFMAX(t1, t2);
+            if (g->r + res * g->dr < 0)
+                res = FFMIN(t1, t2);
+        }
+        *t = res;
+        return g->r + res * g->dr >= 0;
+    }
+    }
+}
+
+static void fill_gradient(Painter *p, const Gradient *g, const ColorLine *line)
+{
+    const Transform *t = &p->transforms[p->n_transforms - 1];
+    double det = t->xx * t->yy - t->xy * t->yx;
+    if (!(fabs(det) > 1e-12))
+        return;
+    det = 1 / det;
+    ASS_Rect rect;
+    Layer *layer = begin_fill(p, &rect);
+    if (!layer || (line->has_text && !ensure_text(p, layer)))
+        return;
+
+    int w = rect_width(&rect);
+    for (int y = rect.y_min; y < rect.y_max; y++) {
+        const uint8_t *mask = clip_row(p, &rect, y);
+        size_t offs = layer_offset(layer, rect.x_min, y);
+        double py = y + 0.5 - t->dy;
+        for (int x = 0; x < w; x++, offs++) {
+            if (mask && !mask[x])
+                continue;
+            double px = rect.x_min + x + 0.5 - t->dx;
+            float pos;
+            if (!get_gradient_pos(g, (t->yy * px - t->xy * py) * det,
+                                  (t->xx * py - t->yx * px) * det, &pos))
+                continue;
+            int index = ramp_index(line, pos);
+            uint32_t k = mask ? 257 * mask[x] : 65535;
+            blend_pixel(layer->pixels + 4 * offs, p->ramp[index], k);
+            if (layer->text)
+                blend_text(&layer->text[offs], p->ramp[index][3], p->ramp_text[index], k);
+        }
+    }
+}
+
+static void linear_gradient_func(hb_paint_funcs_t *funcs, void *data,
+                                 hb_color_line_t *color_line,
+                                 float x0, float y0, float x1, float y1,
+                                 float x2, float y2, void *user_data)
+{
+    // Colors are constant along the direction to the third point.
+    // If there is no such direction or no change, nothing is to be drawn.
+    double dx = x1 - x0, dy = y1 - y0;
+    double nx = y2 - y0, ny = x0 - x2;
+    double scale = dx * nx + dy * ny;
+    if (!(fabs(scale) > 1e-6 * (hypot(dx, dy) * hypot(nx, ny))))
+        return;
+    Gradient g = {
+        .type = LINEAR, .x = x0, .y = y0, .dx = nx / scale, .dy = ny / scale,
+    };
+    ColorLine line;
+    if (init_color_line(data, color_line, &line))
+        fill_gradient(data, &g, &line);
+}
+
+static void radial_gradient_func(hb_paint_funcs_t *funcs, void *data,
+                                 hb_color_line_t *color_line,
+                                 float x0, float y0, float r0,
+                                 float x1, float y1, float r1, void *user_data)
+{
+    Gradient g = {
+        .type = RADIAL, .x = x0, .y = y0, .dx = x1 - x0, .dy = y1 - y0,
+        .r = r0, .dr = r1 - r0,
+    };
+    if (!g.dx && !g.dy && !g.dr)
+        return;
+    ColorLine line;
+    if (init_color_line(data, color_line, &line))
+        fill_gradient(data, &g, &line);
+}
+
+static void sweep_gradient_func(hb_paint_funcs_t *funcs, void *data,
+                                hb_color_line_t *color_line, float x0, float y0,
+                                float start_angle, float end_angle, void *user_data)
+{
+    // A negative range simply reverses the direction
+    double range = end_angle - start_angle;
+    Gradient g = { .type = SWEEP, .x = x0, .y = y0, .angle = start_angle };
+    ColorLine line;
+    if (!init_color_line(data, color_line, &line))
+        return;
+    if (fabs(range) < 1e-6) {
+        if (line.extend != HB_PAINT_EXTEND_PAD)
+            return;
+        range = 1e-6;           // a hard edge
+    }
+    g.inv_range = 1 / range;
+    fill_gradient(data, &g, &line);
+}
+
+
+// Groups
+
+static float luminosity(const float c[3])
+{
+    return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2];
+}
+
+static float saturation(const float c[3])
+{
+    return FFMAX(FFMAX(c[0], c[1]), c[2]) - FFMIN(FFMIN(c[0], c[1]), c[2]);
+}
+
+static void set_luminosity(float c[3], float val)
+{
+    float diff = val - luminosity(c);
+    for (int i = 0; i < 3; i++)
+        c[i] += diff;
+    float lum = luminosity(c);
+    float min = FFMIN(FFMIN(c[0], c[1]), c[2]), max = FFMAX(FFMAX(c[0], c[1]), c[2]);
+    for (int i = 0; i < 3; i++) {
+        if (min < 0)
+            c[i] = lum + (c[i] - lum) * lum / (lum - min);
+        if (max > 1)
+            c[i] = lum + (c[i] - lum) * (1 - lum) / (max - lum);
+    }
+}
+
+static void set_saturation(float c[3], float val)
+{
+    float min = FFMIN(FFMIN(c[0], c[1]), c[2]), range = saturation(c);
+    for (int i = 0; i < 3; i++)
+        c[i] = range > 0 ? (c[i] - min) * val / range : 0;
+}
+
+/**
+ * \brief Blend functions as defined in "Compositing and Blending" by the W3C.
+ * \param s, b colors of source and backdrop, not premultiplied
+ */
+static void blend_colors(hb_paint_composite_mode_t mode,
+                         const float s[3], const float b[3], float res[3])
+{
+    switch (mode) {
+    case HB_PAINT_COMPOSITE_MODE_HSL_HUE:
+        memcpy(res, s, 3 * sizeof(*res));
+        set_saturation(res, saturation(b));
+        set_luminosity(res, luminosity(b));
+        return;
+    case HB_PAINT_COMPOSITE_MODE_HSL_SATURATION:
+        memcpy(res, b, 3 * sizeof(*res));
+        set_saturation(res, saturation(s));
+        set_luminosity(res, luminosity(b));
+        return;
+    case HB_PAINT_COMPOSITE_MODE_HSL_COLOR:
+        memcpy(res, s, 3 * sizeof(*res));
+        set_luminosity(res, luminosity(b));
+        return;
+    case HB_PAINT_COMPOSITE_MODE_HSL_LUMINOSITY:
+        memcpy(res, b, 3 * sizeof(*res));
+        set_luminosity(res, luminosity(s));
+        return;
+    default:
+        break;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        float cs = s[i], cb = b[i];
+        switch (mode) {
+        case HB_PAINT_COMPOSITE_MODE_MULTIPLY:
+            res[i] = cs * cb;
+            break;
+        case HB_PAINT_COMPOSITE_MODE_SCREEN:
+            res[i] = cs + cb - cs * cb;
+            break;
+        case HB_PAINT_COMPOSITE_MODE_OVERLAY:
+            res[i] = cb <= 0.5f ? 2 * cs * cb : 1 - 2 * (1 - cs) * (1 - cb);
+            break;
+        case HB_PAINT_COMPOSITE_MODE_HARD_LIGHT:
+            res[i] = cs <= 0.5f ? 2 * cs * cb : 1 - 2 * (1 - cs) * (1 - cb);
+            break;
+        case HB_PAINT_COMPOSITE_MODE_DARKEN:
+            res[i] = FFMIN(cs, cb);
+            break;
+        case HB_PAINT_COMPOSITE_MODE_LIGHTEN:
+            res[i] = FFMAX(cs, cb);
+            break;
+        case HB_PAINT_COMPOSITE_MODE_COLOR_DODGE:
+            res[i] = cb <= 0 ? 0 : cs >= 1 ? 1 : FFMIN(1, cb / (1 - cs));
+            break;
+        case HB_PAINT_COMPOSITE_MODE_COLOR_BURN:
+            res[i] = cb >= 1 ? 1 : cs <= 0 ? 0 : 1 - FFMIN(1, (1 - cb) / cs);
+            break;
+        case HB_PAINT_COMPOSITE_MODE_SOFT_LIGHT:
+            if (cs <= 0.5f) {
+                res[i] = cb - (1 - 2 * cs) * cb * (1 - cb);
+            } else {
+                float d = cb <= 0.25f ? ((16 * cb - 12) * cb + 4) * cb : sqrtf(cb);
+                res[i] = cb + (2 * cs - 1) * (d - cb);
+            }
+            break;
+        case HB_PAINT_COMPOSITE_MODE_DIFFERENCE:
+            res[i] = fabsf(cs - cb);
+            break;
+        case HB_PAINT_COMPOSITE_MODE_EXCLUSION:
+            res[i] = cs + cb - 2 * cs * cb;
+            break;
+        default:
+            res[i] = cs;
+            break;
+        }
+    }
+}
+
+/**
+ * \brief Get factors for Porter-Duff operators.
+ * \param sa, da alpha of source and destination
+ * \return false for other modes
+ */
+static bool get_factors(hb_paint_composite_mode_t mode, uint32_t sa, uint32_t da,
+                        uint32_t *fs, uint32_t *fd)
+{
+    const uint32_t one = 65535;
+    switch (mode) {
+    case HB_PAINT_COMPOSITE_MODE_CLEAR:     *fs = 0;        *fd = 0;        return true;
+    case HB_PAINT_COMPOSITE_MODE_SRC:       *fs = one;      *fd = 0;        return true;
+    case HB_PAINT_COMPOSITE_MODE_DEST:      *fs = 0;        *fd = one;      return true;
+    case HB_PAINT_COMPOSITE_MODE_SRC_OVER:  *fs = one;      *fd = one - sa; return true;
+    case HB_PAINT_COMPOSITE_MODE_DEST_OVER: *fs = one - da; *fd = one;      return true;
+    case HB_PAINT_COMPOSITE_MODE_SRC_IN:    *fs = da;       *fd = 0;        return true;
+    case HB_PAINT_COMPOSITE_MODE_DEST_IN:   *fs = 0;        *fd = sa;       return true;
+    case HB_PAINT_COMPOSITE_MODE_SRC_OUT:   *fs = one - da; *fd = 0;        return true;
+    case HB_PAINT_COMPOSITE_MODE_DEST_OUT:  *fs = 0;        *fd = one - sa; return true;
+    case HB_PAINT_COMPOSITE_MODE_SRC_ATOP:  *fs = da;       *fd = one - sa; return true;
+    case HB_PAINT_COMPOSITE_MODE_DEST_ATOP: *fs = one - da; *fd = sa;       return true;
+    case HB_PAINT_COMPOSITE_MODE_XOR:       *fs = one - da; *fd = one - sa; return true;
+    case HB_PAINT_COMPOSITE_MODE_PLUS:      *fs = one;      *fd = one;      return true;
+    default:
+        return false;
+    }
+}
+
+static void composite_pixel(hb_paint_composite_mode_t mode, uint16_t *dst, const uint16_t *src,
+                            uint16_t *dst_text, uint16_t src_text)
+{
+    uint32_t sa = src[3], da = dst[3], fs, fd;
+    if (get_factors(mode, sa, da, &fs, &fd)) {
+        for (int i = 0; i < 4; i++) {
+            uint32_t val = mul_16bit(src[i], fs) + mul_16bit(dst[i], fd);
+            dst[i] = FFMIN(val, 65535);
+        }
+        if (dst_text)
+            *dst_text = FFMIN(mul_16bit(src_text, fs) + mul_16bit(*dst_text, fd), dst[3]);
+        for (int i = 0; i < 3; i++)
+            dst[i] = FFMIN(dst[i], dst[3]);
+        return;
+    }
+
+    if (sa && da) {
+        float s[3], b[3], res[3];
+        for (int i = 0; i < 3; i++) {
+            s[i] = src[i] / (float) sa;
+            b[i] = dst[i] / (float) da;
+        }
+        blend_colors(mode, s, b, res);
+        uint32_t both = mul_16bit(sa, da);
+        uint32_t alpha = sa + da - both;
+        for (int i = 0; i < 3; i++) {
+            uint32_t val = mul_16bit(src[i], 65535 - da) + mul_16bit(dst[i], 65535 - sa) +
+                (uint32_t) (FFMINMAX(res[i], 0, 1) * both + 0.5f);
+            dst[i] = FFMIN(val, alpha);
+        }
+        dst[3] = alpha;
+    } else if (sa) {
+        memcpy(dst, src, 4 * sizeof(*dst));
+    }
+    // What is affected by blending has been treated as black
+    if (dst_text)
+        *dst_text = mul_16bit(src_text, 65535 - da) + mul_16bit(*dst_text, 65535 - sa);
+}
+
+static void push_group_func(hb_paint_funcs_t *funcs, void *data, void *user_data)
+{
+    Painter *p = data;
+    if (!p->failed)
+        push_layer(p, p->clips[p->n_clips - 1].rect);
+}
+
+static void pop_group_func(hb_paint_funcs_t *funcs, void *data,
+                           hb_paint_composite_mode_t mode, void *user_data)
+{
+    Painter *p = data;
+    if (p->failed)
+        return;
+    const Layer *src = &p->layers[p->n_layers - 1];
+    Layer *dst = &p->layers[p->n_layers - 2];
+    // The clip already has been applied to everything within the group
+    ASS_Rect rect = rect_intersect(&src->rect, &dst->rect);
+    if (!rect_is_empty(&rect) && charge_rect(p, &rect) &&
+            (!src->text || ensure_text(p, dst))) {
+        for (int y = rect.y_min; y < rect.y_max; y++) {
+            size_t src_offs = layer_offset(src, rect.x_min, y);
+            size_t dst_offs = layer_offset(dst, rect.x_min, y);
+            for (int x = 0; x < rect_width(&rect); x++, src_offs++, dst_offs++)
+                composite_pixel(mode, dst->pixels + 4 * dst_offs, src->pixels + 4 * src_offs,
+                                dst->text ? &dst->text[dst_offs] : NULL,
+                                src->text ? src->text[src_offs] : 0);
+        }
+    }
+    if (!p->failed)
+        pop_layer(p);
+}
+
+
+// Glyphs
+
+bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index)
+{
+    hb_face_t *face = hb_font_get_face(font->hb_fonts[face_index]);
+    return hb_ot_color_glyph_has_paint(face, glyph_index) ||
+        hb_ot_color_glyph_get_layers(face, glyph_index, 0, NULL, NULL);
+}
+
+/*
+ * Bounds are found by walking through the graph too, but only looking at boxes.
+ * Clip boxes are assumed to be filled completely, as they are supposed to be
+ * tight, so there is no need to look at any outlines within them.
+ */
+typedef struct {
+    double min[2], max[2];
+    bool is_clip_box;           // or within one
+} Box;
+
+typedef struct {
+    FT_Face face;
+    Transform transforms[MAX_DEPTH];
+    Box clips[MAX_DEPTH];
+    int n_transforms, n_clips;
+    Box res;
+    bool failed;
+} BoundsFinder;
+
+static Box box_intersect(const Box *a, const Box *b)
+{
+    Box res = { .is_clip_box = a->is_clip_box || b->is_clip_box };
+    for (int i = 0; i < 2; i++) {
+        res.min[i] = FFMAX(a->min[i], b->min[i]);
+        res.max[i] = FFMIN(a->max[i], b->max[i]);
+    }
+    return res;
+}
+
+static void bounds_push_transform(hb_paint_funcs_t *funcs, void *data,
+                                  float xx, float yx, float xy, float yy,
+                                  float dx, float dy, void *user_data)
+{
+    BoundsFinder *b = data;
+    if (b->n_transforms == MAX_DEPTH)
+        b->failed = true;
+    if (b->failed)
+        return;
+    b->transforms[b->n_transforms] =
+        transform_combine(&b->transforms[b->n_transforms - 1], xx, yx, xy, yy, dx, dy);
+    b->n_transforms++;
+}
+
+static void bounds_pop_transform(hb_paint_funcs_t *funcs, void *data, void *user_data)
+{
+    BoundsFinder *b = data;
+    if (!b->failed)
+        b->n_transforms--;
+}
+
+static void bounds_push_box(BoundsFinder *b, float x_min, float y_min,
+                            float x_max, float y_max, bool is_clip_box)
+{
+    if (b->n_clips == MAX_DEPTH)
+        b->failed = true;
+    if (b->failed)
+        return;
+
+    const Transform *t = &b->transforms[b->n_transforms - 1];
+    Box box = { { DBL_MAX, DBL_MAX }, { -DBL_MAX, -DBL_MAX }, is_clip_box };
+    for (int i = 0; i < 4; i++) {
+        double x = i & 1 ? x_max : x_min, y = i >> 1 ? y_max : y_min;
+        double pos[2] = {
+            t->xx * x + t->xy * y + t->dx, t->yx * x + t->yy * y + t->dy
+        };
+        for (int j = 0; j < 2; j++) {
+            box.min[j] = FFMIN(box.min[j], pos[j]);
+            box.max[j] = FFMAX(box.max[j], pos[j]);
+        }
+    }
+    b->clips[b->n_clips] = box_intersect(&b->clips[b->n_clips - 1], &box);
+    b->n_clips++;
+}
+
+static void bounds_push_clip_rectangle(hb_paint_funcs_t *funcs, void *data,
+                                       float x_min, float y_min, float x_max, float y_max,
+                                       void *user_data)
+{
+    bounds_push_box(data, x_min, y_min, x_max, y_max, true);
+}
+
+static void bounds_push_clip_glyph(hb_paint_funcs_t *funcs, void *data,
+                                   hb_codepoint_t glyph, hb_font_t *font, void *user_data)
+{
+    BoundsFinder *b = data;
+    if (b->n_clips == MAX_DEPTH)
+        b->failed = true;
+    if (b->failed)
+        return;
+    if (b->clips[b->n_clips - 1].is_clip_box) {
+        b->clips[b->n_clips] = b->clips[b->n_clips - 1];
+        b->n_clips++;
+        return;
+    }
+    if (FT_Load_Glyph(b->face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP |
+                                      FT_LOAD_IGNORE_TRANSFORM)) {
+        b->failed = true;
+        return;
+    }
+    FT_BBox box = {0};
+    if (b->face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+        FT_Outline_Get_CBox(&b->face->glyph->outline, &box);
+    bounds_push_box(b, box.xMin, box.yMin, box.xMax, box.yMax, false);
+}
+
+static void bounds_pop_clip(hb_paint_funcs_t *funcs, void *data, void *user_data)
+{
+    BoundsFinder *b = data;
+    if (!b->failed)
+        b->n_clips--;
+}
+
+static void bounds_fill(BoundsFinder *b)
+{
+    if (b->failed)
+        return;
+    const Box *clip = &b->clips[b->n_clips - 1];
+    if (!(clip->min[0] < clip->max[0] && clip->min[1] < clip->max[1]))
+        return;
+    for (int i = 0; i < 2; i++) {
+        b->res.min[i] = FFMIN(b->res.min[i], clip->min[i]);
+        b->res.max[i] = FFMAX(b->res.max[i], clip->max[i]);
+    }
+}
+
+static void bounds_color(hb_paint_funcs_t *funcs, void *data, hb_bool_t is_foreground,
+                         hb_color_t color, void *user_data)
+{
+    bounds_fill(data);
+}
+
+static void bounds_linear_gradient(hb_paint_funcs_t *funcs, void *data,
+                                   hb_color_line_t *color_line,
+                                   float x0, float y0, float x1, float y1,
+                                   float x2, float y2, void *user_data)
+{
+    bounds_fill(data);
+}
+
+static void bounds_radial_gradient(hb_paint_funcs_t *funcs, void *data,
+                                   hb_color_line_t *color_line,
+                                   float x0, float y0, float r0,
+                                   float x1, float y1, float r1, void *user_data)
+{
+    bounds_fill(data);
+}
+
+static void bounds_sweep_gradient(hb_paint_funcs_t *funcs, void *data,
+                                  hb_color_line_t *color_line, float x0, float y0,
+                                  float start_angle, float end_angle, void *user_data)
+{
+    bounds_fill(data);
+}
+
+bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
+                         double min[2], double max[2])
+{
+    // Returns an immutable object if running out of memory
+    hb_paint_funcs_t *funcs = hb_paint_funcs_create();
+    if (hb_paint_funcs_is_immutable(funcs))
+        return false;
+    hb_paint_funcs_set_push_transform_func(funcs, bounds_push_transform, NULL, NULL);
+    hb_paint_funcs_set_pop_transform_func(funcs, bounds_pop_transform, NULL, NULL);
+    hb_paint_funcs_set_push_clip_glyph_func(funcs, bounds_push_clip_glyph, NULL, NULL);
+    hb_paint_funcs_set_push_clip_rectangle_func(funcs, bounds_push_clip_rectangle, NULL, NULL);
+    hb_paint_funcs_set_pop_clip_func(funcs, bounds_pop_clip, NULL, NULL);
+    hb_paint_funcs_set_color_func(funcs, bounds_color, NULL, NULL);
+    hb_paint_funcs_set_linear_gradient_func(funcs, bounds_linear_gradient, NULL, NULL);
+    hb_paint_funcs_set_radial_gradient_func(funcs, bounds_radial_gradient, NULL, NULL);
+    hb_paint_funcs_set_sweep_gradient_func(funcs, bounds_sweep_gradient, NULL, NULL);
+
+    FT_Face face = font->faces[face_index];
+    // Font units with the y axis pointing downwards
+    const Box font_box = {
+        { face->bbox.xMin, -face->bbox.yMax }, { face->bbox.xMax, -face->bbox.yMin }, false
+    };
+    BoundsFinder b = {
+        .face = face,
+        .transforms = { { .xx = 1, .yy = -1 } }, .n_transforms = 1,
+        .clips = { { { -DBL_MAX, -DBL_MAX }, { DBL_MAX, DBL_MAX }, false } }, .n_clips = 1,
+        .res = { { DBL_MAX, DBL_MAX }, { -DBL_MAX, -DBL_MAX }, false },
+    };
+    hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, &b,
+                        0, HB_COLOR(0, 0, 0, 255));
+    hb_paint_funcs_destroy(funcs);
+
+    // Fills without any clip are infinite
+    for (int i = 0; i < 2; i++)
+        if (b.failed || !(b.res.min[i] < b.res.max[i]) ||
+                b.res.min[i] == -DBL_MAX || b.res.max[i] == DBL_MAX) {
+            b.res = font_box;
+            break;
+        }
+    double scale = 1.0 / FFMAX(face->units_per_EM, 1);
+    for (int i = 0; i < 2; i++) {
+        min[i] = b.res.min[i] * scale;
+        max[i] = b.res.max[i] * scale;
+        if (!(min[i] < max[i]))
+            return false;
+    }
+    return true;
+}
+
+static Painter *create_painter(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
+                               int glyph_index, int ppem, int max_size)
+{
+    double min[2], max[2];
+    if (!ass_colr_get_bounds(font, face_index, glyph_index, min, max))
+        return NULL;
+    for (int i = 0; i < 2; i++) {
+        // One more pixel for rounding
+        min[i] = floor(min[i] * ppem) - 1;
+        max[i] = ceil(max[i] * ppem) + 1;
+        if (!(max[i] - min[i] <= max_size && fabs(min[i]) < 1 << 20))
+            return NULL;
+    }
+
+    Painter *p = calloc(1, sizeof(*p));
+    if (!p)
+        return NULL;
+    p->render_priv = render_priv;
+    p->face = font->faces[face_index];
+    double scale = (double) ppem / FFMAX(p->face->units_per_EM, 1);
+    p->transforms[0] = (Transform) { .xx = scale, .yy = -scale };
+    p->n_transforms = 1;
+    ASS_Rect rect = { min[0], min[1], max[0], max[1] };
+    p->clips[0].rect = rect;
+    p->n_clips = 1;
+    p->budget = MAX_OVERDRAW * (int64_t) rect_area(&rect);
+    push_layer(p, rect);
+    return p;
+}
+
+/**
+ * \param image out: result, only valid if there was no failure
+ */
+static bool finish_painter(Painter *p, ColrImage *image)
+{
+    Layer *layer = &p->layers[0];
+    bool res = !p->failed && p->n_layers == 1;
+    if (res) {
+        *image = (ColrImage) {
+            .left = layer->rect.x_min,
+            .top = -layer->rect.y_min,
+            .w = rect_width(&layer->rect),
+            .h = rect_height(&layer->rect),
+            .pixels = layer->pixels,
+            .text = layer->text,
+        };
+        layer->pixels = layer->text = NULL;
+    }
+    while (p->n_layers)
+        pop_layer(p);
+    while (p->n_clips)
+        pop_clip(p);
+    free(p);
+    return res;
+}
+
+static hb_paint_funcs_t *create_funcs(void)
+{
+    // Returns an immutable object if running out of memory
+    hb_paint_funcs_t *funcs = hb_paint_funcs_create();
+    if (hb_paint_funcs_is_immutable(funcs))
+        return NULL;
+    hb_paint_funcs_set_push_transform_func(funcs, push_transform_func, NULL, NULL);
+    hb_paint_funcs_set_pop_transform_func(funcs, pop_transform_func, NULL, NULL);
+    hb_paint_funcs_set_push_clip_glyph_func(funcs, push_clip_glyph_func, NULL, NULL);
+    hb_paint_funcs_set_push_clip_rectangle_func(funcs, push_clip_rectangle_func, NULL, NULL);
+    hb_paint_funcs_set_pop_clip_func(funcs, pop_clip_func, NULL, NULL);
+    hb_paint_funcs_set_color_func(funcs, color_func, NULL, NULL);
+    hb_paint_funcs_set_linear_gradient_func(funcs, linear_gradient_func, NULL, NULL);
+    hb_paint_funcs_set_radial_gradient_func(funcs, radial_gradient_func, NULL, NULL);
+    hb_paint_funcs_set_sweep_gradient_func(funcs, sweep_gradient_func, NULL, NULL);
+    hb_paint_funcs_set_push_group_func(funcs, push_group_func, NULL, NULL);
+    hb_paint_funcs_set_pop_group_func(funcs, pop_group_func, NULL, NULL);
+    return funcs;
+}
+
+bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
+                     int glyph_index, int ppem, int max_size, ColrImage *image)
+{
+    hb_paint_funcs_t *funcs = create_funcs();
+    if (!funcs)
+        return false;
+    Painter *p = create_painter(render_priv, font, face_index, glyph_index, ppem, max_size);
+    if (p)
+        hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, p,
+                            0, HB_COLOR(0, 0, 0, 255));
+    hb_paint_funcs_destroy(funcs);
+    return p && finish_painter(p, image);
+}
+
+bool ass_colr_render_text(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
+                          int glyph_index, int ppem, int max_size, ColrImage *image)
+{
+    Painter *p = create_painter(render_priv, font, face_index, glyph_index, ppem, max_size);
+    if (!p)
+        return false;
+    if (!p->failed) {
+        push_glyph(p, glyph_index);
+        fill_solid(p, HB_COLOR(0, 0, 0, 255), true);
+    }
+    return finish_painter(p, image);
+}
+
+void ass_colr_free_image(ColrImage *image)
+{
+    free(image->pixels);
+    free(image->text);
+}
+
+#else
+
+bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index)
+{
+    return false;
+}
+
+bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
+                         double min[2], double max[2])
+{
+    return false;
+}
+
+bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
+                     int glyph_index, int ppem, int max_size, ColrImage *image)
+{
+    return false;
+}
+
+bool ass_colr_render_text(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
+                          int glyph_index, int ppem, int max_size, ColrImage *image)
+{
+    return false;
+}
+
+void ass_colr_free_image(ColrImage *image)
+{
+}
+
+#endif

@@ -165,6 +165,8 @@ typedef struct font_provider_funcs {
     SubstituteFontFunc  get_substitutions;      /* optional */
     GetFallbackFunc     get_fallback;           /* optional */
     GetFontIndex        get_font_index;         /* optional */
+    // family name of the system's emoji font, optional; needs match_fonts
+    const char         *color_font;
 } ASS_FontProviderFuncs;
 
 /*
@@ -220,6 +222,12 @@ struct ass_font_provider_meta_data {
      * Such fonts are only used if color glyphs are enabled.
      */
     bool is_color_bitmap;
+
+    /**
+     * Whether the font may contain glyphs with inherent colors. If it isn't
+     * scalable, is_color_bitmap has to be set as well.
+     */
+    bool has_color;
 };
 
 struct ass_font_stream {
@@ -258,6 +266,7 @@ char *ass_font_select(ASS_FontSelector *priv,
                       const ASS_Font *font, int *index, char **postscript_name,
                       int *uid, ASS_FontStream *data, uint32_t code,
                       bool color_only);
+void ass_font_mark_without_color(ASS_FontSelector *priv, int uid);
 void ass_fontselect_free(ASS_FontSelector *priv);
 
 // Font provider functions

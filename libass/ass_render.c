@@ -1260,7 +1260,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
         {
             GlyphHashKey *k = &outline_key->u.glyph;
             FT_Face face = k->font->faces[k->face_index];
-            if (ass_face_has_color_bitmaps(face)) {
+            if (ass_has_color_glyph(k)) {
                 if (!ass_color_glyph_init(render_priv, k, v))
                     return 1;
                 ass_font_get_asc_desc(k->font, k->face_index,

@@ -36,13 +36,14 @@ typedef struct {
 
 #define MAX_COLOR_LEVELS 12
 
-// Bitmap of a color glyph as stored in the font
+// Bitmap of a color glyph, either from the font or rendered once
 typedef struct {
     int w, h;
+    int ppem;                   // pixels per em
     int left, top;              // position, like in FT_GlyphSlotRec
     int n_levels;               // 0 if empty or invalid
     // Each level has half the size of the previous one.
-    // Pixels consist of alpha, premultiplied RGB, and shape.
+    // Pixels consist of alpha, premultiplied RGB, shape, and text.
     uint8_t *levels[MAX_COLOR_LEVELS];
 } ColorSource;
 
@@ -55,9 +56,12 @@ typedef struct {
 typedef struct {
     bool present;
     bool is_border;
-    double map[2][3];           // from pixels to coordinates of the outline
+    // Positions and sizes of the source are relative to the em size,
+    // as the actual size in pixels is only chosen when drawing
+    double map[2][3];           // from source to coordinates of the outline
+    double src_min[2], src_max[2];
     double min[2], max[2];      // extents in coordinates of the outline
-    double border[2];           // border size in pixels
+    double border[2];           // border size within the source
 } ColorGlyph;
 
 typedef struct {

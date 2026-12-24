@@ -354,7 +354,8 @@ typedef enum {
     ASS_FEATURE_WRAP_UNICODE,
 
     /**
-     * Use fonts with color bitmaps (CBDT or sbix), most notably for emoji.
+     * Use inherent colors of glyphs, most notably of emoji. Supported are
+     * fonts with color bitmaps (CBDT or sbix) and with COLR tables.
      *
      * Colors are only rendered by ASS_Compositor. The images returned by
      * ass_render_frame() contain the shapes of these glyphs instead, using
@@ -372,8 +373,8 @@ typedef enum {
      *
      * This is incompatible with VSFilter and disabled by default.
      *
-     * If FreeType was compiled without support for PNG, these glyphs are
-     * missing.
+     * COLR requires HarfBuzz 7.0 or newer. If FreeType was compiled without
+     * support for PNG, glyphs consisting of bitmaps are missing.
      */
     ASS_FEATURE_COLOR_GLYPHS,
 

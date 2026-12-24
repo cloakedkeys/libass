@@ -38,6 +38,7 @@ typedef struct ass_font ASS_Font;
 #define DECO_UNDERLINE     1
 #define DECO_STRIKETHROUGH 2
 #define DECO_ROTATE        4
+#define DECO_ONLY          8    // without the glyph itself
 
 struct ass_font {
     ASS_FontDesc desc;
@@ -53,8 +54,9 @@ void ass_charmap_magic(ASS_Library *library, FT_Face face);
 ASS_Font *ass_font_new(ASS_Renderer *render_priv, ASS_FontDesc *desc);
 void ass_face_set_size(FT_Face face, double size);
 bool ass_face_has_color_bitmaps(FT_Face face);
+bool ass_face_has_color(FT_Face face);
 int ass_face_find_strike(FT_Face face, double size);
-double ass_face_get_strike_scale(FT_Face face);
+double ass_face_get_em_size(FT_Face face);
 int ass_face_get_weight(FT_Face face);
 FT_Long ass_face_get_style_flags(FT_Face face);
 bool ass_face_is_postscript(FT_Face face);
@@ -74,6 +76,7 @@ uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol);
 bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
                         ASS_Hinting hinting);
 bool ass_font_load_strike_metrics(FT_Face face, int glyph_index);
+bool ass_font_load_plain_glyph(ASS_Font *font, int face_index, int glyph_index);
 void ass_font_clear(ASS_Font *font);
 
 bool ass_get_rotation_offset(FT_Face face, ASS_Vector *offs);

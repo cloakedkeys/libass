@@ -1028,6 +1028,7 @@ static ASS_FontProviderFuncs directwrite_callbacks = {
     .get_substitutions  = get_substitutions,
     .get_fallback       = get_fallback,
     .get_font_index     = get_font_index,
+    .color_font         = "Segoe UI Emoji",
 };
 
 #if ASS_WINAPI_DESKTOP
