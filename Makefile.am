@@ -14,6 +14,7 @@ AM_CPPFLAGS = -I$(top_srcdir)/libass
 AM_CFLAGS = -std=gnu99 -D_GNU_SOURCE -D_XPLATFORM_SOURCE
 
 EXTRA_DIST = libass.pc.in Changelog MAINTAINERS RELEASEVERSION ltnasm.sh
+EXTRA_DIST += doc/compositor.md
 
 # Source of pre-generated C files
 EXTRA_DIST += legacy_arabic_cmap/ArabicPUASimplified.txt \

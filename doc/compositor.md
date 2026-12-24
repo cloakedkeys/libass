@@ -1,0 +1,184 @@
+Rendering with ASS_Compositor
+=============================
+
+`ass_render_frame()` returns a list of masks, each with a single color. The
+application has to blend them, often hundreds per frame. `ASS_Compositor` does
+this instead and returns a few regions with premultiplied RGBA pixels. It's also
+needed for emoji and other glyphs with colors of their own.
+
+This is an overview, see `ass.h` for all details.
+
+
+Example
+-------
+
+This draws one frame onto an 8-bit RGB image:
+
+```c
+#include <ass/ass.h>
+#include <stdint.h>
+#include <stddef.h>
+
+static void draw_region(uint8_t *image, ptrdiff_t image_stride,
+                        const ASS_Region *region)
+{
+    for (int y = 0; y < region->h; y++) {
+        const uint8_t *src = (const uint8_t *) region->bitmap +
+            (ptrdiff_t) y * region->stride;
+        uint8_t *dst = image + (region->dst_y + y) * image_stride +
+            3 * region->dst_x;
+        for (int x = 0; x < region->w; x++, src += 4, dst += 3)
+            for (int i = 0; i < 3; i++)
+                dst[i] = src[i] + (dst[i] * (255 - src[3]) + 127) / 255;
+    }
+}
+
+int draw_subtitles(const char *path, long long time_ms,
+                   uint8_t *image, ptrdiff_t image_stride, int width, int height)
+{
+    int result = -1;
+    ASS_Renderer *renderer = NULL;
+    ASS_Track *track = NULL;
+    ASS_Compositor *comp = NULL;
+    const ASS_Frame *frame = NULL;
+
+    ASS_Library *library = ass_library_init();
+    if (!library)
+        return -1;
+    renderer = ass_renderer_init(library);
+    track = ass_read_file(library, path, NULL);
+    if (!renderer || !track)
+        goto end;
+    ass_set_storage_size(renderer, width, height);
+    ass_set_frame_size(renderer, width, height);
+    ass_set_fonts(renderer, NULL, "sans-serif",
+                  ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+
+    // Optional, returns an error if the library is too old
+    ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
+
+    comp = ass_compositor_new(renderer, ASS_PIXFMT_RGBA8);
+    if (!comp)
+        goto end;
+    frame = ass_compositor_render(comp, track, time_ms, NULL);
+    if (!frame)
+        goto end;
+    for (const ASS_Region *r = frame->regions; r; r = r->next)
+        draw_region(image, image_stride, r);
+    result = 0;
+
+end:
+    ass_frame_unref(frame);
+    ass_compositor_free(comp);
+    if (track)
+        ass_free_track(track);
+    if (renderer)
+        ass_renderer_done(renderer);
+    ass_library_done(library);
+    return result;
+}
+```
+
+A player creates everything once, and only calls `ass_compositor_render()` for
+each frame.
+
+
+Frames
+------
+
+- Colors are **premultiplied**: `result = region + background * (1 - alpha)`.
+  On a GPU, this is the blend function `(ONE, ONE_MINUS_SRC_ALPHA)`.
+- Regions never overlap, and there are at most 32.
+- Frames never change and are independent of everything else. They can be
+  passed to another thread, and released after the library has been freed.
+  Each frame returned has to be released by `ass_frame_unref()`.
+- There can be several compositors for the same renderer, e.g. for two tracks.
+  They must not be used at the same time by different threads.
+
+
+Avoiding work
+-------------
+
+- If `detect_change` is set to 0, the frame is the same as the previous one, and
+  nothing has to be uploaded or drawn again. For 1, only positions have changed.
+- For 2, compare the `id` of regions. If it is the same as before, so are the
+  pixels, and a texture can be kept.
+
+
+Formats and color spaces
+------------------------
+
+| Format | Use |
+|---|---|
+| `ASS_PIXFMT_RGBA8` | Usual choice |
+| `ASS_PIXFMT_BGRA8` | Same, for APIs which prefer this order |
+| `ASS_PIXFMT_RGBA16` | Output with more than 8 bits, or linear light |
+
+Blending always uses 16 bits per component, and only the result is rounded.
+
+By default, colors are the ones in the file. Use `ass_compositor_set_color_func()`
+to convert them, e.g. to the color space of the video. The function gets to know
+where a color is from: those in ASS files depend on `YCbCr Matrix`, while those in
+fonts are always sRGB.
+
+
+Color glyphs
+------------
+
+Color glyphs are disabled by default, as VSFilter doesn't support them. If
+`ASS_FEATURE_COLOR_GLYPHS` is enabled:
+
+- Fonts can use color bitmaps (`CBDT` or `sbix`) or vector graphics (`COLR`
+  version 0 or 1). `SVG ` isn't supported.
+- FreeType has to be built with support for PNG for bitmaps, and HarfBuzz 7.0
+  or newer is needed for `COLR`.
+- Emoji fonts of the system are found with Fontconfig, DirectWrite and Core Text.
+  Attached fonts are preferred.
+- Borders, shadows, blur, clips, fades, karaoke and transforms work as usual.
+  `\1c` only affects parts of glyphs which use the color of the text.
+- `ass_render_frame()` never returns inherent colors. It uses the shapes of these
+  glyphs with the color of the text.
+
+
+Performance
+-----------
+
+Functions processing pixels have versions for AVX2 and NEON, which are selected
+when creating the renderer. Older x86 CPUs use C for color glyphs and blending.
+All versions return exactly the same.
+
+Average and maximum time per frame in milliseconds, for 20 different emoji of
+Twemoji (`COLR` version 0) with size 72 unless noted, animated for 8 seconds. This
+includes blending with `ASS_PIXFMT_RGBA8` on a single thread. "C" only refers to
+color glyphs and blending, everything else uses SIMD in both cases.
+
+AMD Ryzen 9 9900X, GCC 15:
+
+| | 1080p, C | 1080p, AVX2 | 4K, C | 4K, AVX2 |
+|---|---|---|---|---|
+| Fade, border | 0.8 / 12 | 0.2 / 10 | 3.1 / 44 | 0.9 / 37 |
+| Animated border | 2.4 / 9 | 1.4 / 8 | 9.4 / 34 | 6.1 / 30 |
+| Rotation, border and shadow | 5.9 / 13 | 3.0 / 11 | 29 / 45 | 16 / 38 |
+| 3D rotation through the camera | 20 / 70 | 12 / 53 | 67 / 264 | 42 / 186 |
+| Size 300, animated color | 9.1 / 155 | 2.9 / 127 | 37 / 614 | 13 / 502 |
+
+Apple M1, Apple Clang 21:
+
+| | 1080p, C | 1080p, NEON | 4K, C | 4K, NEON |
+|---|---|---|---|---|
+| Fade, border | 1.4 / 36 | 0.6 / 28 | 4.9 / 81 | 1.9 / 67 |
+| Animated border | 3.8 / 19 | 2.7 / 16 | 16 / 55 | 10 / 50 |
+| Rotation, border and shadow | 8.8 / 26 | 4.6 / 23 | 34 / 74 | 17 / 63 |
+| 3D rotation through the camera | 33 / 114 | 19 / 75 | 108 / 419 | 66 / 276 |
+| Size 300, animated color | 14 / 243 | 6.4 / 196 | 57 / 933 | 25 / 755 |
+
+- The maximum usually is the first frame, when glyphs have to be loaded and
+  rendered. Without any animation, following frames take about 0.01 ms.
+- Glyphs are rendered once for a few sizes, so changing colors, alpha or the
+  position is much cheaper than transforms.
+- Detailed fonts take longer to load: 20 emoji of Segoe UI Emoji take about twice
+  as long as those of Twemoji for the first frame.
+- Many glyphs much larger than usual remain expensive, in particular with
+  animated transforms.
+
+Use `checkasm --test=color --bench` to measure individual functions.
