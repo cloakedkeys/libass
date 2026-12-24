@@ -460,8 +460,9 @@ static inline void try_edge(NearestEdge *cur, const NearestEdge *other, float x,
     float dx = x - other->x, dy = y - other->y;
     float dist2 = dx * dx + dy * dy;
     if (dist2 < cur->dist2) {
-        *cur = *other;
-        cur->dist2 = dist2;
+        // MSVC 14.51 generates wrong code if the struct is copied first and
+        // dist2 is replaced afterwards
+        *cur = (NearestEdge) { dist2, other->x, other->y, other->segment };
     }
 }
 
