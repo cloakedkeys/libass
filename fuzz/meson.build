@@ -16,6 +16,11 @@ libass_fuzz = executable(
     link_with: libass_for_tools,
 )
 
+foreach name : ['color', 'colr']
+    dir = join_paths(meson.current_source_dir(), '..', 'compare', 'test', name)
+    test('fuzz-' + name, libass_fuzz, args: ['-q', '-f', dir, join_paths(dir, name + '.ass')])
+endforeach
+
 art_samples = get_option('art-samples')
 if art_samples != ''
     dir = join_paths(art_samples, 'crash')

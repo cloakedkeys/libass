@@ -45,6 +45,14 @@ include Makefile_util.am
 
 # Tests
 if ENABLE_FUZZ
+check: check-fuzz-color
+.PHONY: check-fuzz-color
+check-fuzz-color: fuzz/fuzz
+	for name in color colr ; do \
+		dir='$(srcdir)'/compare/test/$$name ; \
+		fuzz/fuzz -q -f "$$dir" "$$dir/$$name.ass" || exit 1 ; \
+	done
+
 check: check-art-fuzz
 .PHONY: check-art-fuzz
 check-art-fuzz: fuzz/fuzz

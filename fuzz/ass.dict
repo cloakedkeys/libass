@@ -13,6 +13,24 @@
 # Some common font names
 "Arial"
 "DejaVu Sans"
+# Those with colors from compare/test
+"Test CBDT"
+"Test SBIX"
+"Test COLR"
+"COLRv1 Static Test Glyphs"
+
+# Emoji contained in those fonts, and what sequences consist of
+"\xF0\x9F\x98\x80"
+"\xF0\x9F\x98\x81"
+"\xF0\x9F\x98\x82"
+"\xF0\x9F\x91\x8D"
+"\xE2\x9D\xA4"
+"\xE2\xAD\x90"
+"\xF0\x9F\x8F\xBD"
+"\xE2\x80\x8D"
+"\xE2\x83\xA3"
+"\xEF\xB8\x8E"
+"\xEF\xB8\x8F"
 
 # Various common terminals
 "yes"
