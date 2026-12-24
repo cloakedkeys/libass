@@ -1,0 +1,45 @@
+[Script Info]
+; Tests glyphs with inherent colors, see make_fonts.py. Needs compare -c
+ScriptType: v4.00+
+WrapStyle: 2
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Test Text,48,&H00FFFF00,&H000000FF,&H00800000,&H40000000,0,0,0,0,100,100,0,0,1,0,0,7,10,10,10,1
+Style: Box,Test Text,40,&H00FFFF00,&H000000FF,&H00800000,&H40000000,0,0,0,0,100,100,0,0,3,3,0,7,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(10,5)}A{\fnTest CBDT}😀😁😂❤👍{\r}B
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(330,5)}A{\fnTest SBIX}😀😁😂❤👍{\r}B
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(10,65)}A😂B ❤ ❤️ ❤︎ 😀 😀️ 👍🏽👍
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(10,125)\1a&H80&}A😂😁B
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(330,125)\u1\s1}A😂😁B
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(10,185)}A😂א😁אB
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(330,185)\fsp-20}A😂😁B
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(10,245)\fs12}😂😁👍
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(60,245)\fs22}😂😁👍
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\pos(150,245)\fs110}😂😁👍
+Dialogue: 0,0:00:00.00,0:00:01.00,Box,,0,0,0,,{\pos(500,245)}A😁
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,5)\bord3\shad4}A😂😁👍B
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,5)\bord12}A😂😁👍B
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(20,75)\xbord10\ybord2}A😂😁👍
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,75)\xbord0\ybord6}A😂😁👍
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,145)\blur3}A😂😁👍
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,145)\blur2\bord3}A😂😁👍
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,205)\be1}A😂😁👍
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,205)\be8\shad5}A😂😁👍
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(10,265)\1a&H80&\3a&H80&\bord5}A😂😁
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\pos(330,265)\fscx200\fscy80\bord5\u1}😂😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(90,60)\an5\frz30\bord2}A😂😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(270,60)\an5\fs80\frx60\fry20\bord3}😀😂
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(480,60)\an5\fs70\fax0.5\fry-60\bord2\shad3}A😂👍
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(10,130)\clip(m 0 130 l 240 130 0 190)}A😀😂👍😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(330,130)\iclip(m 330 130 l 570 130 330 190)\1a&H40&}A😀😂👍😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(10,190)\clip(40,200,170,225)}A😀😂👍😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(330,190)\iclip(370,200,500,225)}A😀😂👍😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(10,250)}{\kf70}A😀B{\kf50}😂A
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(330,250)\fad(1000,0)\bord2}A😂😁
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(500,250)\fnTest CBDT\fs40\frz-90}A😂B

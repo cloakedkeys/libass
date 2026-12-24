@@ -16,7 +16,8 @@ Test program command line:
   - 1: `GOOD` level or less required;
   - 2: `BAD` level or less required, default mode;
   - 3: `FAIL` level or less required, i. e. any difference accepted, error checking mode.
-* `-c` tests the output of `ASS_Compositor` instead of `ass_render_frame`.
+* `-c` tests the output of `ASS_Compositor` instead of `ass_render_frame`, and enables color glyphs.
+  This is required for the samples in `test/color`.
   Results can differ slightly, as it blends with a higher precision than `compare` itself.
 
 An input directory consists of font files (`*.ttf`, `*.otf` and `*.pfb`), subtitle files (`*.ass`), and image files (`*.png`).

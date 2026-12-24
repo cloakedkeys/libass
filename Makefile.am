@@ -57,6 +57,11 @@ check-art-fuzz: fuzz/fuzz
 endif
 
 if ENABLE_COMPARE
+check: check-compare-color
+.PHONY: check-compare-color
+check-compare-color: compare/compare
+	compare/compare -c -p 1 -i '$(srcdir)'/compare/test/color
+
 check: check-art-compare
 .PHONY: check-art-compare
 check-art-compare: compare/compare

@@ -13,6 +13,9 @@ libass_compare = executable(
     link_with: libass_link_with,
 )
 
+test('compare-color', libass_compare,
+     args: ['-c', '-p', '1', '-i', join_paths(meson.current_source_dir(), 'test', 'color')])
+
 art_samples = get_option('art-samples')
 if art_samples != ''
     dir = join_paths(art_samples, 'regression')
