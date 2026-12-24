@@ -746,6 +746,7 @@ bool ass_rasterizer_fill(const BitmapEngine *engine, RasterizerData *rst,
                             rst->linebuf[1], n_unused,
                             rst->linebuf[0], n_lines,
                             winding, 0);
+        winding[0] = winding[1] = 0;
     }
     if (rst->bbox.y_min <= 0) {
         polyline_split_vert(rst->linebuf[0], n_lines,
