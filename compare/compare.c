@@ -324,7 +324,8 @@ static bool out_of_memory(void)
 }
 
 typedef enum {
-    R_SAME, R_GOOD, R_BAD, R_FAIL, R_ERROR
+    R_SAME, R_GOOD, R_BAD, R_FAIL, R_ERROR,
+    R_SKIPPED = 77      // as expected by Automake and Meson
 } Result;
 
 static const char *result_text[R_ERROR] = {
@@ -635,8 +636,19 @@ static bool parse_scale(const char *arg,  int *scale_x, int *scale_y)
     return true;
 }
 
+// Without it, samples for color bitmaps can't pass
+static bool no_png_support = false;
+
 void msg_callback(int level, const char *fmt, va_list va, void *data)
 {
+    if (strstr(fmt, "Error loading color glyph")) {
+        char msg[256];
+        va_list copy;
+        va_copy(copy, va);
+        vsnprintf(msg, sizeof(msg), fmt, copy);
+        va_end(copy);
+        no_png_support |= !!strstr(msg, "without support for PNG");
+    }
     if (level > 3)
         return;
     fprintf(stderr, "libass: ");
@@ -763,6 +775,10 @@ int main(int argc, char *argv[])
     } else if (good < total) {
         printf("Only %u of %u images have passed test (%s or better)\n",
                good, total, result_text[level]);
+        if (no_png_support) {
+            printf("FreeType was built without support for PNG, skipping test\n");
+            result = R_SKIPPED;
+        }
     } else {
         printf("All %u images have passed test (%s or better)\n",
                total, result_text[level]);

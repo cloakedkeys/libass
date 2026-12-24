@@ -156,10 +156,13 @@ static void finish_source(ColorSource *src)
 static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
 {
     FT_Face face = k->font->faces[k->face_index];
-    if (FT_Select_Size(face, k->size) ||
-            FT_Load_Glyph(face, k->glyph_index, FT_LOAD_COLOR)) {
-        ass_msg(k->font->library, MSGL_WARN,
-                "Error loading color glyph, index %d", k->glyph_index);
+    FT_Error error = FT_Select_Size(face, k->size);
+    if (!error)
+        error = FT_Load_Glyph(face, k->glyph_index, FT_LOAD_COLOR);
+    if (error) {
+        ass_msg(k->font->library, MSGL_WARN, "Error loading color glyph, index %d%s",
+                k->glyph_index, FT_ERROR_BASE(error) == FT_Err_Unimplemented_Feature ?
+                ": FreeType was built without support for PNG" : "");
         return 0;
     }
     const FT_Bitmap *bitmap = &face->glyph->bitmap;
