@@ -48,6 +48,15 @@ test('color_headers', executable(
     link_with: libass_for_tools,
 ))
 
+test('deep_colors', executable(
+    'test_deep_colors',
+    files('deep_colors.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
 if add_languages('cpp', native: false, required: false)
     test('headers_cpp', executable(
         'test_headers_cpp',
