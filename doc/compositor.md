@@ -88,8 +88,8 @@ Frames
 
 - Colors are **premultiplied**: `result = region + background * (1 - alpha)`.
   On a GPU, this is the blend function `(ONE, ONE_MINUS_SRC_ALPHA)`.
-- Regions have to be drawn in the order of the list. Currently, they never overlap
-  and there are at most 32, but don't rely on either.
+- Regions have to be drawn in the order of the list, as they can overlap. Currently,
+  there are at most 32, but don't rely on this.
 - Frames never change and are independent of everything else. They can be
   passed to another thread, and released after the library has been freed.
   Each frame returned has to be released by `ass_frame_unref()`.

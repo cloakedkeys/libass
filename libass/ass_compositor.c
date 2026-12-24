@@ -28,6 +28,10 @@
 // Bounds both the number of regions in a frame and the time needed to find them
 #define MAX_REGIONS 32
 
+// Images which touch are only put into separate regions if a common one would
+// have at least this many times as many pixels
+#define MIN_SPLIT_RATIO 2
+
 // Rows blended at once for output with 8 bits, few enough to stay in the cache
 #define STRIP_HEIGHT 64
 
@@ -122,6 +126,13 @@ static inline int64_t rect_area(const Rect *r)
     return (int64_t) (r->x1 - r->x0) * (r->y1 - r->y0);
 }
 
+static inline int64_t common_area(const Rect *a, const Rect *b)
+{
+    int w = FFMIN(a->x1, b->x1) - FFMAX(a->x0, b->x0);
+    int h = FFMIN(a->y1, b->y1) - FFMAX(a->y0, b->y0);
+    return w > 0 && h > 0 ? (int64_t) w * h : 0;
+}
+
 /**
  * \brief Find the rectangle that grows the least when extended to cover rect.
  */
@@ -142,8 +153,7 @@ static size_t cheapest_rect(const Rect *rects, size_t n_rects, const Rect *rect)
 
 /**
  * \brief Add a rectangle, merging it with all others it touches.
- * The results never overlap, so the order of drawing them doesn't matter,
- * and together they are never larger than the frame.
+ * The results never overlap, and together they are never larger than the frame.
  * \return new number of rectangles
  */
 static size_t add_rect(Rect *rects, size_t n_rects, Rect rect)
@@ -166,17 +176,125 @@ static size_t add_rect(Rect *rects, size_t n_rects, Rect rect)
 }
 
 /**
- * \brief Find the only region an image touches, which contains it completely.
+ * \brief Find the only rectangle an image touches, which contains it completely.
  */
-static RegionPriv *find_region(FramePriv *frame, const Rect *rects, const ASS_Image *img)
+static size_t find_rect(const Rect *rects, size_t n_rects, const ASS_Image *img)
 {
     Rect rect = image_rect(img);
     size_t i = 0;
     while (!rects_touch(&rects[i], &rect)) {
         i++;
-        assert(i < frame->n_regions);
+        assert(i < n_rects);
     }
-    return &frame->regions[i];
+    return i;
+}
+
+/*
+ * Way to split one of the rectangles, e.g. if a vertical line of text touches a
+ * horizontal one. The parts can overlap, so they have to be drawn in order.
+ */
+typedef struct {
+    size_t n_parts;             // MAX_REGIONS + 1 if there would be too many
+    Rect rects[MAX_REGIONS];
+    int64_t used[MAX_REGIONS];  // pixels known to be covered by images
+} Split;
+
+/**
+ * \brief Add an image to one of the parts, or as a new one.
+ * \return index of the part
+ */
+static size_t split_image(Split *split, const ASS_Image *img)
+{
+    if (split->n_parts > MAX_REGIONS)
+        return 0;
+
+    Rect rect = image_rect(img);
+    size_t best = split->n_parts;
+    int64_t best_growth = INT64_MAX;
+    for (size_t i = split->n_parts; i--;) {
+        Rect merged = rect_union(&split->rects[i], &rect);
+        int64_t area = rect_area(&merged);
+        int64_t growth = area - rect_area(&split->rects[i]);
+        int64_t common = common_area(&split->rects[i], &rect);
+        int64_t used = split->used[i] + rect_area(&rect) - common;
+        if (rects_touch(&split->rects[i], &rect) && growth < best_growth &&
+                (!growth || area < MIN_SPLIT_RATIO * used)) {
+            best = i;
+            best_growth = growth;
+        }
+        // It has to be drawn after everything it overlaps
+        if (common)
+            break;
+    }
+
+    if (best < split->n_parts) {
+        split->used[best] += rect_area(&rect) - common_area(&split->rects[best], &rect);
+        split->rects[best] = rect_union(&split->rects[best], &rect);
+        return best;
+    }
+    if (split->n_parts++ < MAX_REGIONS) {
+        split->used[best] = rect_area(&rect);
+        split->rects[best] = rect;
+    }
+    return best;
+}
+
+/**
+ * \brief Check whether splitting a rectangle is worth it.
+ */
+static bool use_split(const Split *split, const Rect *rect, size_t max_parts)
+{
+    if (split->n_parts < 2 || split->n_parts > max_parts)
+        return false;
+    int64_t area = 0;
+    for (size_t i = 0; i < split->n_parts; i++)
+        area += rect_area(&split->rects[i]);
+    return rect_area(rect) >= MIN_SPLIT_RATIO * area;
+}
+
+/**
+ * \brief Find rectangles for the regions of a frame.
+ * \param rects result, in the order of drawing
+ * \param index out: index of the rectangle for each image which isn't empty
+ * \return number of rectangles
+ */
+static size_t find_rects(Rect rects[MAX_REGIONS], const ASS_Image *images, uint8_t *index)
+{
+    Rect separate[MAX_REGIONS];
+    size_t n_separate = 0;
+    for (const ASS_Image *img = images; img; img = img->next)
+        if (!is_empty(img))
+            n_separate = add_rect(separate, n_separate, image_rect(img));
+
+    Split splits[MAX_REGIONS];
+    for (size_t i = 0; i < n_separate; i++)
+        splits[i].n_parts = 0;
+    size_t pos = 0;
+    for (const ASS_Image *img = images; img; img = img->next)
+        if (!is_empty(img))
+            index[pos++] = split_image(&splits[find_rect(separate, n_separate, img)], img);
+
+    size_t n_rects = 0, first[MAX_REGIONS];
+    bool used[MAX_REGIONS];
+    for (size_t i = 0; i < n_separate; i++) {
+        first[i] = n_rects;
+        used[i] = use_split(&splits[i], &separate[i],
+                            MAX_REGIONS - n_rects - (n_separate - i - 1));
+        size_t n_parts = used[i] ? splits[i].n_parts : 1;
+        memcpy(rects + n_rects, used[i] ? splits[i].rects : &separate[i],
+               n_parts * sizeof(*rects));
+        n_rects += n_parts;
+    }
+
+    pos = 0;
+    for (const ASS_Image *img = images; img; img = img->next) {
+        if (is_empty(img))
+            continue;
+        size_t i = find_rect(separate, n_separate, img);
+        index[pos] = first[i] + (used[i] ? index[pos] : 0);
+        pos++;
+    }
+    return n_rects;
 }
 
 static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
@@ -207,18 +325,18 @@ static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
  * \brief Set up the regions of a frame, but not their pixels.
  * \param keys array for the keys of all images, will be sorted by region
  * \param sorted like keys, but for the images themselves
+ * \param index temporary array with an element for each image
  */
 static void init_regions(FramePriv *frame, const ASS_Image *images,
-                         ImageKey *keys, const ASS_Image **sorted)
+                         ImageKey *keys, const ASS_Image **sorted, uint8_t *index)
 {
     Rect rects[MAX_REGIONS];
-    for (const ASS_Image *img = images; img; img = img->next)
-        if (!is_empty(img))
-            frame->n_regions = add_rect(rects, frame->n_regions, image_rect(img));
+    frame->n_regions = find_rects(rects, images, index);
 
+    size_t img_pos = 0;
     for (const ASS_Image *img = images; img; img = img->next)
         if (!is_empty(img))
-            find_region(frame, rects, img)->n_images++;
+            frame->regions[index[img_pos++]].n_images++;
 
     size_t n_images = 0;
     for (size_t i = 0; i < frame->n_regions; i++) {
@@ -236,10 +354,11 @@ static void init_regions(FramePriv *frame, const ASS_Image *images,
     if (frame->n_regions)
         frame->result.regions = &frame->regions[0].result;
 
+    img_pos = 0;
     for (const ASS_Image *img = images; img; img = img->next) {
         if (is_empty(img))
             continue;
-        RegionPriv *region = find_region(frame, rects, img);
+        RegionPriv *region = &frame->regions[index[img_pos++]];
         size_t pos = region->first_image + region->n_images++;
         keys[pos] = image_key(img, &region->result);
         sorted[pos] = img;
@@ -735,20 +854,22 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
         n_images++;
     ImageKey *keys = ass_realloc_array(NULL, n_images, sizeof(*keys));
     const ASS_Image **sorted = ass_realloc_array(NULL, n_images, sizeof(*sorted));
+    uint8_t *index = ass_realloc_array(NULL, n_images, sizeof(*index));
     FramePriv *frame = calloc(1, sizeof(*frame));
-    if (!keys || !sorted || !frame) {
+    if (!keys || !sorted || !index || !frame) {
         free(frame);
         goto fail;
     }
 
     ass_refcount_init(&frame->ref_count);
     frame->result.format = comp->format;
-    init_regions(frame, images, keys, sorted);
+    init_regions(frame, images, keys, sorted, index);
     if (!fill_regions(comp, frame, keys, sorted, &change)) {
         ass_frame_unref(&frame->result);
         goto fail;
     }
     free(sorted);
+    free(index);
 
     forget_frame(comp);
     ass_images_ref(images);
@@ -765,6 +886,7 @@ fail:
     ass_msg(renderer->library, MSGL_ERR, "Failed to allocate frame");
     free(keys);
     free(sorted);
+    free(index);
     if (detect_change)
         *detect_change = 2;
     return NULL;

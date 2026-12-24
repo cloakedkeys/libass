@@ -123,7 +123,7 @@ typedef enum {
  * transparent and the maximum value for opaque pixels, unlike in ASS_Image.
  * Regions have to be drawn in-order like this, with alpha from 0 to 1:
  *     result = region + background * (1 - region_alpha)
- * They are clipped to the frame size, and w/h are never zero.
+ * Regions can overlap. They are clipped to the frame size, and w/h are never zero.
  */
 typedef struct ass_region {
     int w, h;                       // Region width/height in pixels
