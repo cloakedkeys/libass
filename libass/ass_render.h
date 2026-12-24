@@ -356,8 +356,8 @@ typedef struct {
 } Rect;
 
 void ass_reset_render_context(RenderContext *state, ASS_Style *style);
-void ass_frame_ref(ASS_Image *img);
-void ass_frame_unref(ASS_Image *img);
+void ass_images_ref(ASS_Image *img);
+void ass_images_unref(ASS_Image *img);
 ASS_Vector ass_layout_res(ASS_Renderer *render_priv);
 
 // XXX: this is actually in ass.c, includes should be fixed later on
