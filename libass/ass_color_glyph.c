@@ -773,8 +773,8 @@ static void get_positions(const Positions *p, int x, int y,
     if (!p->perspective) {
         for (int i = 0; i < COLOR_BLOCK_SIZE; i++) {
             uint64_t offs = (int64_t) x + i;
-            pos_x[i] = (int64_t) (p->row[0] + p->dx[0] * offs) >> 24;
-            pos_y[i] = (int64_t) (p->row[1] + p->dx[1] * offs) >> 24;
+            pos_x[i] = (int32_t) ((int64_t) (p->row[0] + p->dx[0] * offs) >> 24);
+            pos_y[i] = (int32_t) ((int64_t) (p->row[1] + p->dx[1] * offs) >> 24);
         }
         return;
     }
@@ -961,8 +961,8 @@ static const DistanceField *get_field(ASS_Renderer *render_priv, ColorSource *sr
     *size = FFMAX(x, y);
     *max_slope = FFMAX(scale_x, scale_y);
     // Rounded up to be reused by similar sizes
-    pad[0] = ass_align(4, ceilf(*size / scale_x) + 2);
-    pad[1] = ass_align(4, ceilf(*size / scale_y) + 2);
+    pad[0] = (int) ass_align(4, ceilf(*size / scale_x) + 2);
+    pad[1] = (int) ass_align(4, ceilf(*size / scale_y) + 2);
 
     DistanceFieldHashKey key = {
         .source = src,

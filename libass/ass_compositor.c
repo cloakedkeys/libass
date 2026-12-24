@@ -374,7 +374,7 @@ static const Bitmap *get_source(const ASS_Image *img, ptrdiff_t *offset, int *cl
     *clip_y = 0;
     if (priv->clip) {
         // Rows can have been removed after applying the clip
-        *clip_y = (img->bitmap - priv->buffer) / img->stride;
+        *clip_y = (int) ((img->bitmap - priv->buffer) / img->stride);
         pixels = priv->unclipped + *clip_y * bm->stride;
     }
     *offset = pixels - bm->buffer;
@@ -647,7 +647,7 @@ static bool fill_regions(ASS_Compositor *comp, FramePriv *frame,
             *change = 2;
         }
         result->bitmap = region->pixels->bm.buffer;
-        result->stride = region->pixels->bm.stride;
+        result->stride = (int) region->pixels->bm.stride;
     }
     return true;
 }

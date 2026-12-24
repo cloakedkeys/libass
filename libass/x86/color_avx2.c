@@ -119,11 +119,11 @@ AVX2 void ass_sample_color_avx2(uint8_t *const dst[N_SAMPLED_PLANES],
     __m256i zero = _mm256_setzero_si256(), minus_one = _mm256_set1_epi32(-1);
     __m256i end_x = _mm256_set1_epi32(sampler->max_x + 1);
     __m256i end_y = _mm256_set1_epi32(sampler->max_y + 1);
-    __m256i stride = _mm256_set1_epi32(sampler->stride);
+    __m256i stride = _mm256_set1_epi32((int) sampler->stride);
     __m256i mask = _mm256_set1_epi32(255);
     __m256i x = load32(pos_x), y = load32(pos_y);
     __m256i sums[COLOR_BLOCK_SIZE / 2] = { zero, zero, zero, zero };
-    int n_pairs = (n + 1) / 2, count = 1 << samples->order;
+    int n_pairs = (int) (n + 1) / 2, count = 1 << samples->order;
 
     for (int i = 0; i < count; i++) {
         __m256i sx = _mm256_add_epi32(x, _mm256_set1_epi32(samples->x[i]));
