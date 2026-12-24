@@ -416,8 +416,13 @@ static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable
     return pixels;
 }
 
-#define FACE   "\xF0\x9F\x98\x80"   // U+1F600, opaque
-#define BUBBLE "\xF0\x9F\x98\x81"   // U+1F601, partly translucent
+#define FACE      "\xF0\x9F\x98\x80" // U+1F600, opaque
+#define BUBBLE    "\xF0\x9F\x98\x81" // U+1F601, partly translucent
+#define HEART     "\xE2\x9D\xA4"     // U+2764
+#define STAR      "\xE2\xAD\x90"     // U+2B50
+#define KEYCAP    "\xE2\x83\xA3"     // U+20E3
+#define SKIN_TONE "\xF0\x9F\x8F\xBD" // U+1F3FD
+#define SELECTOR  "\xEF\xB8\x8F"     // U+FE0F
 
 static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
 {
@@ -532,6 +537,25 @@ static void test_text_color(ASS_Library *lib, ASS_Renderer *renderer)
     CHECK(!memcmp(enabled, disabled, N_COMPONENTS * sizeof(*enabled)));
     free(enabled);
     free(disabled);
+
+    // If a font only has colors for some of its emoji, use another one for the rest
+    static const char *pairs[][2] = {
+        { "{\\fnTest COLR}" STAR SELECTOR, "{\\fnTest CBDT}" STAR SELECTOR },
+        // Glyphs for parts of sequences don't need colors
+        { "{\\fnTest COLR}" "1" SELECTOR KEYCAP, "{\\fnTest COLR}" HEART SELECTOR },
+        // Sequences have to use a single font
+        { "{\\fnTest COLR}" STAR SKIN_TONE, "{\\fnTest CBDT}" STAR SKIN_TONE },
+    };
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
+        float *a = render_event(lib, renderer, true, pairs[i][0], NULL, NULL);
+        float *b = render_event(lib, renderer, true, pairs[i][1], NULL, NULL);
+        if (memcmp(a, b, N_COMPONENTS * sizeof(*a))) {
+            printf("wrong font for part of sequence or emoji without colors, case %d\n", (int) i);
+            failures++;
+        }
+        free(a);
+        free(b);
+    }
 
     // The font remains usable as a regular one
     disabled = render_event(lib, renderer, false, "{\\fnTest COLR\\1c&H000000&}" FACE, NULL, NULL);

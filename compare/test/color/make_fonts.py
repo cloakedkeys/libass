@@ -9,6 +9,8 @@ The same glyphs are stored as CBDT in cbdt.ttf and as sbix in sbix.ttf:
   U+2764   heart, also contained in many text fonts
   U+1F44D  square, turns into a triangle if followed by U+1F3FD,
            or by U+200D and U+1F602
+  1        same as U+1F44D
+  U+2B50   same as U+1F602, turns into a triangle if followed by U+1F3FD
 In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
 
 ../colr/colr.ttf has a COLR table:
@@ -18,6 +20,8 @@ In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
   U+1F602  linear gradient, rotated and without clip box
   U+2764   text color multiplied with a gradient
   U+1F44D  text color outside of a group using source in
+  U+2B50   no colors either, same as A
+  1        same as A, turns into U+2764 if followed by U+20E3
 """
 
 import math
@@ -163,7 +167,7 @@ def build(name, path, add_images, images):
     builder.setupCharacterMap({
         0x20: "space", 0x1F600: "disc", 0x1F601: "bubble", 0x1F602: "star",
         0x2764: "heart", 0x1F44D: "square", 0x1F3FD: "skintone",
-        0x200D: "zwj",
+        0x200D: "zwj", 0x2B50: "star", 0x31: "square",
     })
     builder.setupHorizontalMetrics({g: (512 if g == "space" else 1024, 0) for g in order})
     builder.setupHorizontalHeader(ascent=832, descent=-192)
@@ -173,7 +177,8 @@ def build(name, path, add_images, images):
     builder.setupPost(underlinePosition=-100, underlineThickness=50)
     builder.setupMaxp()
     builder.addOpenTypeFeatures("feature ccmp { sub square skintone by triangle;"
-                                   " sub square zwj star by triangle; } ccmp;")
+                                   " sub square zwj star by triangle;"
+                                   " sub star skintone by triangle; } ccmp;")
     builder.font["head"].created = builder.font["head"].modified = 0
     builder.font.recalcTimestamp = False
     add_images(builder.font, images)
@@ -238,7 +243,7 @@ def build_colr():
                 for i, r in enumerate((480, 190) * 5)]
 
     glyphs = {
-        ".notdef": polygon(), "space": polygon(),
+        ".notdef": polygon(), "space": polygon(), "skintone": polygon(),
         "A": polygon([(60, 0), (420, 800), (780, 0), (600, 0), (420, 450), (240, 0)]),
         "face": polygon(circle(500, 320, 480)), "bubble": polygon(circle(500, 320, 480)),
         "star": polygon(star_points()), "heart": polygon(circle(500, 320, 480)),
@@ -282,7 +287,9 @@ def build_colr():
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(list(glyphs))
     builder.setupCharacterMap({0x20: "space", 0x41: "A", 0x1F600: "face", 0x1F601: "bubble",
-                               0x1F602: "star", 0x2764: "heart", 0x1F44D: "thumb"})
+                               0x1F602: "star", 0x2764: "heart", 0x1F44D: "thumb",
+                               0x2B50: "A", 0x31: "A", 0x20E3: "skintone",
+                               0x1F3FD: "skintone"})
     builder.setupGlyf(glyphs)
     builder.setupHorizontalMetrics({
         g: (840 if g in "A" else 1024, getattr(builder.font["glyf"][g], "xMin", 0))
@@ -292,6 +299,7 @@ def build_colr():
     builder.setupOS2(sTypoAscender=832, sTypoDescender=-192, usWinAscent=832,
                      usWinDescent=192, yStrikeoutPosition=300, yStrikeoutSize=50)
     builder.setupPost(underlinePosition=-100, underlineThickness=50)
+    builder.addOpenTypeFeatures("feature ccmp { sub A skintone by heart; } ccmp;")
     builder.setupCOLR(color_glyphs, clipBoxes={"bubble": (20, -160, 980, 800)})
     builder.setupCPAL([[(1, 0.8, 0.1, 1), (0.1, 0.3, 0.9, 1), (0.9, 0.2, 0.3, 1)]])
     builder.font["head"].created = builder.font["head"].modified = 0
