@@ -779,8 +779,14 @@ find_font(ASS_FontSelector *priv,
             ASS_FontInfo *font = &priv->font_infos[x];
             unsigned score = UINT_MAX;
 
-            if (font->is_color_bitmap && !desc->color)
+            if (font->is_color_bitmap && !desc->color) {
+                // Can't be used, but must not be loaded again each time
+                if (font->provider == priv->default_provider &&
+                        (matches_family_name(font, fullname, match_extended_family) ||
+                         matches_full_or_postscript_name(font, fullname)))
+                    *name_match = true;
                 continue;
+            }
 
             if (matches_family_name(font, fullname, match_extended_family)) {
                 // If there's a family match, compare font attributes
