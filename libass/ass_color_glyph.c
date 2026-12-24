@@ -23,9 +23,13 @@
 #include <math.h>
 
 #include "ass_color_glyph.h"
+#include "ass_colr.h"
 
-// Largest accepted size of a bitmap in a font; common ones are up to 160 pixels
-#define MAX_SOURCE_SIZE 1024
+// Largest size of a bitmap; common ones in fonts are up to 160 pixels
+#define MAX_SOURCE_SIZE 1536
+// Em sizes used for rendering COLR glyphs, all of them are powers of two
+#define MIN_COLR_SIZE 64
+#define MAX_COLR_SIZE 1024
 // Largest area of a resampled glyph, as unlike rasterizing this is slow
 #define MAX_COLOR_BITMAP_AREA (1 << 25)
 // Bounds the work per pixel if a glyph is minified along one direction only
@@ -37,7 +41,7 @@
 #define RATIO_MAX (5 * RATIO_STEPS)
 
 // Order of the interleaved components of ColorSource
-enum { SRC_ALPHA, SRC_RED, SRC_GREEN, SRC_BLUE, SRC_SHAPE };
+enum { SRC_ALPHA, SRC_RED, SRC_GREEN, SRC_BLUE, SRC_SHAPE, SRC_TEXT };
 // Unused components allow handling whole pixels as uint64_t
 #define SRC_SIZE 8
 
@@ -64,10 +68,17 @@ static inline const uint8_t *level_pixels(const ColorSource *src, int level)
     return src->levels[level] + level_stride(src, level) + SRC_SIZE;
 }
 
+static inline int total_alpha(const uint8_t *pix)
+{
+    return FFMIN(pix[SRC_ALPHA] + pix[SRC_TEXT], 255);
+}
+
 /**
  * \brief Find out how much of each pixel is covered, regardless of translucency.
  * Pixels at an edge are only recognizable as being partly covered
  * because they are more transparent than their neighbors.
+ * Isolated pixels are ignored: Apple Color Emoji uses barely visible ones in
+ * the corners to mark the extents, which must not get a border.
  */
 static void detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
 {
@@ -75,14 +86,20 @@ static void detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
     for (int y = 0; y < h; y++) {
         uint8_t *pix = pixels + y * stride;
         for (int x = 0; x < w; x++, pix += SRC_SIZE) {
-            int alpha = pix[SRC_ALPHA], max = alpha;
+            int alpha = total_alpha(pix), max = 0;
             if (alpha < min_alpha || alpha == 255) {
                 pix[SRC_SHAPE] = alpha == 255 ? 255 : 0;
                 continue;
             }
             for (int i = -1; i <= 1; i++)
                 for (int j = -1; j <= 1; j++)
-                    max = FFMAX(max, pix[i * stride + j * SRC_SIZE + SRC_ALPHA]);
+                    if (i || j)
+                        max = FFMAX(max, total_alpha(pix + i * stride + j * SRC_SIZE));
+            if (max < min_alpha) {
+                pix[SRC_SHAPE] = 0;
+                continue;
+            }
+            max = FFMAX(max, alpha);
             pix[SRC_SHAPE] = (255 * alpha + max / 2) / max;
         }
     }
@@ -105,50 +122,74 @@ static void halve_level(uint8_t *dst, ptrdiff_t dst_stride,
     }
 }
 
-size_t ass_color_source_construct(void *key, void *value, void *priv)
+/**
+ * \brief Allocate all levels.
+ * \param src size has to be set already
+ * \return size in bytes, 0 if failed
+ */
+static size_t alloc_source(ColorSource *src)
 {
-    ColorSourceHashKey *k = key;
-    ColorSource *v = value;
-    memset(v, 0, sizeof(*v));
-
-    FT_Face face = k->font->faces[k->face_index];
-    if (FT_Select_Size(face, k->strike) ||
-            FT_Load_Glyph(face, k->glyph_index, FT_LOAD_COLOR)) {
-        ass_msg(k->font->library, MSGL_WARN,
-                "Error loading color glyph, index %d", k->glyph_index);
-        return 1;
-    }
-    const FT_Bitmap *bitmap = &face->glyph->bitmap;
-    if (!bitmap->width || !bitmap->rows)
-        return 1;   // e.g. space
-    if (bitmap->pixel_mode != FT_PIXEL_MODE_BGRA ||
-            bitmap->pitch < 0 || bitmap->width > MAX_SOURCE_SIZE || bitmap->rows > MAX_SOURCE_SIZE) {
-        ass_msg(k->font->library, MSGL_WARN,
-                "Unsupported color glyph, index %d", k->glyph_index);
-        return 1;
-    }
-
-    v->w = bitmap->width;
-    v->h = bitmap->rows;
-    v->left = face->glyph->bitmap_left;
-    v->top  = face->glyph->bitmap_top;
-
     size_t size = 0, offsets[MAX_COLOR_LEVELS];
     int n_levels = 0;
     do {
         offsets[n_levels] = size;
-        size += level_stride(v, n_levels) * (level_size(v->h, n_levels) + 2);
-    } while (++n_levels < MAX_COLOR_LEVELS && FFMAX(v->w, v->h) >> n_levels);
+        size += level_stride(src, n_levels) * (level_size(src->h, n_levels) + 2);
+    } while (++n_levels < MAX_COLOR_LEVELS && FFMAX(src->w, src->h) >> n_levels);
 
     uint8_t *buf = calloc(1, size);
     if (!buf)
-        return 1;
+        return 0;
     for (int i = 0; i < n_levels; i++)
-        v->levels[i] = buf + offsets[i];
-    v->n_levels = n_levels;
+        src->levels[i] = buf + offsets[i];
+    src->n_levels = n_levels;
+    return size;
+}
+
+/**
+ * \brief Calculate everything that depends on the colors of the first level.
+ */
+static void finish_source(ColorSource *src)
+{
+    detect_shape(src->levels[0] + level_stride(src, 0) + SRC_SIZE,
+                 level_stride(src, 0), src->w, src->h);
+    for (int i = 1; i < src->n_levels; i++) {
+        ptrdiff_t dst_stride = level_stride(src, i);
+        halve_level(src->levels[i] + dst_stride + SRC_SIZE, dst_stride,
+                    level_pixels(src, i - 1), level_stride(src, i - 1),
+                    level_size(src->w, i), level_size(src->h, i));
+    }
+}
+
+static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
+{
+    FT_Face face = k->font->faces[k->face_index];
+    if (FT_Select_Size(face, k->size) ||
+            FT_Load_Glyph(face, k->glyph_index, FT_LOAD_COLOR)) {
+        ass_msg(k->font->library, MSGL_WARN,
+                "Error loading color glyph, index %d", k->glyph_index);
+        return 0;
+    }
+    const FT_Bitmap *bitmap = &face->glyph->bitmap;
+    if (!bitmap->width || !bitmap->rows)
+        return 0;   // e.g. space
+    if (bitmap->pixel_mode != FT_PIXEL_MODE_BGRA || bitmap->pitch < 0 ||
+            bitmap->width > MAX_SOURCE_SIZE || bitmap->rows > MAX_SOURCE_SIZE) {
+        ass_msg(k->font->library, MSGL_WARN,
+                "Unsupported color glyph, index %d", k->glyph_index);
+        return 0;
+    }
+
+    v->w = bitmap->width;
+    v->h = bitmap->rows;
+    v->ppem = FFMAX(face->size->metrics.y_ppem, 1);
+    v->left = face->glyph->bitmap_left;
+    v->top  = face->glyph->bitmap_top - ass_lrint(ass_face_get_strike_shift(face) * v->ppem);
+    size_t size = alloc_source(v);
+    if (!size)
+        return 0;
 
     ptrdiff_t stride = level_stride(v, 0);
-    uint8_t *pixels = buf + stride + SRC_SIZE;
+    uint8_t *pixels = v->levels[0] + stride + SRC_SIZE;
     for (int y = 0; y < v->h; y++) {
         const uint8_t *src = bitmap->buffer + (ptrdiff_t) y * bitmap->pitch;
         uint8_t *dst = pixels + y * stride;
@@ -159,46 +200,132 @@ size_t ass_color_source_construct(void *key, void *value, void *priv)
             dst[SRC_BLUE]  = FFMIN(src[0], src[3]);
         }
     }
-    detect_shape(pixels, stride, v->w, v->h);
-    for (int i = 1; i < n_levels; i++) {
-        ptrdiff_t dst_stride = level_stride(v, i);
-        halve_level(v->levels[i] + dst_stride + SRC_SIZE, dst_stride,
-                    level_pixels(v, i - 1), level_stride(v, i - 1),
-                    level_size(v->w, i), level_size(v->h, i));
-    }
+    finish_source(v);
     return size;
 }
 
-static ColorSource *get_source(ASS_Renderer *render_priv, const GlyphHashKey *glyph)
+static inline uint8_t to_8bit(uint16_t val)
 {
+    return (val * 255u + 32895) >> 16;      // round(val / 257)
+}
+
+static size_t render_colr(ASS_Renderer *render_priv, const ColorSourceHashKey *k,
+                          ColorSource *v)
+{
+    ColrImage image;
+    if (!ass_colr_render(render_priv, k->font, k->face_index, k->glyph_index,
+                         k->size, MAX_SOURCE_SIZE, &image)) {
+        ass_msg(k->font->library, MSGL_WARN,
+                "Cannot render color glyph, index %d", k->glyph_index);
+        if (!ass_colr_render_text(render_priv, k->font, k->face_index, k->glyph_index,
+                                  k->size, MAX_SOURCE_SIZE, &image))
+            return 0;
+    }
+
+    v->w = image.w;
+    v->h = image.h;
+    v->ppem = k->size;
+    v->left = image.left;
+    v->top  = image.top;
+    size_t size = alloc_source(v);
+    if (size) {
+        ptrdiff_t stride = level_stride(v, 0);
+        uint8_t *pixels = v->levels[0] + stride + SRC_SIZE;
+        const uint16_t *src = image.pixels, *text = image.text;
+        for (int y = 0; y < v->h; y++) {
+            uint8_t *dst = pixels + y * stride;
+            for (int x = 0; x < v->w; x++, src += 4, dst += SRC_SIZE) {
+                int alpha = to_8bit(src[3]);
+                if (text) {
+                    dst[SRC_TEXT] = FFMIN(to_8bit(text[x]), alpha);
+                    alpha -= dst[SRC_TEXT];
+                }
+                dst[SRC_ALPHA] = alpha;
+                dst[SRC_RED]   = FFMIN(to_8bit(src[0]), alpha);
+                dst[SRC_GREEN] = FFMIN(to_8bit(src[1]), alpha);
+                dst[SRC_BLUE]  = FFMIN(to_8bit(src[2]), alpha);
+            }
+            if (text)
+                text += v->w;
+        }
+        finish_source(v);
+    }
+    ass_colr_free_image(&image);
+    return size;
+}
+
+size_t ass_color_source_construct(void *key, void *value, void *priv)
+{
+    ColorSourceHashKey *k = key;
+    ColorSource *v = value;
+    memset(v, 0, sizeof(*v));
+    size_t size = ass_face_has_color_bitmaps(k->font->faces[k->face_index]) ?
+        load_strike(k, v) : render_colr(priv, k, v);
+    return FFMAX(size, 1);
+}
+
+/**
+ * \param ppem size on the screen in pixels per em, only relevant for COLR
+ */
+static ColorSource *get_source(ASS_Renderer *render_priv, const GlyphHashKey *glyph,
+                               double ppem)
+{
+    FT_Face face = glyph->font->faces[glyph->face_index];
+    int size;
+    if (ass_face_has_color_bitmaps(face)) {
+        size = ass_face_find_strike(face, glyph->size);
+    } else {
+        size = MIN_COLR_SIZE;
+        while (size < ppem && size < MAX_COLR_SIZE)
+            size *= 2;
+    }
     ColorSourceHashKey key = {
         .font = glyph->font,
         .face_index = glyph->face_index,
         .glyph_index = glyph->glyph_index,
-        .strike = ass_face_find_strike(glyph->font->faces[glyph->face_index], glyph->size),
+        .size = size,
     };
-    return ass_cache_get(render_priv->cache.color_source_cache, &key, render_priv);
+    ColorSource *src =
+        ass_cache_get(render_priv->cache.color_source_cache, &key, render_priv);
+    return src && src->n_levels ? src : NULL;
+}
+
+bool ass_has_color_glyph(const GlyphHashKey *key)
+{
+    return key->font->desc.color &&
+        (ass_face_has_color_bitmaps(key->font->faces[key->face_index]) ||
+         ass_colr_has_glyph(key->font, key->face_index, key->glyph_index));
 }
 
 bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
                           OutlineHashValue *v)
 {
-    ColorSource *src = get_source(render_priv, key);
-    if (!src)
-        return false;
-
     FT_Face face = key->font->faces[key->face_index];
+    ColorGlyph *color = &v->color;
+    bool is_bitmap = ass_face_has_color_bitmaps(face);
+    if (is_bitmap) {
+        const ColorSource *src = get_source(render_priv, key, 0);
+        if (src) {
+            double scale = 1.0 / src->ppem;
+            color->src_min[0] =  src->left * scale;
+            color->src_min[1] = -src->top  * scale;
+            color->src_max[0] = color->src_min[0] + src->w * scale;
+            color->src_max[1] = color->src_min[1] + src->h * scale;
+        }
+    } else if (!ass_colr_get_bounds(key->font, key->face_index, key->glyph_index,
+                                    color->src_min, color->src_max)) {
+        return false;
+    }
+
     ass_face_set_size(face, key->size);
-    if (!ass_font_load_strike_metrics(face, key->glyph_index) ||
-            !ass_get_glyph_outline(&v->outline[0], &v->advance, face, key->flags))
+    if (!(is_bitmap ? ass_font_load_strike_metrics(face, key->glyph_index) :
+          ass_font_load_plain_glyph(key->font, key->face_index, key->glyph_index)))
+        return false;
+    if (!ass_get_glyph_outline(&v->outline[0], &v->advance, face, key->flags | DECO_ONLY))
         return false;
 
-    double scale = 64 * ass_face_get_strike_scale(face);
-    ColorGlyph *color = &v->color;
     color->present = true;
-    color->map[0][0] = color->map[1][1] = scale;
-    color->map[0][2] =  src->left * scale;
-    color->map[1][2] = -src->top  * scale;
+    color->map[0][0] = color->map[1][1] = ass_face_get_em_size(face);
     ASS_Vector offs;
     if (key->flags & DECO_ROTATE && ass_get_rotation_offset(face, &offs)) {
         // same as ass_outline_rotate_90
@@ -214,8 +341,11 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
 
     // v->cbox is set by the caller, but only based on the outline
     for (int i = 0; i < 2; i++) {
-        double a = color->map[i][2];
-        double b = a + color->map[i][0] * src->w + color->map[i][1] * src->h;
+        double a = color->map[i][2], b = a;
+        for (int j = 0; j < 2; j++) {
+            a += color->map[i][j] * color->src_min[j];
+            b += color->map[i][j] * color->src_max[j];
+        }
         color->min[i] = FFMIN(a, b);
         color->max[i] = FFMAX(a, b);
     }
@@ -225,21 +355,22 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
 void ass_color_glyph_init_border(const BorderHashKey *key, double stroker_precision,
                                  OutlineHashValue *v)
 {
-    const ColorGlyph *glyph = &key->outline->color;
     double scale[2] = { ldexp(1, key->scale_ord_x), ldexp(1, key->scale_ord_y) };
     double border[2] = {
         key->border.x * stroker_precision, key->border.y * stroker_precision
     };
-    v->color.present = v->color.is_border = true;
+    ColorGlyph *color = &v->color;
+    *color = key->outline->color;
+    color->is_border = true;
     for (int i = 0; i < 2; i++) {
         for (int j = 0; j < 3; j++)
-            v->color.map[i][j] = glyph->map[i][j] * scale[i];
-        v->color.min[i] = glyph->min[i] * scale[i] - border[i];
-        v->color.max[i] = glyph->max[i] * scale[i] + border[i];
+            color->map[i][j] *= scale[i];
+        color->min[i] = color->min[i] * scale[i] - border[i];
+        color->max[i] = color->max[i] * scale[i] + border[i];
         // Axes of the source can only be swapped, but not rotated freely
         for (int j = 0; j < 2; j++)
-            if (v->color.map[i][j])
-                v->color.border[j] = border[i] / fabs(v->color.map[i][j]);
+            if (color->map[i][j])
+                color->border[j] = border[i] / fabs(color->map[i][j]);
     }
 }
 
@@ -664,11 +795,14 @@ static void draw_glyph(Bitmap *bm, const ColorSource *src, int level,
                 res[i] = (parts[little_endian ? i & 1 : ~i & 1][i >> 1] + n / 2) / n;
 
             ptrdiff_t offs = y * bm->stride + x;
+            // Both parts of alpha were rounded separately
+            uint8_t alpha = FFMIN(res[SRC_ALPHA], 255 - res[SRC_TEXT]);
             bm->buffer[offs] = res[SRC_SHAPE];
-            bm->color[PLANE_ALPHA].buffer[offs] = res[SRC_ALPHA];
-            bm->color[PLANE_RED  ].buffer[offs] = res[SRC_RED];
-            bm->color[PLANE_GREEN].buffer[offs] = res[SRC_GREEN];
-            bm->color[PLANE_BLUE ].buffer[offs] = res[SRC_BLUE];
+            bm->color[PLANE_TEXT ].buffer[offs] = res[SRC_TEXT];
+            bm->color[PLANE_ALPHA].buffer[offs] = alpha;
+            bm->color[PLANE_RED  ].buffer[offs] = FFMIN(res[SRC_RED],   alpha);
+            bm->color[PLANE_GREEN].buffer[offs] = FFMIN(res[SRC_GREEN], alpha);
+            bm->color[PLANE_BLUE ].buffer[offs] = FFMIN(res[SRC_BLUE],  alpha);
         }
 }
 
@@ -753,15 +887,44 @@ static const DistanceField *get_field(ASS_Renderer *render_priv, ColorSource *sr
     return field && field->dist ? field : NULL;
 }
 
-static ColorSource *find_source(ASS_Renderer *render_priv, OutlineHashValue *outline)
+// Same as in ass_outline_transform_3d
+static inline void project(const double m[3][3], double x, double y, double res[2])
+{
+    double z = 1 / FFMAX(m[2][0] * x + m[2][1] * y + m[2][2], 0.1);
+    for (int i = 0; i < 2; i++)
+        res[i] = (m[i][0] * x + m[i][1] * y + m[i][2]) * z;
+}
+
+/**
+ * \brief Get the largest size at which any part of the glyph appears.
+ * \param m transforms from the source to screen pixels
+ */
+static double get_screen_size(const ColorGlyph *color, const double m[3][3])
+{
+    double res = 0, corners[4][2];
+    for (int i = 0; i < 4; i++)
+        project(m, i & 1  ? color->src_max[0] : color->src_min[0],
+                   i >> 1 ? color->src_max[1] : color->src_min[1], corners[i]);
+    static const int edges[4][3] = { { 0, 1, 0 }, { 2, 3, 0 }, { 0, 2, 1 }, { 1, 3, 1 } };
+    for (int i = 0; i < 4; i++) {
+        const double *a = corners[edges[i][0]], *b = corners[edges[i][1]];
+        int axis = edges[i][2];
+        double size = color->src_max[axis] - color->src_min[axis];
+        if (size > 0)
+            res = FFMAX(res, hypot(b[0] - a[0], b[1] - a[1]) / size);
+    }
+    return res;
+}
+
+static ColorSource *find_source(ASS_Renderer *render_priv, OutlineHashValue *outline,
+                                double ppem)
 {
     const OutlineHashKey *key = ass_cache_key(outline);
     while (key->type == OUTLINE_BORDER)
         key = ass_cache_key(key->u.border.outline);
     if (key->type != OUTLINE_GLYPH)
         return NULL;
-    ColorSource *src = get_source(render_priv, &key->u.glyph);
-    return src && src->n_levels ? src : NULL;
+    return get_source(render_priv, &key->u.glyph, ppem);
 }
 
 static bool rasterize_outlines(RenderContext *state, Bitmap *bm,
@@ -788,11 +951,13 @@ static void add_text(Bitmap *bm, const Bitmap *text)
             bm->buffer[offs] = FFMAX(bm->buffer[offs], src[x]);
             if (!bm->color)
                 continue;
-            bm->color[PLANE_TEXT].buffer[offs] = src[x];
-            for (int i = PLANE_ALPHA; i <= PLANE_BLUE; i++) {
+            for (int i = 0; i < N_COLOR_PLANES; i++) {
                 uint8_t *dst = &bm->color[i].buffer[offs];
                 *dst = (*dst * (255 - src[x]) + 127) / 255;
             }
+            // Both parts of alpha were rounded separately
+            uint8_t *text = &bm->color[PLANE_TEXT].buffer[offs];
+            *text = FFMIN(*text + src[x], 255 - bm->color[PLANE_ALPHA].buffer[offs]);
         }
     }
 }
@@ -803,9 +968,8 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
     ASS_Renderer *render_priv = state->renderer;
     const BitmapEngine *engine = &render_priv->engine;
     const ColorGlyph *color = &outline->color;
-    ColorSource *src = find_source(render_priv, outline);
 
-    // Transform from source pixels to screen pixels
+    // Transform from the source to screen pixels
     double full[3][3], inv[3][3];
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++)
@@ -815,8 +979,22 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
     for (int i = 0; i < 2; i++)
         for (int j = 0; j < 3; j++)
             full[i][j] /= 64;
-    if (src && !invert_matrix(inv, full))
-        src = NULL;
+
+    double border[2] = {0};
+    ColorSource *src = find_source(render_priv, outline, get_screen_size(color, full));
+    if (src) {
+        // Now that the size is known, switch to pixels of the source
+        double scale = 1.0 / src->ppem;
+        for (int i = 0; i < 3; i++) {
+            full[i][2] += (full[i][0] * src->left - full[i][1] * src->top) * scale;
+            full[i][0] *= scale;
+            full[i][1] *= scale;
+        }
+        for (int i = 0; i < 2; i++)
+            border[i] = color->border[i] * src->ppem;
+        if (!invert_matrix(inv, full))
+            src = NULL;
+    }
 
     Bitmap text;
     bool has_text = rasterize_outlines(state, &text, outline, m);
@@ -825,19 +1003,16 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
     if (has_text)
         rectangle_update(&rect, text.left, text.top, text.left + text.w, text.top + text.h);
     if (src) {
-        double margin[2] = { color->border[0] + 1, color->border[1] + 1 };
+        double margin[2] = { border[0] + 1, border[1] + 1 };
         for (int i = 0; i < 4; i++) {
-            double x = i & 1  ? src->w + margin[0] : -margin[0];
-            double y = i >> 1 ? src->h + margin[1] : -margin[1];
-            double z = full[2][0] * x + full[2][1] * y + full[2][2];
-            z = 1 / FFMAX(z, 0.1);      // like ass_outline_transform_3d
-            double pos_x = (full[0][0] * x + full[0][1] * y + full[0][2]) * z;
-            double pos_y = (full[1][0] * x + full[1][1] * y + full[1][2]) * z;
-            if (!(fabs(pos_x) < OUTLINE_MAX >> 6 && fabs(pos_y) < OUTLINE_MAX >> 6))
+            double pos[2];
+            project(full, i & 1  ? src->w + margin[0] : -margin[0],
+                          i >> 1 ? src->h + margin[1] : -margin[1], pos);
+            if (!(fabs(pos[0]) < OUTLINE_MAX >> 6 && fabs(pos[1]) < OUTLINE_MAX >> 6))
                 goto fail;
             // Add 1 pixel for ass_shift_bitmap
-            rectangle_update(&rect, floor(pos_x), floor(pos_y),
-                             (int) ceil(pos_x) + 1, (int) ceil(pos_y) + 1);
+            rectangle_update(&rect, floor(pos[0]), floor(pos[1]),
+                             (int) ceil(pos[0]) + 1, (int) ceil(pos[1]) + 1);
         }
     }
     if (rect.x_min >= rect.x_max || rect.y_min >= rect.y_max)
@@ -864,9 +1039,9 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
         int level = choose_level(src, &center);
         if (is_border) {
             int pad[2];
-            float size, max_slope;
+            float size = 0, max_slope = 1;
             const DistanceField *field =
-                get_field(render_priv, src, color->border, &level, pad, &size, &max_slope);
+                get_field(render_priv, src, border, &level, pad, &size, &max_slope);
             for (int i = 0; i < 2; i++)
                 for (int j = 0; j < 3; j++)
                     inv[i][j] = ldexp(inv[i][j], -level) + pad[i] * inv[2][j];

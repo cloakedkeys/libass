@@ -130,16 +130,15 @@ static bool scan_fonts(FcConfig *config, ASS_FontProvider *provider)
         FcResult result = FcPatternGetBool(pat, FC_OUTLINE, 0, &outline);
         if (result != FcResultMatch)
             continue;
-        meta.is_color_bitmap = false;
-        if (outline != FcTrue) {
+        meta.has_color = false;
 #ifdef FC_COLOR
-            FcBool color;
-            result = FcPatternGetBool(pat, FC_COLOR, 0, &color);
-            meta.is_color_bitmap = result == FcResultMatch && color == FcTrue;
+        FcBool color;
+        result = FcPatternGetBool(pat, FC_COLOR, 0, &color);
+        meta.has_color = result == FcResultMatch && color == FcTrue;
 #endif
-            if (!meta.is_color_bitmap)
-                continue;
-        }
+        meta.is_color_bitmap = meta.has_color && outline != FcTrue;
+        if (outline != FcTrue && !meta.is_color_bitmap)
+            continue;
 
         // simple types
         result  = FcPatternGetInteger(pat, FC_SLANT, 0, &slant);

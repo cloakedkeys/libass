@@ -2,12 +2,26 @@
 """Create small fonts with color bitmaps for testing. Requires fontTools.
 
 The same glyphs are stored as CBDT in cbdt.ttf and as sbix in sbix.ttf:
-  U+1F600  opaque disc with a gradient
+  U+1F600  opaque disc with a gradient; like in Apple Color Emoji, there are
+           barely visible pixels in two of the corners
   U+1F601  translucent disc with an opaque rim
   U+1F602  star with sharp tips
   U+2764   heart, also contained in many text fonts
-  U+1F44D  square, turns into a triangle if followed by U+1F3FD
+  U+1F44D  square, turns into a triangle if followed by U+1F3FD,
+           or by U+200D and U+1F602
+  1        same as U+1F44D
+  U+2B50   same as U+1F602, turns into a triangle if followed by U+1F3FD
 In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
+
+../colr/colr.ttf has a COLR table:
+  A        no colors at all
+  U+1F600  version 0, one of the layers uses the text color
+  U+1F601  translucent radial gradient
+  U+1F602  linear gradient, rotated and without clip box
+  U+2764   text color multiplied with a gradient
+  U+1F44D  text color outside of a group using source in
+  U+2B50   no colors either, same as A
+  1        same as A, turns into U+2764 if followed by U+20E3
 """
 
 import math
@@ -19,6 +33,7 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import newTable
 from fontTools.ttLib.tables import C_B_D_T_, C_B_L_C_, E_B_L_C_
+from fontTools.ttLib.tables import otTables as ot
 from fontTools.ttLib.tables.BitmapGlyphMetrics import SmallGlyphMetrics
 from fontTools.ttLib.tables.sbixGlyph import Glyph
 from fontTools.ttLib.tables.sbixStrike import Strike
@@ -76,6 +91,8 @@ def draw(shape, size):
                 total = [t + c for t, c in zip(total, (r * a, g * a, b * a, a))]
             alpha = total[3]
             pixel = [c / alpha if alpha else 0 for c in total[:3]] + [alpha / SAMPLES ** 2]
+            if shape is disc and (x, y) in ((size - 1, 0), (0, size - 1)):
+                pixel = 0, 0, 0, 40 / 255
             rows += bytes(round(255 * min(c, 1)) for c in pixel)
 
     def chunk(tag, data):
@@ -144,12 +161,13 @@ def add_sbix(font, images):
 
 
 def build(name, path, add_images, images):
-    order = [".notdef", "space"] + list(GLYPHS) + ["skintone"]
+    order = [".notdef", "space"] + list(GLYPHS) + ["skintone", "zwj"]
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(order)
     builder.setupCharacterMap({
         0x20: "space", 0x1F600: "disc", 0x1F601: "bubble", 0x1F602: "star",
         0x2764: "heart", 0x1F44D: "square", 0x1F3FD: "skintone",
+        0x200D: "zwj", 0x2B50: "star", 0x31: "square",
     })
     builder.setupHorizontalMetrics({g: (512 if g == "space" else 1024, 0) for g in order})
     builder.setupHorizontalHeader(ascent=832, descent=-192)
@@ -158,7 +176,9 @@ def build(name, path, add_images, images):
                      usWinDescent=192, yStrikeoutPosition=300, yStrikeoutSize=50)
     builder.setupPost(underlinePosition=-100, underlineThickness=50)
     builder.setupMaxp()
-    builder.addOpenTypeFeatures("feature ccmp { sub square skintone by triangle; } ccmp;")
+    builder.addOpenTypeFeatures("feature ccmp { sub square skintone by triangle;"
+                                   " sub square zwj star by triangle;"
+                                   " sub star skintone by triangle; } ccmp;")
     builder.font["head"].created = builder.font["head"].modified = 0
     builder.font.recalcTimestamp = False
     add_images(builder.font, images)
@@ -203,12 +223,97 @@ def build_text():
     builder.save("text.ttf")
 
 
+def build_colr():
+    def polygon(*contours):
+        pen = TTGlyphPen(None)
+        for contour in contours:
+            pen.moveTo(contour[0])
+            for point in contour[1:]:
+                pen.lineTo(point)
+            pen.closePath()
+        return pen.glyph()
+
+    def circle(x, y, radius, n=32):
+        return [(round(x - radius * math.cos(2 * math.pi * i / n)),
+                 round(y + radius * math.sin(2 * math.pi * i / n))) for i in range(n)]
+
+    def star_points():
+        return [(round(500 + r * math.sin(math.pi * i / 5)),
+                 round(320 + r * math.cos(math.pi * i / 5)))
+                for i, r in enumerate((480, 190) * 5)]
+
+    glyphs = {
+        ".notdef": polygon(), "space": polygon(), "skintone": polygon(),
+        "A": polygon([(60, 0), (420, 800), (780, 0), (600, 0), (420, 450), (240, 0)]),
+        "face": polygon(circle(500, 320, 480)), "bubble": polygon(circle(500, 320, 480)),
+        "star": polygon(star_points()), "heart": polygon(circle(500, 320, 480)),
+        "thumb": polygon(circle(500, 320, 480)),
+        "disc": polygon(circle(500, 320, 480)),
+        "eyes": polygon(circle(330, 450, 90), circle(670, 450, 90),
+                        [(250, 200), (750, 200), (750, 100), (250, 100)]),
+        "bar": polygon([(150, 700), (850, 700), (850, 250), (150, 250)]),
+    }
+
+    def gradient(kind, stops, **args):
+        return {"Format": kind, **args, "ColorLine": {"Extend": "pad", "ColorStop": [
+            {"StopOffset": pos, "PaletteIndex": index, "Alpha": alpha}
+            for pos, index, alpha in stops]}}
+
+    def shape(glyph, paint):
+        return {"Format": ot.PaintFormat.PaintGlyph, "Glyph": glyph, "Paint": paint}
+
+    def solid(index, alpha=1.0):
+        return {"Format": ot.PaintFormat.PaintSolid, "PaletteIndex": index, "Alpha": alpha}
+
+    def group(mode, source, backdrop):
+        return {"Format": ot.PaintFormat.PaintComposite, "CompositeMode": mode,
+                "SourcePaint": source, "BackdropPaint": backdrop}
+
+    linear, radial = ot.PaintFormat.PaintLinearGradient, ot.PaintFormat.PaintRadialGradient
+    text = 0xFFFF
+    fill = gradient(linear, [(0, 1, 1.0), (1, 2, 1.0)], x0=20, y0=0, x1=980, y1=0, x2=20, y2=100)
+    color_glyphs = {
+        "face": [("disc", 0), ("eyes", text)],
+        "bubble": shape("disc", gradient(
+            radial, [(0, 1, 0.1), (0.8, 1, 0.4), (0.8, 1, 1.0), (1, 2, 1.0)],
+            x0=500, y0=320, r0=0, x1=500, y1=320, r1=480)),
+        "star": {"Format": ot.PaintFormat.PaintRotateAroundCenter, "angle": 15,
+                 "centerX": 500, "centerY": 320, "Paint": shape("star", fill)},
+        "heart": group("multiply", shape("bar", solid(text, 0.7)), shape("disc", fill)),
+        "thumb": {"Format": ot.PaintFormat.PaintColrLayers, "Layers": [
+            group("src_in", shape("disc", fill), shape("bar", solid(0, 0.8))),
+            shape("eyes", solid(text, 0.5))]},
+    }
+    builder = FontBuilder(1024, isTTF=True)
+    builder.setupGlyphOrder(list(glyphs))
+    builder.setupCharacterMap({0x20: "space", 0x41: "A", 0x1F600: "face", 0x1F601: "bubble",
+                               0x1F602: "star", 0x2764: "heart", 0x1F44D: "thumb",
+                               0x2B50: "A", 0x31: "A", 0x20E3: "skintone",
+                               0x1F3FD: "skintone"})
+    builder.setupGlyf(glyphs)
+    builder.setupHorizontalMetrics({
+        g: (840 if g in "A" else 1024, getattr(builder.font["glyf"][g], "xMin", 0))
+        for g in glyphs})
+    builder.setupHorizontalHeader(ascent=832, descent=-192)
+    builder.setupNameTable({"familyName": "Test COLR", "styleName": "Regular"})
+    builder.setupOS2(sTypoAscender=832, sTypoDescender=-192, usWinAscent=832,
+                     usWinDescent=192, yStrikeoutPosition=300, yStrikeoutSize=50)
+    builder.setupPost(underlinePosition=-100, underlineThickness=50)
+    builder.addOpenTypeFeatures("feature ccmp { sub A skintone by heart; } ccmp;")
+    builder.setupCOLR(color_glyphs, clipBoxes={"bubble": (20, -160, 980, 800)})
+    builder.setupCPAL([[(1, 0.8, 0.1, 1), (0.1, 0.3, 0.9, 1), (0.9, 0.2, 0.3, 1)]])
+    builder.font["head"].created = builder.font["head"].modified = 0
+    builder.font.recalcTimestamp = False
+    builder.save("../colr/colr.ttf")
+
+
 def main():
     images = {size: {name: draw(shape, size) for name, shape in GLYPHS.items()}
               for size in sorted(SIZES)}
     build("Test CBDT", "cbdt.ttf", add_cbdt, images)
     build("Test SBIX", "sbix.ttf", add_sbix, images)
     build_text()
+    build_colr()
 
 
 if __name__ == "__main__":

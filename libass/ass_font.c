@@ -33,6 +33,7 @@
 #include "ass.h"
 #include "ass_library.h"
 #include "ass_font.h"
+#include "ass_colr.h"
 #include "ass_fontselect.h"
 #include "ass_utils.h"
 #include "ass_shaper.h"
@@ -364,6 +365,20 @@ bool ass_face_has_color_bitmaps(FT_Face face)
         FT_HAS_FIXED_SIZES(face) && FT_IS_SFNT(face);
 }
 
+/**
+ * \brief Check for a font which has glyphs with inherent colors we can render.
+ */
+bool ass_face_has_color(FT_Face face)
+{
+#ifdef USE_COLR
+    FT_ULong len = 0;
+    if (FT_IS_SCALABLE(face) && FT_IS_SFNT(face) &&
+            !FT_Load_Sfnt_Table(face, FT_MAKE_TAG('C', 'O', 'L', 'R'), 0, NULL, &len) && len)
+        return true;
+#endif
+    return ass_face_has_color_bitmaps(face);
+}
+
 static void set_font_metrics(FT_Face face)
 {
     if (ass_face_has_color_bitmaps(face)) {
@@ -517,7 +532,7 @@ FT_Face ass_face_stream(ASS_Library *lib, FT_Library ftlib, const char *name,
 
 /**
  * \brief Select a face with the given charcode and add it to ASS_Font
- * \param color_only only look for fonts with color bitmaps
+ * \param color_only only look for fonts with inherent colors
  * \return index of the new face in font->faces, -1 if failed
  */
 static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
@@ -563,6 +578,12 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
         ass_msg(font->library, MSGL_WARN, "Unsupported font: '%s'", path);
         FT_Done_Face(face);
         return -1;
+    }
+    if (color_only && !ass_face_has_color(face)) {
+        // Uses e.g. SVG; don't try it again, but look for another one
+        FT_Done_Face(face);
+        ass_font_mark_without_color(fontsel, uid);
+        return add_face(fontsel, font, ch, true);
     }
 
     ass_charmap_magic(font->library, face);
@@ -635,12 +656,12 @@ int ass_face_find_strike(FT_Face face, double size)
 }
 
 /**
- * \brief Get the factor by which the current strike has to be scaled.
+ * \brief Get the current em size in 26.6 fixed point, which for bitmap fonts
+ * isn't the one of the strike.
  */
-double ass_face_get_strike_scale(FT_Face face)
+double ass_face_get_em_size(FT_Face face)
 {
-    FT_Size_Metrics *m = &face->size->metrics;
-    return m->y_scale / 65536.0 * face->units_per_EM / (64.0 * FFMAX(m->y_ppem, 1));
+    return face->size->metrics.y_scale / 65536.0 * face->units_per_EM;
 }
 
 void ass_face_set_size(FT_Face face, double size)
@@ -819,33 +840,52 @@ static bool is_requested_font(const ASS_Font *font)
         (family.len == len || family.str[len] == ' ');
 }
 
+// Visible characters which are parts of emoji sequences.
+// Their glyphs often have no colors, only those for the whole sequence do.
+static bool is_emoji_component(uint32_t symbol)
+{
+    return symbol < 0x80 || symbol == 0x20E3 ||         // keycaps
+        (symbol >= 0x1F1E6 && symbol <= 0x1F1FF) ||     // flags
+        (symbol >= 0x1F3FB && symbol <= 0x1F3FF);       // skin tones
+}
+
+// Get the index of a glyph with inherent colors, 0 if there is none
+static int get_color_glyph(const ASS_Font *font, int face_index, uint32_t symbol)
+{
+    FT_Face face = font->faces[face_index];
+    if (!ass_face_has_color(face))
+        return 0;
+    int index = get_glyph_index(face, symbol);
+    return index && (ass_face_has_color_bitmaps(face) || is_emoji_component(symbol) ||
+                     ass_colr_has_glyph(font, face_index, index)) ? index : 0;
+}
+
 /**
  * \brief Like ass_font_get_index, but only finds glyphs with inherent colors.
  */
 static bool get_color_index(ASS_FontSelector *fontsel, ASS_Font *font,
                             uint32_t symbol, int *face_index, int *glyph_index)
 {
-    int i = 0;
-    for (; i < font->n_faces; i++)
-        if (ass_face_has_color_bitmaps(font->faces[i]) &&
-                get_glyph_index(font->faces[i], symbol))
-            break;
-    if (i == font->n_faces)
-        i = add_face(fontsel, font, symbol, true);
-    if (i < 0)
-        return false;
-    *face_index = i;
-    *glyph_index = get_glyph_index(font->faces[i], symbol);
-    return *glyph_index;
+    for (int i = 0; i < ASS_FONT_MAX_FACES; i++) {
+        // This only adds fonts which haven't been checked yet
+        if (i == font->n_faces && add_face(fontsel, font, symbol, true) != i)
+            return false;
+        *face_index = i;
+        *glyph_index = get_color_glyph(font, i, symbol);
+        if (*glyph_index)
+            return true;
+    }
+    return false;
 }
 
 /**
  * \brief Get glyph and face index
  * Finds a face that has the requested codepoint and returns both face
  * and glyph index.
+ * \param preferred_face face to be used if it has a color glyph, or -1
  */
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
-                       uint32_t symbol, Presentation presentation,
+                       uint32_t symbol, Presentation presentation, int preferred_face,
                        int *face_index, int *glyph_index)
 {
     int index = 0;
@@ -863,6 +903,15 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
         return 0;
     }
 
+    if (font->desc.color && presentation != PRESENTATION_TEXT &&
+            preferred_face >= 0 && preferred_face < font->n_faces) {
+        *glyph_index = get_color_glyph(font, preferred_face, symbol);
+        if (*glyph_index) {
+            *face_index = preferred_face;
+            return 1;
+        }
+    }
+
     if (!font->desc.color)
         presentation = PRESENTATION_TEXT;
     else if (presentation == PRESENTATION_DEFAULT && is_emoji(symbol) &&
@@ -875,7 +924,8 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
     for (i = 0; i < font->n_faces && index == 0; ++i) {
         face = font->faces[i];
         // Use it for text only if it has been requested explicitly
-        if (i && presentation == PRESENTATION_TEXT && ass_face_has_color_bitmaps(face))
+        if (i && font->desc.color && presentation == PRESENTATION_TEXT &&
+                ass_face_has_color(face))
             continue;
         index = ass_font_index_magic(face, symbol);
         if (index)
@@ -976,7 +1026,8 @@ bool ass_font_load_strike_metrics(FT_Face face, int glyph_index)
     if (FT_Load_Glyph(face, glyph_index, flags))
         return false;
 
-    double scale = ass_face_get_strike_scale(face);
+    double scale = ass_face_get_em_size(face) /
+        (64.0 * FFMAX(face->size->metrics.y_ppem, 1));
     // FT_Pos can have 32 bits, which have to be enough for 16.16 too
     const double limit = INT32_MAX / 1024;
     FT_Glyph_Metrics *m = &face->glyph->metrics;
@@ -989,6 +1040,26 @@ bool ass_font_load_strike_metrics(FT_Face face, int glyph_index)
     face->glyph->advance.x = m->horiAdvance;
     face->glyph->linearVertAdvance = m->vertAdvance * 1024;     // 26.6 to 16.16
     return true;
+}
+
+/**
+ * \brief Get how far bitmaps have to be moved downwards, relative to the em size.
+ * Core Text does this for Apple Color Emoji, although nothing within the font
+ * says so. Otherwise, emoji would be too high compared to text.
+ */
+double ass_face_get_strike_shift(FT_Face face)
+{
+    return face->family_name && !strcmp(face->family_name, "Apple Color Emoji") ? 0.125 : 0;
+}
+
+/**
+ * \brief Load a glyph without hinting and without imitating bold or italic
+ */
+bool ass_font_load_plain_glyph(ASS_Font *font, int face_index, int glyph_index)
+{
+    return !FT_Load_Glyph(font->faces[face_index], glyph_index,
+                          FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING |
+                          FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH | FT_LOAD_IGNORE_TRANSFORM);
 }
 
 /**
@@ -1070,7 +1141,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
 
     FT_Outline empty = {0};
     FT_Outline *source = &empty;
-    if (!ass_face_has_color_bitmaps(face)) {
+    if (!ass_face_has_color_bitmaps(face) && !(flags & DECO_ONLY)) {
         assert(face->glyph->format == FT_GLYPH_FORMAT_OUTLINE);
         source = &face->glyph->outline;
     }

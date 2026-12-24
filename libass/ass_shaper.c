@@ -794,6 +794,11 @@ void ass_shaper_determine_script(ASS_Shaper *shaper, GlyphInfo *glyphs,
         } else {
             last_script = info->script;
         }
+
+        // Without any context, don't split sequences of emoji at characters
+        // like ZWJ. Lines without color glyphs remain compatible.
+        if (info->script == HB_SCRIPT_INHERITED && info->font && info->font->desc.color)
+            info->script = HB_SCRIPT_COMMON;
     }
 }
 
@@ -897,6 +902,21 @@ static Presentation get_presentation(const GlyphInfo *glyphs, size_t len, size_t
 }
 
 /**
+ * \brief Get the face of the previous glyph if both belong to one emoji.
+ * Sequences only work if everything uses the same font.
+ */
+static int get_sequence_face(const GlyphInfo *glyphs, size_t i)
+{
+    if (!i || glyphs[i - 1].font != glyphs[i].font)
+        return -1;
+    unsigned symbol = glyphs[i].symbol;
+    bool after_zwj = glyphs[i - 1].symbol == 0x200D && symbol >= 0x2000;
+    bool is_keycap = symbol == 0x20E3;
+    bool is_skin_tone = symbol >= 0x1F3FB && symbol <= 0x1F3FF;
+    return after_zwj || is_keycap || is_skin_tone ? glyphs[i - 1].face_index : -1;
+}
+
+/**
  * \brief Find shape runs according to the event's selected fonts
  */
 void ass_shaper_find_runs(ASS_Shaper *shaper, ASS_Renderer *render_priv,
@@ -915,6 +935,7 @@ void ass_shaper_find_runs(ASS_Shaper *shaper, ASS_Renderer *render_priv,
             // get font face and glyph index
             ass_font_get_index(render_priv->fontselect, info->font,
                     info->symbol, get_presentation(glyphs, len, i),
+                    get_sequence_face(glyphs, i),
                     &info->face_index, &info->glyph_index);
         }
         if (i > 0) {

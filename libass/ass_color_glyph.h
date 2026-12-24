@@ -22,8 +22,12 @@
 #include "ass_render.h"
 
 /**
- * \brief Set up color, advance and size of a glyph from a bitmap font.
- * \param key describes the glyph; the face size must already have been set
+ * \brief Check whether a glyph has inherent colors which are to be used.
+ */
+bool ass_has_color_glyph(const GlyphHashKey *key);
+
+/**
+ * \brief Set up decorations, advance and size of a color glyph.
  */
 bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
                           OutlineHashValue *v);

@@ -99,13 +99,13 @@ START(glyph, glyph_hash_key)
     GENERIC(unsigned, flags) // glyph decoration flags
 END(GlyphHashKey)
 
-// describes a bitmap of a color glyph as stored in the font
+// describes a bitmap of a color glyph, not depending on the font size
 // font is refed when inserted and unrefed when dropped
 START(color_source, color_source_hash_key)
     GENERIC(ASS_Font *, font)
     GENERIC(int, face_index)
     GENERIC(int, glyph_index)
-    GENERIC(int, strike)
+    GENERIC(int, size)      // index of the strike, or pixels per em for COLR
 END(ColorSourceHashKey)
 
 // describes distances to the shape of a color glyph
