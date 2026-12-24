@@ -30,8 +30,8 @@
 // Em sizes used for rendering COLR glyphs, all of them are powers of two
 #define MIN_COLR_SIZE 64
 #define MAX_COLR_SIZE 1024
-// Largest area of a resampled glyph, as unlike rasterizing this is slow
-#define MAX_COLOR_BITMAP_AREA (1 << 25)
+// Only matters for huge frames, as larger glyphs are clipped
+#define MAX_COLOR_BITMAP_AREA (1 << 26)
 // Bounds the work per pixel if a glyph is minified along one direction only
 #define MAX_SAMPLES 16
 // Larger borders use a smaller version of the glyph
@@ -1188,10 +1188,13 @@ static bool rasterize_outlines(RenderContext *state, Bitmap *bm,
 // Draw decorations on top of the glyph
 static void add_text(Bitmap *bm, const Bitmap *text)
 {
-    for (int y = 0; y < text->h; y++) {
+    // The bitmap doesn't always contain everything
+    int x0 = FFMAX(bm->left - text->left, 0), x1 = FFMIN(bm->left + bm->w - text->left, text->w);
+    int y0 = FFMAX(bm->top  - text->top,  0), y1 = FFMIN(bm->top  + bm->h - text->top,  text->h);
+    for (int y = y0; y < y1; y++) {
         const uint8_t *src = text->buffer + y * text->stride;
-        ptrdiff_t offs = (y + text->top - bm->top) * bm->stride + text->left - bm->left;
-        for (int x = 0; x < text->w; x++, offs++) {
+        ptrdiff_t offs = (y + text->top - bm->top) * bm->stride + text->left + x0 - bm->left;
+        for (int x = x0; x < x1; x++, offs++) {
             bm->buffer[offs] = FFMAX(bm->buffer[offs], src[x]);
             if (!bm->color)
                 continue;
@@ -1207,7 +1210,8 @@ static void add_text(Bitmap *bm, const Bitmap *text)
 }
 
 bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
-                               OutlineHashValue *outline, const double m[3][3])
+                               OutlineHashValue *outline, const double m[3][3],
+                               const ASS_Rect *clip)
 {
     ASS_Renderer *render_priv = state->renderer;
     const BitmapEngine *engine = &render_priv->engine;
@@ -1263,6 +1267,8 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
         goto fail;
     double center_x = 0.5 * (rect.x_min + rect.x_max);
     double center_y = 0.5 * (rect.y_min + rect.y_max);
+    if (clip)
+        ass_clip_bitmap_rect(&rect, clip);
     int32_t w = rect.x_max - rect.x_min, h = rect.y_max - rect.y_min;
     if (w > MAX_COLOR_BITMAP_AREA / h) {
         ass_msg(render_priv->library, MSGL_WARN,
@@ -1326,12 +1332,14 @@ void ass_combine_color_planes(const BitmapEngine *engine, Bitmap *dst,
         const Bitmap *src = bitmaps[i].bm;
         if (!src)
             continue;
-        for (int y = 0; y < src->h; y++) {
-            ptrdiff_t src_offs = y * src->stride;
-            ptrdiff_t dst_offs =
-                (bitmaps[i].pos.y + src->top + y - dst->top) * dst->stride +
-                bitmaps[i].pos.x + src->left - dst->left;
-            for (int x = 0; x < src->w; x++, src_offs++, dst_offs++) {
+        int offs_x = bitmaps[i].pos.x + src->left - dst->left;
+        int offs_y = bitmaps[i].pos.y + src->top  - dst->top;
+        int x0 = FFMAX(-offs_x, 0), x1 = FFMIN(dst->w - offs_x, src->w);
+        int y0 = FFMAX(-offs_y, 0), y1 = FFMIN(dst->h - offs_y, src->h);
+        for (int y = y0; y < y1; y++) {
+            ptrdiff_t src_offs = y * src->stride + x0;
+            ptrdiff_t dst_offs = (offs_y + y) * dst->stride + offs_x + x0;
+            for (int x = x0; x < x1; x++, src_offs++, dst_offs++) {
                 int val[N_COLOR_PLANES] = {0};
                 if (src->color) {
                     for (int j = 0; j < N_COLOR_PLANES; j++)
