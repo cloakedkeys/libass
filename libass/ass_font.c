@@ -36,6 +36,7 @@
 #include "ass_fontselect.h"
 #include "ass_utils.h"
 #include "ass_shaper.h"
+#include "ass_string.h"
 
 #if FREETYPE_MAJOR == 2 && FREETYPE_MINOR < 6
 // The lowercase name is still included (as a macro) but deprecated as of 2.6, so avoid using it if we can
@@ -353,8 +354,30 @@ uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol)
     return symbol;
 }
 
+/**
+ * \brief Check for a font which consists of nothing but bitmaps with colors,
+ * i.e. CBDT, or sbix as FreeType doesn't treat it as scalable either.
+ */
+bool ass_face_has_color_bitmaps(FT_Face face)
+{
+    return !FT_IS_SCALABLE(face) && FT_HAS_COLOR(face) &&
+        FT_HAS_FIXED_SIZES(face) && FT_IS_SFNT(face);
+}
+
 static void set_font_metrics(FT_Face face)
 {
+    if (ass_face_has_color_bitmaps(face)) {
+        // FreeType only sets these for scalable fonts
+        TT_Header *head = FT_Get_Sfnt_Table(face, FT_SFNT_HEAD);
+        TT_HoriHeader *hhea = FT_Get_Sfnt_Table(face, FT_SFNT_HHEA);
+        face->units_per_EM = head && head->Units_Per_EM ? head->Units_Per_EM : 1000;
+        if (hhea) {
+            face->ascender  = hhea->Ascender;
+            face->descender = hhea->Descender;
+            face->height    = face->ascender - face->descender;
+        }
+    }
+
     // Mimicking GDI's behavior for asc/desc/height.
     // These fields are (apparently) sometimes used for signed values,
     // despite being unsigned in the spec.
@@ -494,9 +517,11 @@ FT_Face ass_face_stream(ASS_Library *lib, FT_Library ftlib, const char *name,
 
 /**
  * \brief Select a face with the given charcode and add it to ASS_Font
+ * \param color_only only look for fonts with color bitmaps
  * \return index of the new face in font->faces, -1 if failed
  */
-static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch)
+static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
+                    bool color_only)
 {
     char *path;
     char *postscript_name = NULL;
@@ -509,7 +534,7 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch)
         return -1;
 
     path = ass_font_select(fontsel, font, &index,
-            &postscript_name, &uid, &stream, ch);
+            &postscript_name, &uid, &stream, ch, color_only);
 
     if (!path)
         return -1;
@@ -532,6 +557,13 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch)
 
     if (!face)
         return -1;
+
+    // Font providers may consider other fonts to be color bitmaps too
+    if (!FT_IS_SCALABLE(face) && !ass_face_has_color_bitmaps(face)) {
+        ass_msg(font->library, MSGL_WARN, "Unsupported font: '%s'", path);
+        FT_Done_Face(face);
+        return -1;
+    }
 
     ass_charmap_magic(font->library, face);
     set_font_metrics(face);
@@ -575,15 +607,54 @@ size_t ass_font_construct(void *key, void *value, void *priv)
     font->desc.bold = desc->bold;
     font->desc.italic = desc->italic;
     font->desc.vertical = desc->vertical;
+    font->desc.color = desc->color;
 
-    int error = add_face(render_priv->fontselect, font, 0);
+    int error = add_face(render_priv->fontselect, font, 0, false);
     if (error == -1)
         font->library = NULL;
     return 1;
 }
 
+/**
+ * \brief Find the smallest strike that doesn't have to be enlarged,
+ * or the largest one if there is none.
+ * \param size font size as passed to ass_face_set_size
+ */
+int ass_face_find_strike(FT_Face face, double size)
+{
+    int units = FFMAX(face->ascender - face->descender, 1);
+    double ppem = 64 * size * face->units_per_EM / units;
+    int best = 0;
+    for (int i = 1; i < face->num_fixed_sizes; i++) {
+        FT_Pos cur = face->available_sizes[i].y_ppem;
+        FT_Pos old = face->available_sizes[best].y_ppem;
+        if (old < ppem ? cur > old : cur >= ppem && cur < old)
+            best = i;
+    }
+    return best;
+}
+
+/**
+ * \brief Get the factor by which the current strike has to be scaled.
+ */
+double ass_face_get_strike_scale(FT_Face face)
+{
+    FT_Size_Metrics *m = &face->size->metrics;
+    return m->y_scale / 65536.0 * face->units_per_EM / (64.0 * FFMAX(m->y_ppem, 1));
+}
+
 void ass_face_set_size(FT_Face face, double size)
 {
+    if (ass_face_has_color_bitmaps(face)) {
+        // Set up scale as if this was a scalable font,
+        // while ppem remains the actual size of the strike
+        FT_Select_Size(face, ass_face_find_strike(face, size));
+        FT_Size_Metrics *m = &face->size->metrics;
+        m->x_scale = m->y_scale =
+            FT_DivFix(double_to_d6(size), FFMAX(face->ascender - face->descender, 1));
+        return;
+    }
+
     FT_Size_RequestRec rq;
     memset(&rq, 0, sizeof(rq));
     rq.type = FT_SIZE_REQUEST_TYPE_REAL_DIM;
@@ -700,13 +771,82 @@ static void ass_glyph_italicize(FT_Face face)
     FT_Outline_Transform(&face->glyph->outline, &xfrm);
 }
 
+// Characters which are shown as emoji unless something else is requested
+static bool is_emoji(uint32_t symbol)
+{
+    // Characters with Emoji_Presentation=Yes according to Unicode 18
+    static const struct { uint32_t first, last; } ranges[] = {
+        { 0x231A, 0x231B }, { 0x23E9, 0x23EC }, { 0x23F0, 0x23F0 },
+        { 0x23F3, 0x23F3 }, { 0x25FD, 0x25FE }, { 0x2614, 0x2615 },
+        { 0x2648, 0x2653 }, { 0x267F, 0x267F }, { 0x2693, 0x2693 },
+        { 0x26A1, 0x26A1 }, { 0x26AA, 0x26AB }, { 0x26BD, 0x26BE },
+        { 0x26C4, 0x26C5 }, { 0x26CE, 0x26CE }, { 0x26D4, 0x26D4 },
+        { 0x26EA, 0x26EA }, { 0x26F2, 0x26F3 }, { 0x26F5, 0x26F5 },
+        { 0x26FA, 0x26FA }, { 0x26FD, 0x26FD }, { 0x2705, 0x2705 },
+        { 0x270A, 0x270B }, { 0x2728, 0x2728 }, { 0x274C, 0x274C },
+        { 0x274E, 0x274E }, { 0x2753, 0x2755 }, { 0x2757, 0x2757 },
+        { 0x2795, 0x2797 }, { 0x27B0, 0x27B0 }, { 0x27BF, 0x27BF },
+        { 0x2B1B, 0x2B1C }, { 0x2B50, 0x2B50 }, { 0x2B55, 0x2B55 },
+        { 0x1F004, 0x1F004 }, { 0x1F0CF, 0x1F0CF }, { 0x1F18E, 0x1F18E },
+        { 0x1F191, 0x1F19A },
+        // Includes others, but those are commonly shown as emoji as well
+        // or hardly found in emoji fonts
+        { 0x1F1E6, 0x1FAFF },
+    };
+    for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++)
+        if (symbol <= ranges[i].last)
+            return symbol >= ranges[i].first;
+    return false;
+}
+
+static int get_glyph_index(FT_Face face, uint32_t symbol)
+{
+    symbol = ass_font_index_magic(face, symbol);
+    return symbol ? FT_Get_Char_Index(face, symbol) : 0;
+}
+
+/**
+ * \brief Check whether the first face really is what was requested by name,
+ * and not a substitute. Falling back to a different font is fine then.
+ */
+static bool is_requested_font(const ASS_Font *font)
+{
+    const char *name = font->faces[0]->family_name;
+    size_t len = name ? strlen(name) : 0;
+    ASS_StringView family = font->desc.family;
+    // The request can also contain a style
+    return len && family.len >= len && !ass_strncasecmp(family.str, name, len) &&
+        (family.len == len || family.str[len] == ' ');
+}
+
+/**
+ * \brief Like ass_font_get_index, but only finds glyphs with inherent colors.
+ */
+static bool get_color_index(ASS_FontSelector *fontsel, ASS_Font *font,
+                            uint32_t symbol, int *face_index, int *glyph_index)
+{
+    int i = 0;
+    for (; i < font->n_faces; i++)
+        if (ass_face_has_color_bitmaps(font->faces[i]) &&
+                get_glyph_index(font->faces[i], symbol))
+            break;
+    if (i == font->n_faces)
+        i = add_face(fontsel, font, symbol, true);
+    if (i < 0)
+        return false;
+    *face_index = i;
+    *glyph_index = get_glyph_index(font->faces[i], symbol);
+    return *glyph_index;
+}
+
 /**
  * \brief Get glyph and face index
  * Finds a face that has the requested codepoint and returns both face
  * and glyph index.
  */
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
-                       uint32_t symbol, int *face_index, int *glyph_index)
+                       uint32_t symbol, Presentation presentation,
+                       int *face_index, int *glyph_index)
 {
     int index = 0;
     int i;
@@ -723,8 +863,20 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
         return 0;
     }
 
+    if (!font->desc.color)
+        presentation = PRESENTATION_TEXT;
+    else if (presentation == PRESENTATION_DEFAULT && is_emoji(symbol) &&
+             !(is_requested_font(font) && get_glyph_index(font->faces[0], symbol)))
+        presentation = PRESENTATION_COLOR;
+    if (presentation == PRESENTATION_COLOR &&
+            get_color_index(fontsel, font, symbol, face_index, glyph_index))
+        return 1;
+
     for (i = 0; i < font->n_faces && index == 0; ++i) {
         face = font->faces[i];
+        // Use it for text only if it has been requested explicitly
+        if (i && presentation == PRESENTATION_TEXT && ass_face_has_color_bitmaps(face))
+            continue;
         index = ass_font_index_magic(face, symbol);
         if (index)
             index = FT_Get_Char_Index(face, index);
@@ -738,7 +890,7 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
                 "Glyph 0x%X not found, selecting one more "
                 "font for (%.*s, %d, %d)", symbol, (int) font->desc.family.len, font->desc.family.str,
                 font->desc.bold, font->desc.italic);
-        face_idx = *face_index = add_face(fontsel, font, symbol);
+        face_idx = *face_index = add_face(fontsel, font, symbol, false);
         if (face_idx >= 0) {
             face = font->faces[face_idx];
             index = ass_font_index_magic(face, symbol);
@@ -813,6 +965,33 @@ bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
 }
 
 /**
+ * \brief Load metrics of a color bitmap, scaled to the current size
+ */
+bool ass_font_load_strike_metrics(FT_Face face, int glyph_index)
+{
+    FT_Int32 flags = FT_LOAD_COLOR;
+#ifdef FT_LOAD_BITMAP_METRICS_ONLY
+    flags |= FT_LOAD_BITMAP_METRICS_ONLY;
+#endif
+    if (FT_Load_Glyph(face, glyph_index, flags))
+        return false;
+
+    double scale = ass_face_get_strike_scale(face);
+    // FT_Pos can have 32 bits, which have to be enough for 16.16 too
+    const double limit = INT32_MAX / 1024;
+    FT_Glyph_Metrics *m = &face->glyph->metrics;
+    FT_Pos *values[] = {
+        &m->width, &m->height, &m->horiBearingX, &m->horiBearingY, &m->horiAdvance,
+        &m->vertBearingX, &m->vertBearingY, &m->vertAdvance,
+    };
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+        *values[i] = ass_lrint(FFMINMAX(*values[i] * scale, -limit, limit));
+    face->glyph->advance.x = m->horiAdvance;
+    face->glyph->linearVertAdvance = m->vertAdvance * 1024;     // 26.6 to 16.16
+    return true;
+}
+
+/**
  * \brief Deallocate ASS_Font internals
  **/
 void ass_font_clear(ASS_Font *font)
@@ -828,7 +1007,28 @@ void ass_font_clear(ASS_Font *font)
 }
 
 /**
+ * \brief Get the offset to be used when rotating the current glyph for
+ * vertical layout, see ass_outline_rotate_90
+ */
+bool ass_get_rotation_offset(FT_Face face, ASS_Vector *offs)
+{
+    TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
+    int64_t desc = 0;
+    if (os2) {
+        desc = ((int64_t) os2->sTypoDescender * face->size->metrics.y_scale + 0x8000) >> 16;
+        if (llabs(desc) > 2 * OUTLINE_MAX)
+            return false;
+    }
+    int64_t dv = face->glyph->metrics.vertAdvance + desc;
+    if (llabs(dv) > 2 * OUTLINE_MAX)
+        return false;
+    *offs = (ASS_Vector) { dv, -desc };
+    return true;
+}
+
+/**
  * \brief Convert glyph into ASS_Outline according to decoration flags
+ * Bitmaps result in an outline with nothing but the decorations.
  **/
 bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
                            FT_Face face, unsigned flags)
@@ -868,8 +1068,12 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
         }
     }
 
-    assert(face->glyph->format == FT_GLYPH_FORMAT_OUTLINE);
-    FT_Outline *source = &face->glyph->outline;
+    FT_Outline empty = {0};
+    FT_Outline *source = &empty;
+    if (!ass_face_has_color_bitmaps(face)) {
+        assert(face->glyph->format == FT_GLYPH_FORMAT_OUTLINE);
+        source = &face->glyph->outline;
+    }
     if (!source->n_points && !n_lines) {
         ass_outline_clear(outline);
         return true;
@@ -884,18 +1088,9 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
         goto fail;
 
     if (flags & DECO_ROTATE) {
-        TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
-        int64_t desc = 0;
-        if (os2) {
-            desc = ((int64_t) os2->sTypoDescender * y_scale + 0x8000) >> 16;
-            if (llabs(desc) > 2 * OUTLINE_MAX)
-                goto fail;
-        }
-        int64_t dv = face->glyph->metrics.vertAdvance + desc;
-        if (llabs(dv) > 2 * OUTLINE_MAX)
-            goto fail;
-        ASS_Vector offs = { dv, -desc };
-        if (!ass_outline_rotate_90(outline, offs))
+        ASS_Vector offs;
+        if (!ass_get_rotation_offset(face, &offs) ||
+                !ass_outline_rotate_90(outline, offs))
             goto fail;
     }
 

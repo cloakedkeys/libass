@@ -26,6 +26,9 @@
 // Bounds both the number of regions in a frame and the time needed to find them
 #define MAX_REGIONS 32
 
+// Entries per component of the table used for converting inherent colors
+#define COLOR_TABLE_SIZE 33
+
 // Pixels of a region, shared by all frames in which it looks the same
 typedef struct {
     ASS_RefCount ref_count;
@@ -64,6 +67,7 @@ struct ass_compositor {
     ASS_PixelFormat format;
     void (*convert)(float rgb[3], ASS_ColorSource source, void *data);
     void *convert_data;
+    uint16_t (*color_table)[3]; // created when needed, NULL if outdated
     uint64_t last_id;
 
     // Previous result, all NULL if there is none
@@ -304,11 +308,14 @@ static void convert_16to8(Bitmap *dst, const Bitmap *src)
     }
 }
 
-static void get_color(const ASS_Compositor *comp, uint32_t color, uint16_t out[4])
+/**
+ * \param out components in the order of the output format
+ */
+static void convert_color(const ASS_Compositor *comp, float rgb[3],
+                          ASS_ColorSource source, uint16_t out[3])
 {
-    float rgb[3] = { _r(color) / 255.f, _g(color) / 255.f, _b(color) / 255.f };
     if (comp->convert)
-        comp->convert(rgb, ASS_COLOR_SCRIPT, comp->convert_data);
+        comp->convert(rgb, source, comp->convert_data);
 
     bool bgr = comp->format == ASS_PIXFMT_BGRA8;
     for (int i = 0; i < 3; i++) {
@@ -316,7 +323,173 @@ static void get_color(const ASS_Compositor *comp, uint32_t color, uint16_t out[4
         float val = rgb[i] > 0 ? FFMIN(rgb[i], 1) : 0;
         out[bgr ? 2 - i : i] = val * 65535 + 0.5f;
     }
+}
+
+static void get_color(const ASS_Compositor *comp, uint32_t color, uint16_t out[4])
+{
+    float rgb[3] = { _r(color) / 255.f, _g(color) / 255.f, _b(color) / 255.f };
+    convert_color(comp, rgb, ASS_COLOR_SCRIPT, out);
     out[3] = 65535;
+}
+
+static bool init_color_table(ASS_Compositor *comp)
+{
+    if (comp->color_table)
+        return true;
+    const int size = COLOR_TABLE_SIZE;
+    comp->color_table =
+        ass_realloc_array(NULL, size * size * size, sizeof(*comp->color_table));
+    if (!comp->color_table)
+        return false;
+    for (int i = 0; i < size * size * size; i++) {
+        float rgb[3] = {
+            i / (size * size) / (size - 1.f),
+            i / size % size   / (size - 1.f),
+            i % size          / (size - 1.f),
+        };
+        convert_color(comp, rgb, ASS_COLOR_FONT, comp->color_table[i]);
+    }
+    return true;
+}
+
+/**
+ * \brief Look up a color using tetrahedral interpolation.
+ * \param rgb components from 0 to 1
+ */
+static void lookup_color(const ASS_Compositor *comp, const float rgb[3], float out[3])
+{
+    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    int pos = 0, order[3] = { 0, 1, 2 };
+    float frac[3];
+    for (int i = 0; i < 3; i++) {
+        float val = rgb[i] * (COLOR_TABLE_SIZE - 1);
+        int cell = FFMIN((int) val, COLOR_TABLE_SIZE - 2);
+        frac[i] = val - cell;
+        pos += cell * steps[i];
+    }
+    // Go along the axes in the order of decreasing distance
+    for (int i = 0; i < 3; i++) {
+        int j = i % 2;
+        if (frac[order[j]] < frac[order[j + 1]]) {
+            int tmp = order[j];
+            order[j] = order[j + 1];
+            order[j + 1] = tmp;
+        }
+    }
+    float weight = 1 - frac[order[0]];
+    for (int i = 0; i < 3; i++)
+        out[i] = weight * comp->color_table[pos][i];
+    for (int i = 0; i < 3; i++) {
+        pos += steps[order[i]];
+        weight = frac[order[i]] - (i < 2 ? frac[order[i + 1]] : 0);
+        for (int j = 0; j < 3; j++)
+            out[j] += weight * comp->color_table[pos][j];
+    }
+}
+
+/**
+ * \brief Get premultiplied 16-bit components of an inherent color.
+ * \param rgb premultiplied by alpha
+ */
+static inline void get_inherent_color(const ASS_Compositor *comp, const uint8_t rgb[3],
+                                      uint8_t alpha, uint32_t out[3])
+{
+    if (!comp->convert) {
+        bool bgr = comp->format == ASS_PIXFMT_BGRA8;
+        for (int i = 0; i < 3; i++)
+            out[bgr ? 2 - i : i] = 257 * rgb[i];
+        return;
+    }
+    // Conversion isn't linear, so it has to be done without alpha
+    float color[3], res[3];
+    for (int i = 0; i < 3; i++)
+        color[i] = rgb[i] / (float) alpha;
+    lookup_color(comp, color, res);
+    for (int i = 0; i < 3; i++)
+        out[i] = FFMIN(res[i] * (alpha / 255.f) + 0.5f, 257 * alpha);
+}
+
+static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
+{
+    uint32_t val = a * b + 32767;
+    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
+}
+
+/**
+ * \brief Get what an image has been created from, before any vector clip.
+ */
+static const Bitmap *get_source(const ASS_Image *img, ptrdiff_t *offset, int *clip_y)
+{
+    const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
+    const Bitmap *bm = &priv->source->bm;
+    const uint8_t *pixels = img->bitmap;
+    *clip_y = 0;
+    if (priv->clip) {
+        // Rows can have been removed after applying the clip
+        *clip_y = (img->bitmap - priv->buffer) / img->stride;
+        pixels = priv->unclipped + *clip_y * bm->stride;
+    }
+    *offset = pixels - bm->buffer;
+    return bm;
+}
+
+static inline bool has_inherent_colors(const ASS_Image *img)
+{
+    const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
+    return priv->source && img->type == IMAGE_TYPE_CHARACTER && priv->source->bm.color;
+}
+
+/**
+ * \brief Blend text including glyphs with inherent colors.
+ * As long as the result is rounded monotonically, colors never exceed alpha.
+ */
+static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
+                              ptrdiff_t dst_stride, const ASS_Image *img)
+{
+    const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
+    const Bitmap *clip = priv->clip;
+    ptrdiff_t offset;
+    int clip_row;
+    const Bitmap *bm = get_source(img, &offset, &clip_row);
+    uint16_t text_color[4];
+    get_color(comp, img->color, text_color);
+    const uint32_t opacity = 257 * (255 - _a(img->color));
+
+    for (int y = 0; y < img->h; y++) {
+        const uint8_t *planes[N_COLOR_PLANES];
+        for (int i = 0; i < N_COLOR_PLANES; i++)
+            planes[i] = bm->color[i].buffer + offset + y * bm->stride;
+
+        for (int x = 0; x < img->w; x++) {
+            uint32_t text = planes[PLANE_TEXT][x], alpha = planes[PLANE_ALPHA][x];
+            if (!(text + alpha))
+                continue;
+            uint32_t k = opacity;
+            if (clip) {
+                int cx = x - priv->clip_x, cy = y + clip_row - priv->clip_y;
+                uint32_t val = 0;
+                if (cx >= 0 && cy >= 0 && cx < clip->w && cy < clip->h)
+                    val = clip->buffer[cy * clip->stride + cx];
+                k = mul_16bit(k, 257 * (priv->clip_inverse ? 255 - val : val));
+            }
+
+            uint32_t src[4] = {0};
+            if (alpha) {
+                const uint8_t rgb[3] = {
+                    planes[PLANE_RED][x], planes[PLANE_GREEN][x], planes[PLANE_BLUE][x]
+                };
+                get_inherent_color(comp, rgb, alpha, src);
+            }
+            for (int i = 0; i < 3; i++)
+                src[i] += mul_16bit(257 * text, text_color[i]);
+            src[3] = 257 * (text + alpha);
+
+            uint32_t rest = 65535 - mul_16bit(src[3], k);
+            for (int i = 0; i < 4; i++)
+                dst[4 * x + i] = mul_16bit(dst[4 * x + i], rest) + mul_16bit(src[i], k);
+        }
+        dst += dst_stride;
+    }
 }
 
 /**
@@ -324,7 +497,7 @@ static void get_color(const ASS_Compositor *comp, uint32_t color, uint16_t out[4
  * Uses 16 bits per component, as with 8 bits the rounding errors of many
  * faint layers add up to clearly visible differences.
  */
-static PixelBuffer *blend_region(const ASS_Compositor *comp, const RegionPriv *region,
+static PixelBuffer *blend_region(ASS_Compositor *comp, const RegionPriv *region,
                                  const ASS_Image **images)
 {
     const BitmapEngine *engine = &comp->renderer->engine;
@@ -340,6 +513,15 @@ static PixelBuffer *blend_region(const ASS_Compositor *comp, const RegionPriv *r
         int y = img->dst_y - region->result.dst_y;
         assert(x >= 0 && x + img->w <= region->result.w);
         assert(y >= 0 && y + img->h <= region->result.h);
+
+        if (has_inherent_colors(img)) {
+            if (comp->convert && !init_color_table(comp)) {
+                unref_pixels(pixels);
+                return NULL;
+            }
+            blend_color_image(comp, buf + y * stride + 4 * x, stride, img);
+            continue;
+        }
 
         uint16_t color[4];
         get_color(comp, img->color, color);
@@ -407,6 +589,7 @@ void ass_compositor_free(ASS_Compositor *comp)
     if (!comp)
         return;
     forget_frame(comp);
+    free(comp->color_table);
     free(comp);
 }
 
@@ -418,6 +601,8 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
 {
     comp->convert = convert;
     comp->convert_data = data;
+    free(comp->color_table);
+    comp->color_table = NULL;
     forget_frame(comp);
 }
 

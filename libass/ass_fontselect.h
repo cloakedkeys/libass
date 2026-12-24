@@ -214,6 +214,12 @@ struct ass_font_provider_meta_data {
      * Unused if the font provider has a check_postscript function.
      */
     bool is_postscript;
+
+    /**
+     * Whether the font consists of bitmaps with colors instead of outlines.
+     * Such fonts are only used if color glyphs are enabled.
+     */
+    bool is_color_bitmap;
 };
 
 struct ass_font_stream {
@@ -250,7 +256,8 @@ ass_fontselect_init(ASS_Library *library, FT_Library ftlibrary, size_t *num_emfo
                     ASS_DefaultFontProvider dfp);
 char *ass_font_select(ASS_FontSelector *priv,
                       const ASS_Font *font, int *index, char **postscript_name,
-                      int *uid, ASS_FontStream *data, uint32_t code);
+                      int *uid, ASS_FontStream *data, uint32_t code,
+                      bool color_only);
 void ass_fontselect_free(ASS_FontSelector *priv);
 
 // Font provider functions

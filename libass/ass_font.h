@@ -52,18 +52,31 @@ struct ass_font {
 void ass_charmap_magic(ASS_Library *library, FT_Face face);
 ASS_Font *ass_font_new(ASS_Renderer *render_priv, ASS_FontDesc *desc);
 void ass_face_set_size(FT_Face face, double size);
+bool ass_face_has_color_bitmaps(FT_Face face);
+int ass_face_find_strike(FT_Face face, double size);
+double ass_face_get_strike_scale(FT_Face face);
 int ass_face_get_weight(FT_Face face);
 FT_Long ass_face_get_style_flags(FT_Face face);
 bool ass_face_is_postscript(FT_Face face);
 void ass_font_get_asc_desc(ASS_Font *font, int face_index,
                            int *asc, int *desc);
+// Whether to prefer a glyph with inherent colors
+typedef enum {
+    PRESENTATION_DEFAULT,
+    PRESENTATION_TEXT,
+    PRESENTATION_COLOR,
+} Presentation;
+
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
-                       uint32_t symbol, int *face_index, int *glyph_index);
+                       uint32_t symbol, Presentation presentation,
+                       int *face_index, int *glyph_index);
 uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol);
 bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
                         ASS_Hinting hinting);
+bool ass_font_load_strike_metrics(FT_Face face, int glyph_index);
 void ass_font_clear(ASS_Font *font);
 
+bool ass_get_rotation_offset(FT_Face face, ASS_Vector *offs);
 bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
                            FT_Face face, unsigned flags);
 

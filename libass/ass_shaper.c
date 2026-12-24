@@ -261,7 +261,9 @@ size_t ass_glyph_metrics_construct(void *key, void *value, void *priv)
 
     ass_face_set_size(face, k->size);
 
-    if (FT_Load_Glyph(face, k->glyph_index, load_flags)) {
+    if (ass_face_has_color_bitmaps(face) ?
+            !ass_font_load_strike_metrics(face, k->glyph_index) :
+            FT_Load_Glyph(face, k->glyph_index, load_flags)) {
         v->width = -1;
         return 1;
     }
@@ -871,6 +873,30 @@ static void ass_shaper_skip_characters(GlyphInfo *glyphs, size_t len)
 }
 
 /**
+ * \brief Find out if a character is supposed to be shown as emoji
+ * All parts of an emoji sequence have to use the same font to be combined.
+ */
+static Presentation get_presentation(const GlyphInfo *glyphs, size_t len, size_t i)
+{
+    enum {
+        ZWJ = 0x200D, KEYCAP = 0x20E3,
+        TEXT_SELECTOR = 0xFE0E, EMOJI_SELECTOR = 0xFE0F,
+        FIRST_SKIN_TONE = 0x1F3FB, LAST_SKIN_TONE = 0x1F3FF,
+    };
+    unsigned next = i + 1 < len ? glyphs[i + 1].symbol : 0;
+    if (next == TEXT_SELECTOR)
+        return PRESENTATION_TEXT;
+    if (next == EMOJI_SELECTOR || (next >= FIRST_SKIN_TONE && next <= LAST_SKIN_TONE))
+        return PRESENTATION_COLOR;
+    unsigned prev = i ? glyphs[i - 1].symbol : 0;
+    if (prev == ZWJ || next == ZWJ ||
+            (glyphs[i].symbol == KEYCAP && prev == EMOJI_SELECTOR))
+        // ZWJ is also used by several scripts
+        return glyphs[i].symbol >= KEYCAP ? PRESENTATION_COLOR : PRESENTATION_DEFAULT;
+    return PRESENTATION_DEFAULT;
+}
+
+/**
  * \brief Find shape runs according to the event's selected fonts
  */
 void ass_shaper_find_runs(ASS_Shaper *shaper, ASS_Renderer *render_priv,
@@ -888,7 +914,8 @@ void ass_shaper_find_runs(ASS_Shaper *shaper, ASS_Renderer *render_priv,
         if (!info->drawing_text.str && !info->skip) {
             // get font face and glyph index
             ass_font_get_index(render_priv->fontselect, info->font,
-                    info->symbol, &info->face_index, &info->glyph_index);
+                    info->symbol, get_presentation(glyphs, len, i),
+                    &info->face_index, &info->glyph_index);
         }
         if (i > 0) {
             GlyphInfo *last = glyphs + i - 1;

@@ -113,11 +113,13 @@ bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm,
     bm->h = h;
     bm->stride = s;
     bm->buffer = buf;
+    bm->color = NULL;
     return true;
 }
 
 bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h)
 {
+    assert(!bm->color);
     uint8_t *old = bm->buffer;
     if (!ass_alloc_bitmap(engine, bm, w, h, false))
         return false;
@@ -128,6 +130,34 @@ bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32
 void ass_free_bitmap(Bitmap *bm)
 {
     ass_aligned_free(bm->buffer);
+    ass_free_color_planes(bm);
+}
+
+bool ass_alloc_color_planes(const BitmapEngine *engine, Bitmap *bm)
+{
+    Bitmap *color = calloc(N_COLOR_PLANES, sizeof(*color));
+    if (!color)
+        return false;
+    bm->color = color;
+    for (int i = 0; i < N_COLOR_PLANES; i++) {
+        if (!ass_alloc_bitmap(engine, &color[i], bm->w, bm->h, true)) {
+            ass_free_color_planes(bm);
+            return false;
+        }
+        color[i].left = bm->left;
+        color[i].top  = bm->top;
+    }
+    return true;
+}
+
+void ass_free_color_planes(Bitmap *bm)
+{
+    if (!bm->color)
+        return;
+    for (int i = 0; i < N_COLOR_PLANES; i++)
+        ass_aligned_free(bm->color[i].buffer);
+    free(bm->color);
+    bm->color = NULL;
 }
 
 bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src)

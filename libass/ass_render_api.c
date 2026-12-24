@@ -162,8 +162,12 @@ void ass_set_fonts(ASS_Renderer *priv, const char *default_font,
 
     ass_reconfigure(priv);
 
-    ass_cache_empty(priv->cache.font_cache);
+    // These hold references to fonts
+    ass_cache_empty(priv->cache.distance_field_cache);
+    ass_cache_empty(priv->cache.color_source_cache);
+    ass_cache_empty(priv->cache.face_size_metrics_cache);
     ass_cache_empty(priv->cache.metrics_cache);
+    ass_cache_empty(priv->cache.font_cache);
 
     if (priv->fontselect)
         ass_fontselect_free(priv->fontselect);

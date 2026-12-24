@@ -58,6 +58,7 @@ START(font, ass_font_desc )
     GENERIC(unsigned, bold)
     GENERIC(unsigned, italic)
     GENERIC(int, vertical)  // @font vertical layout
+    GENERIC(int, color)     // allow glyphs with inherent colors
 END(ASS_FontDesc)
 
 // describes an outline bitmap
@@ -97,6 +98,25 @@ START(glyph, glyph_hash_key)
     GENERIC(int, italic)
     GENERIC(unsigned, flags) // glyph decoration flags
 END(GlyphHashKey)
+
+// describes a bitmap of a color glyph as stored in the font
+// font is refed when inserted and unrefed when dropped
+START(color_source, color_source_hash_key)
+    GENERIC(ASS_Font *, font)
+    GENERIC(int, face_index)
+    GENERIC(int, glyph_index)
+    GENERIC(int, strike)
+END(ColorSourceHashKey)
+
+// describes distances to the shape of a color glyph
+// source is refed when inserted and unrefed when dropped
+START(distance_field, distance_field_hash_key)
+    GENERIC(ColorSource *, source)
+    GENERIC(int, level)
+    GENERIC(int, ratio)     // logarithm of horizontal / vertical border size
+    GENERIC(int, pad_x)
+    GENERIC(int, pad_y)
+END(DistanceFieldHashKey)
 
 // describes an outline drawing
 // on call to ass_cache_get(), text is a non-owning view;
