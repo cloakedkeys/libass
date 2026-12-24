@@ -23,9 +23,10 @@
  * fills and groups. Fills are drawn right away onto the current layer.
  *
  * Colors are premultiplied sRGB with 16 bits per component. This includes
- * interpolation within gradients and all blend modes. The text color isn't
- * known yet, so what uses it is black, but its part of alpha is tracked
- * separately. This is exact except for blend modes which aren't linear.
+ * interpolation within gradients and all blend modes. What uses the text color
+ * is black, but its part of alpha is tracked separately, so the same result can
+ * be used for any color. Only some blend modes need the actual color, as they
+ * aren't linear. This is rare and known from ass_colr_get_bounds.
  */
 
 #include "config.h"
@@ -35,6 +36,7 @@
 #include <math.h>
 
 #include "ass_colr.h"
+#include "ass_parse.h"
 
 #ifdef USE_COLR
 
@@ -73,6 +75,7 @@ typedef struct {
 typedef struct {
     ASS_Renderer *render_priv;
     FT_Face face;
+    uint16_t text_color[3];     // only used by blend modes which aren't linear
     int64_t budget;             // remaining number of pixels
     // Callbacks can't be aborted, so they do nothing once this is set.
     // Everything that is left is freed at the end.
@@ -841,10 +844,35 @@ static bool get_factors(hb_paint_composite_mode_t mode, uint32_t sa, uint32_t da
     }
 }
 
+/**
+ * \brief Check whether the result can depend on the text color in a way that
+ * can't be expressed as a part of alpha.
+ */
+static bool is_linear(hb_paint_composite_mode_t mode)
+{
+    uint32_t fs, fd;
+    // The sum of colors is limited
+    return mode != HB_PAINT_COMPOSITE_MODE_PLUS && get_factors(mode, 0, 0, &fs, &fd);
+}
+
+static inline uint32_t add_text_color(uint32_t color, uint32_t text, uint32_t text_color)
+{
+    return color + mul_16bit(text, text_color);
+}
+
 static void composite_pixel(hb_paint_composite_mode_t mode, uint16_t *dst, const uint16_t *src,
-                            uint16_t *dst_text, uint16_t src_text)
+                            uint16_t *dst_text, uint16_t src_text, const uint16_t text_color[3])
 {
     uint32_t sa = src[3], da = dst[3], fs, fd;
+    uint32_t old_text = dst_text ? *dst_text : 0;
+    if (mode == HB_PAINT_COMPOSITE_MODE_PLUS && sa + da > 65535 && dst_text) {
+        for (int i = 0; i < 3; i++)
+            dst[i] = FFMIN(add_text_color(src[i], src_text, text_color[i]) +
+                           add_text_color(dst[i], old_text, text_color[i]), 65535);
+        dst[3] = 65535;
+        *dst_text = 0;
+        return;
+    }
     if (get_factors(mode, sa, da, &fs, &fd)) {
         for (int i = 0; i < 4; i++) {
             uint32_t val = mul_16bit(src[i], fs) + mul_16bit(dst[i], fd);
@@ -860,8 +888,8 @@ static void composite_pixel(hb_paint_composite_mode_t mode, uint16_t *dst, const
     if (sa && da) {
         float s[3], b[3], res[3];
         for (int i = 0; i < 3; i++) {
-            s[i] = src[i] / (float) sa;
-            b[i] = dst[i] / (float) da;
+            s[i] = add_text_color(src[i], src_text, text_color[i]) / (float) sa;
+            b[i] = add_text_color(dst[i], old_text, text_color[i]) / (float) da;
         }
         blend_colors(mode, s, b, res);
         uint32_t both = mul_16bit(sa, da);
@@ -875,7 +903,7 @@ static void composite_pixel(hb_paint_composite_mode_t mode, uint16_t *dst, const
     } else if (sa) {
         memcpy(dst, src, 4 * sizeof(*dst));
     }
-    // What is affected by blending has been treated as black
+    // Only what isn't affected by blending
     if (dst_text)
         *dst_text = mul_16bit(src_text, 65535 - da) + mul_16bit(*dst_text, 65535 - sa);
 }
@@ -905,7 +933,7 @@ static void pop_group_func(hb_paint_funcs_t *funcs, void *data,
             for (int x = 0; x < rect_width(&rect); x++, src_offs++, dst_offs++)
                 composite_pixel(mode, dst->pixels + 4 * dst_offs, src->pixels + 4 * src_offs,
                                 dst->text ? &dst->text[dst_offs] : NULL,
-                                src->text ? src->text[src_offs] : 0);
+                                src->text ? src->text[src_offs] : 0, p->text_color);
         }
     }
     if (!p->failed)
@@ -926,6 +954,7 @@ bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index)
  * Bounds are found by walking through the graph too, but only looking at boxes.
  * Clip boxes are assumed to be filled completely, as they are supposed to be
  * tight, so there is no need to look at any outlines within them.
+ * This also finds out whether the text color has to be known for rendering.
  */
 typedef struct {
     double min[2], max[2];
@@ -938,6 +967,9 @@ typedef struct {
     Box clips[MAX_DEPTH];
     int n_transforms, n_clips;
     Box res;
+    bool has_text[MAX_GROUPS];  // for each group
+    int n_groups;
+    bool needs_text_color;
     bool failed;
 } BoundsFinder;
 
@@ -1034,10 +1066,32 @@ static void bounds_pop_clip(hb_paint_funcs_t *funcs, void *data, void *user_data
         b->n_clips--;
 }
 
-static void bounds_fill(BoundsFinder *b)
+static void bounds_push_group(hb_paint_funcs_t *funcs, void *data, void *user_data)
+{
+    BoundsFinder *b = data;
+    if (b->n_groups == MAX_GROUPS)
+        b->failed = true;
+    if (!b->failed)
+        b->has_text[b->n_groups++] = false;
+}
+
+static void bounds_pop_group(hb_paint_funcs_t *funcs, void *data,
+                             hb_paint_composite_mode_t mode, void *user_data)
+{
+    BoundsFinder *b = data;
+    if (b->failed)
+        return;
+    bool *has_text = b->has_text + --b->n_groups;
+    has_text[-1] |= has_text[0];
+    if (has_text[-1] && !is_linear(mode))
+        b->needs_text_color = true;
+}
+
+static void bounds_fill(BoundsFinder *b, bool is_text)
 {
     if (b->failed)
         return;
+    b->has_text[b->n_groups - 1] |= is_text;
     const Box *clip = &b->clips[b->n_clips - 1];
     if (!(clip->min[0] < clip->max[0] && clip->min[1] < clip->max[1]))
         return;
@@ -1047,10 +1101,25 @@ static void bounds_fill(BoundsFinder *b)
     }
 }
 
+static void bounds_fill_gradient(BoundsFinder *b, hb_color_line_t *line)
+{
+    hb_color_stop_t stops[16];
+    unsigned pos = 0, n;
+    bool is_text = false;
+    do {
+        n = sizeof(stops) / sizeof(stops[0]);
+        hb_color_line_get_color_stops(line, pos, &n, stops);
+        for (unsigned i = 0; i < n; i++)
+            is_text |= stops[i].is_foreground;
+        pos += n;
+    } while (n && pos < MAX_STOPS);
+    bounds_fill(b, is_text);
+}
+
 static void bounds_color(hb_paint_funcs_t *funcs, void *data, hb_bool_t is_foreground,
                          hb_color_t color, void *user_data)
 {
-    bounds_fill(data);
+    bounds_fill(data, is_foreground);
 }
 
 static void bounds_linear_gradient(hb_paint_funcs_t *funcs, void *data,
@@ -1058,7 +1127,7 @@ static void bounds_linear_gradient(hb_paint_funcs_t *funcs, void *data,
                                    float x0, float y0, float x1, float y1,
                                    float x2, float y2, void *user_data)
 {
-    bounds_fill(data);
+    bounds_fill_gradient(data, color_line);
 }
 
 static void bounds_radial_gradient(hb_paint_funcs_t *funcs, void *data,
@@ -1066,18 +1135,18 @@ static void bounds_radial_gradient(hb_paint_funcs_t *funcs, void *data,
                                    float x0, float y0, float r0,
                                    float x1, float y1, float r1, void *user_data)
 {
-    bounds_fill(data);
+    bounds_fill_gradient(data, color_line);
 }
 
 static void bounds_sweep_gradient(hb_paint_funcs_t *funcs, void *data,
                                   hb_color_line_t *color_line, float x0, float y0,
                                   float start_angle, float end_angle, void *user_data)
 {
-    bounds_fill(data);
+    bounds_fill_gradient(data, color_line);
 }
 
 bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
-                         double min[2], double max[2])
+                         double min[2], double max[2], bool *needs_text_color)
 {
     // Returns an immutable object if running out of memory
     hb_paint_funcs_t *funcs = hb_paint_funcs_create();
@@ -1092,6 +1161,8 @@ bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
     hb_paint_funcs_set_linear_gradient_func(funcs, bounds_linear_gradient, NULL, NULL);
     hb_paint_funcs_set_radial_gradient_func(funcs, bounds_radial_gradient, NULL, NULL);
     hb_paint_funcs_set_sweep_gradient_func(funcs, bounds_sweep_gradient, NULL, NULL);
+    hb_paint_funcs_set_push_group_func(funcs, bounds_push_group, NULL, NULL);
+    hb_paint_funcs_set_pop_group_func(funcs, bounds_pop_group, NULL, NULL);
 
     FT_Face face = font->faces[face_index];
     // Font units with the y axis pointing downwards
@@ -1103,10 +1174,13 @@ bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
         .transforms = { { .xx = 1, .yy = -1 } }, .n_transforms = 1,
         .clips = { { { -DBL_MAX, -DBL_MAX }, { DBL_MAX, DBL_MAX }, false } }, .n_clips = 1,
         .res = { { DBL_MAX, DBL_MAX }, { -DBL_MAX, -DBL_MAX }, false },
+        .n_groups = 1,
     };
     hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, &b,
                         0, HB_COLOR(0, 0, 0, 255));
     hb_paint_funcs_destroy(funcs);
+    if (needs_text_color)
+        *needs_text_color = b.needs_text_color;
 
     // Fills without any clip are infinite
     for (int i = 0; i < 2; i++)
@@ -1202,19 +1276,24 @@ static hb_paint_funcs_t *create_funcs(void)
 }
 
 bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
-                     int glyph_index, int ppem, int max_size, ColrImage *image)
+                     int glyph_index, int ppem, uint32_t text_color, int max_size,
+                     ColrImage *image)
 {
     double min[2], max[2];
-    if (!ass_colr_get_bounds(font, face_index, glyph_index, min, max))
+    if (!ass_colr_get_bounds(font, face_index, glyph_index, min, max, NULL))
         return false;
     hb_paint_funcs_t *funcs = create_funcs();
     if (!funcs)
         return false;
     Painter *p = create_painter(render_priv, font->faces[face_index],
                                 min, max, ppem, max_size);
-    if (p)
+    if (p) {
+        p->text_color[0] = 257 * _r(text_color);
+        p->text_color[1] = 257 * _g(text_color);
+        p->text_color[2] = 257 * _b(text_color);
         hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, p,
                             0, HB_COLOR(0, 0, 0, 255));
+    }
     hb_paint_funcs_destroy(funcs);
     return p && finish_painter(p, image);
 }
@@ -1258,13 +1337,14 @@ bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index)
 }
 
 bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
-                         double min[2], double max[2])
+                         double min[2], double max[2], bool *needs_text_color)
 {
     return false;
 }
 
 bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
-                     int glyph_index, int ppem, int max_size, ColrImage *image)
+                     int glyph_index, int ppem, uint32_t text_color, int max_size,
+                     ColrImage *image)
 {
     return false;
 }

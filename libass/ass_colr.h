@@ -41,18 +41,23 @@ bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index);
 /**
  * \brief Get what may be covered by a glyph.
  * \param min, max out: relative to the em size, y axis pointing downwards
+ * \param needs_text_color out: whether the text color matters for rendering,
+ * as it's used within a blend mode which isn't linear. Can be NULL.
  */
 bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
-                         double min[2], double max[2]);
+                         double min[2], double max[2], bool *needs_text_color);
 
 /**
  * \brief Render a glyph.
  * \param ppem em size in pixels
+ * \param text_color in the format of ASS_Image, alpha is ignored. Only has an
+ * effect if it's needed, see ass_colr_get_bounds.
  * \param max_size maximum width and height of the result
  * \return false if the glyph is invalid, too complex or memory is exhausted
  */
 bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
-                     int glyph_index, int ppem, int max_size, ColrImage *image);
+                     int glyph_index, int ppem, uint32_t text_color, int max_size,
+                     ColrImage *image);
 
 /**
  * \brief Like ass_colr_render, but only use the outline of the glyph itself.

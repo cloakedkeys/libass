@@ -73,6 +73,7 @@ START(bitmap, bitmap_hash_key)
     // part of the bitmap that is needed, all of it if empty
     VECTOR(clip_min)
     VECTOR(clip_max)
+    GENERIC(uint32_t, text_color)   // 0 unless needed for a color glyph
 END(BitmapHashKey)
 
 // font is refed when inserted and unrefed when dropped
@@ -109,6 +110,7 @@ START(color_source, color_source_hash_key)
     GENERIC(int, face_index)
     GENERIC(int, glyph_index)
     GENERIC(int, size)      // index of the strike, or pixels per em for COLR
+    GENERIC(uint32_t, text_color)   // 0 unless needed
 END(ColorSourceHashKey)
 
 // describes distances to the shape of a color glyph

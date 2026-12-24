@@ -529,6 +529,8 @@ static void convert_pq(float rgb[3], ASS_ColorSource source, void *data)
 #define KEYCAP    "\xE2\x83\xA3"     // U+20E3
 #define SKIN_TONE "\xF0\x9F\x8F\xBD" // U+1F3FD
 #define SELECTOR  "\xEF\xB8\x8F"     // U+FE0F
+#define MULTIPLY  "\xF0\x9F\x94\xB4" // U+1F534
+#define SCREEN    "\xF0\x9F\x94\xB5" // U+1F535
 
 static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
 {
@@ -759,6 +761,56 @@ static void test_text_color(ASS_Library *lib, ASS_Renderer *renderer)
     free(disabled);
 }
 
+/**
+ * \brief Test glyphs which use the text color in blend modes that aren't linear.
+ */
+static void test_text_blending(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    // Both glyphs consist of a disc and a bar, which partly overlap
+    static const double disc[3] = { 230, 51, 77 };
+    static const struct {
+        const char *text;
+        double color[3];        // of the bar
+        bool screen;
+    } tests[] = {
+        { "{\\1c&H336699&}" MULTIPLY, { 0x99, 0x66, 0x33 }, false },
+        { "{\\1c&HFFFFFF&}" MULTIPLY, { 0xFF, 0xFF, 0xFF }, false },
+        { "{\\1c&H336699&}" SCREEN,   { 0x99, 0x66, 0x33 }, true  },
+        { "{\\1c&H000000&}" SCREEN,   { 0x00, 0x00, 0x00 }, true  },
+        { "{\\1c&HFF8000&\\bord3\\shad3}" SCREEN, { 0x00, 0x80, 0xFF }, true },
+        // Before and after changing the color for karaoke
+        { "{\\1c&H336699&\\2c&H00FF00&\\k80}A{\\k9}" MULTIPLY, { 0, 0xFF, 0 }, false },
+        { "{\\1c&H336699&\\2c&H00FF00&\\k10}A{\\k9}" MULTIPLY, { 0x99, 0x66, 0x33 }, false },
+        { "{\\1c&H336699&\\2c&H00FF00&\\kf80}A{\\kf9}" MULTIPLY, { 0, 0xFF, 0 }, false },
+        { "{\\1c&H336699&\\2c&H00FF00&\\kf10}A{\\kf9}" MULTIPLY, { 0x99, 0x66, 0x33 }, false },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        char text[160];
+        snprintf(text, sizeof(text), "{\\fnTest COLR}%s", tests[i].text);
+        float *pixels = render_event(lib, renderer, true, text, NULL, NULL);
+        int n_disc = 0, n_both = 0;
+        for (int j = 0; j < N_COMPONENTS; j += 4) {
+            bool is_disc = true, is_both = true;
+            for (int k = 0; k < 3; k++) {
+                double a = disc[k] / 255, b = tests[i].color[k] / 255;
+                double both = tests[i].screen ? a + b - a * b : a * b;
+                is_disc &= fabs(pixels[j + k] - a) < 1.1 / 255;
+                is_both &= fabs(pixels[j + k] - both) < 1.1 / 255;
+            }
+            n_disc += is_disc;
+            n_both += is_both;
+        }
+        free(pixels);
+        if (!i && !n_disc)
+            return;     // HarfBuzz is too old, see test_text_color
+        if (n_disc < 500 || n_both < 500) {
+            printf("%s: %d pixels of the disc and %d of the overlap are right\n",
+                   tests[i].text, n_disc, n_both);
+            failures++;
+        }
+    }
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -809,8 +861,10 @@ int main(int argc, char *argv[])
         test_rounding(lib, renderer);
     }
 
-    if (has_colr_font)
+    if (has_colr_font) {
         test_text_color(lib, renderer);
+        test_text_blending(lib, renderer);
+    }
 
     // Frames can outlive everything else
     ASS_Track *track = create_track(lib, EVENT("00", "01", TOP_BOX));

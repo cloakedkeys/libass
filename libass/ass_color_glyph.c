@@ -153,6 +153,12 @@ static void finish_source(ColorSource *src)
     }
 }
 
+/**
+ * \brief Load a bitmap of a color glyph.
+ * Colors are assumed to be sRGB, information about color spaces within PNG data
+ * is ignored: all of it is sRGB too in Apple Color Emoji 21.4, and there is none
+ * in Noto Color Emoji, Twemoji and EmojiOne.
+ */
 static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
 {
     FT_Face face = k->font->faces[k->face_index];
@@ -210,7 +216,7 @@ static size_t render_colr(ASS_Renderer *render_priv, const ColorSourceHashKey *k
 {
     ColrImage image;
     if (!ass_colr_render(render_priv, k->font, k->face_index, k->glyph_index,
-                         k->size, MAX_SOURCE_SIZE, &image)) {
+                         k->size, k->text_color, MAX_SOURCE_SIZE, &image)) {
         ass_msg(k->font->library, MSGL_WARN,
                 "Cannot render color glyph, index %d", k->glyph_index);
         if (!ass_colr_render_text(render_priv, k->font, k->face_index, k->glyph_index,
@@ -262,9 +268,10 @@ size_t ass_color_source_construct(void *key, void *value, void *priv)
 
 /**
  * \param ppem size on the screen in pixels per em, only relevant for COLR
+ * \param text_color has to be 0 unless needed
  */
 static ColorSource *get_source(ASS_Renderer *render_priv, const GlyphHashKey *glyph,
-                               double ppem)
+                               double ppem, uint32_t text_color)
 {
     FT_Face face = glyph->font->faces[glyph->face_index];
     int size;
@@ -280,6 +287,7 @@ static ColorSource *get_source(ASS_Renderer *render_priv, const GlyphHashKey *gl
         .face_index = glyph->face_index,
         .glyph_index = glyph->glyph_index,
         .size = size,
+        .text_color = text_color,
     };
     ColorSource *src =
         ass_cache_get(render_priv->cache.color_source_cache, &key, render_priv);
@@ -300,7 +308,7 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
     ColorGlyph *color = &v->color;
     bool is_bitmap = ass_face_has_color_bitmaps(face);
     if (is_bitmap) {
-        const ColorSource *src = get_source(render_priv, key, 0);
+        const ColorSource *src = get_source(render_priv, key, 0, 0);
         if (src) {
             double scale = 1.0 / src->ppem;
             color->src_min[0] =  src->left * scale;
@@ -309,7 +317,8 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
             color->src_max[1] = color->src_min[1] + src->h * scale;
         }
     } else if (!ass_colr_get_bounds(key->font, key->face_index, key->glyph_index,
-                                    color->src_min, color->src_max)) {
+                                    color->src_min, color->src_max,
+                                    &color->needs_text_color)) {
         return false;
     }
 
@@ -358,6 +367,7 @@ void ass_color_glyph_init_border(const BorderHashKey *key, double stroker_precis
     ColorGlyph *color = &v->color;
     *color = key->outline->color;
     color->is_border = true;
+    color->needs_text_color = false;
     for (int i = 0; i < 2; i++) {
         for (int j = 0; j < 3; j++)
             color->map[i][j] *= scale[i];
@@ -1010,14 +1020,14 @@ static double get_screen_size(const ColorGlyph *color, const double m[3][3])
 }
 
 static ColorSource *find_source(ASS_Renderer *render_priv, OutlineHashValue *outline,
-                                double ppem)
+                                double ppem, uint32_t text_color)
 {
     const OutlineHashKey *key = ass_cache_key(outline);
     while (key->type == OUTLINE_BORDER)
         key = ass_cache_key(key->u.border.outline);
     if (key->type != OUTLINE_GLYPH)
         return NULL;
-    return get_source(render_priv, &key->u.glyph, ppem);
+    return get_source(render_priv, &key->u.glyph, ppem, text_color);
 }
 
 static bool rasterize_outlines(RenderContext *state, Bitmap *bm,
@@ -1060,7 +1070,7 @@ static void add_text(Bitmap *bm, const Bitmap *text)
 
 bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
                                OutlineHashValue *outline, const double m[3][3],
-                               const ASS_Rect *clip)
+                               const ASS_Rect *clip, uint32_t text_color)
 {
     ASS_Renderer *render_priv = state->renderer;
     const BitmapEngine *engine = &render_priv->engine;
@@ -1078,7 +1088,8 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
             full[i][j] /= 64;
 
     double border[2] = {0};
-    ColorSource *src = find_source(render_priv, outline, get_screen_size(color, full));
+    ColorSource *src = find_source(render_priv, outline, get_screen_size(color, full),
+                                   text_color);
     if (src) {
         // Now that the size is known, switch to pixels of the source
         double scale = 1.0 / src->ppem;
