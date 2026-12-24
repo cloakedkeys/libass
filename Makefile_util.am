@@ -11,6 +11,18 @@ test_compositor_SOURCES = test/compositor.c
 test_compositor_LDADD = libass/libass.la -lm
 test_compositor_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/rasterizer
+TESTS += test/rasterizer$(EXEEXT)
+test_rasterizer_SOURCES = test/rasterizer.c
+test_rasterizer_LDADD = libass/libass_internal.la
+test_rasterizer_LDFLAGS = $(AM_LDFLAGS) -static
+
+check_PROGRAMS += test/load_file
+TESTS += test/load_file$(EXEEXT)
+test_load_file_SOURCES = test/load_file.c
+test_load_file_LDADD = libass/libass.la
+test_load_file_LDFLAGS = $(AM_LDFLAGS) -static
+
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile
 endif

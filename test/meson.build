@@ -19,3 +19,22 @@ libass_test_compositor = executable(
 )
 
 test('compositor', libass_test_compositor, args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
+test('rasterizer', executable(
+    'test_rasterizer',
+    files('rasterizer.c') + config_h,
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    objects: libass.extract_all_objects(recursive: true),
+    link_with: libass_link_with,
+))
+
+test('load_file', executable(
+    'test_load_file',
+    files('load_file.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+))
