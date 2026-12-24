@@ -504,8 +504,8 @@ static void test_role_tags(ASS_Library *lib, ASS_Renderer *renderer)
 
 static void test_roles(ASS_Library *lib, ASS_Renderer *renderer)
 {
-#define D(...) ROLE_BOX("{dialogue}", __VA_ARGS__)
-#define T(...) ROLE_BOX("{ts}", __VA_ARGS__)
+#define D(color, x, y, w, h) ROLE_BOX("{dialogue}", color, x, y, w, h)
+#define T(color, x, y, w, h) ROLE_BOX("{ts}", color, x, y, w, h)
     static const struct {
         const char *events;
         int n_regions;
@@ -833,10 +833,16 @@ static void test_role_colors(ASS_Library *lib, ASS_Renderer *renderer)
         CHECK(!ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1));
         ass_compositor_set_color_func(comp, convert_by_role, NULL);
         const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+        ass_free_track(track);
+        if (!i && !frame->regions) {
+            // Already mentioned by test_color_glyphs
+            ass_frame_unref(frame);
+            ass_compositor_free(comp);
+            return;
+        }
         CHECK(count_regions(frame) == (i < 2 ? 1 : 2));
         pixels[i] = flatten(frame);
         ass_frame_unref(frame);
-        ass_free_track(track);
     }
     ass_compositor_free(comp);
     for (int i = 2; i < 4; i++) {
