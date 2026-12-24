@@ -424,6 +424,18 @@ static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable
     return render_format(lib, renderer, ASS_PIXFMT_RGBA16, enable, text, convert, data);
 }
 
+// To PQ with a white level of 203 cd/m^2. Changing primaries is left out, as only
+// single components of the test glyphs are dark.
+static void convert_pq(float rgb[3], ASS_ColorSource source, void *data)
+{
+    (void) source;
+    (void) data;
+    for (int i = 0; i < 3; i++) {
+        double val = pow(srgb_to_linear(rgb[i]) * 203 / 10000, 2610.0 / 16384);
+        rgb[i] = pow((3424.0 / 4096 + 2413.0 / 128 * val) / (1 + 2392.0 / 128 * val), 2523.0 / 32);
+    }
+}
+
 #define FACE      "\xF0\x9F\x98\x80" // U+1F600, opaque
 #define BUBBLE    "\xF0\x9F\x98\x81" // U+1F601, partly translucent
 #define HEART     "\xE2\x9D\xA4"     // U+2764
@@ -487,6 +499,28 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
     free(pixels);
     free(original);
     free(expected);
+
+    // Interpolation has to be accurate even if the function is extremely steep
+    pixels = render_event(lib, renderer, true, FACE BUBBLE, convert_pq, NULL);
+    original = render_event(lib, renderer, true, FACE BUBBLE, NULL, NULL);
+    error = 0;
+    for (int i = 0; i < N_COMPONENTS; i += 4) {
+        double alpha = original[i + 3];
+        if (!alpha)
+            continue;
+        float rgb[3];
+        for (int j = 0; j < 3; j++)
+            rgb[j] = original[i + j] / alpha;
+        convert_pq(rgb, ASS_COLOR_FONT, NULL);
+        for (int j = 0; j < 3; j++)
+            error = fmax(error, fabs(pixels[i + j] - alpha * rgb[j]));
+    }
+    if (error > 0.25 / 255) {
+        printf("colors converted to PQ: error of %.3f/255\n", 255 * error);
+        failures++;
+    }
+    free(pixels);
+    free(original);
 
     // Glyphs larger than the frame aren't drawn completely, but the shadow can
     // be visible without the glyph. Compare it with the glyph itself.

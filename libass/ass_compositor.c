@@ -19,6 +19,8 @@
 #include "config.h"
 #include "ass_compat.h"
 
+#include <math.h>
+
 #include "ass_atomic.h"
 #include "ass_parse.h"
 #include "ass_render.h"
@@ -296,6 +298,23 @@ static void get_color(const ASS_Compositor *comp, uint32_t color, uint16_t out[4
     out[3] = 65535;
 }
 
+/*
+ * Transfer functions like PQ are extremely steep for dark colors, so these need
+ * more entries. Bright ones shouldn't lose too many though, as others like the
+ * one from sRGB to linear light are curved the most there. Hence, positions
+ * from 0 to 1 within the table follow the square root of a component until 1/4,
+ * and continue as a straight line with the same slope.
+ */
+static inline float color_to_table(float val)
+{
+    return val < 0.25f ? 0.8f * sqrtf(val) : 0.8f * val + 0.2f;
+}
+
+static inline float table_to_color(float pos)
+{
+    return pos < 0.4f ? 1.5625f * pos * pos : 1.25f * pos - 0.25f;
+}
+
 static bool init_color_table(ASS_Compositor *comp)
 {
     if (comp->color_table)
@@ -307,9 +326,9 @@ static bool init_color_table(ASS_Compositor *comp)
         return false;
     for (int i = 0; i < size * size * size; i++) {
         float rgb[3] = {
-            i / (size * size) / (size - 1.f),
-            i / size % size   / (size - 1.f),
-            i % size          / (size - 1.f),
+            table_to_color(i / (size * size) / (size - 1.f)),
+            table_to_color(i / size % size   / (size - 1.f)),
+            table_to_color(i % size          / (size - 1.f)),
         };
         convert_color(comp, rgb, ASS_COLOR_FONT, comp->color_table[i]);
     }
@@ -326,7 +345,7 @@ static void lookup_color(const ASS_Compositor *comp, const float rgb[3], float o
     int pos = 0, order[3] = { 0, 1, 2 };
     float frac[3];
     for (int i = 0; i < 3; i++) {
-        float val = rgb[i] * (COLOR_TABLE_SIZE - 1);
+        float val = color_to_table(rgb[i]) * (COLOR_TABLE_SIZE - 1);
         int cell = FFMIN((int) val, COLOR_TABLE_SIZE - 2);
         frac[i] = val - cell;
         pos += cell * steps[i];
