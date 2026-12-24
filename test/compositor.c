@@ -70,6 +70,8 @@ static void msg_callback(int level, const char *fmt, va_list va, void *data)
     "{\\an7\\p1" overrides_and_drawing "\n"
 
 #define TOP_BOX    "\\pos(20,10)}m 0 0 l 60 0 60 30 0 30"
+#define TALL_BOX   "\\pos(150,5)}m 0 0 l 10 0 10 170 0 170"
+#define WIDE_BOX   "\\pos(10,80)}m 0 0 l 300 0 300 10 0 10"
 #define BOTTOM_BOX "\\pos(20,120)}m 0 0 l 90 0 90 30 0 30"
 
 static ASS_Track *create_track(ASS_Library *lib, const char *events)
@@ -100,14 +102,18 @@ static int count_regions(const ASS_Frame *frame)
     return n;
 }
 
-static bool overlap(const ASS_Region *a, const ASS_Region *b)
+static bool has_overlaps(const ASS_Frame *frame)
 {
-    return a->dst_x < b->dst_x + b->w && b->dst_x < a->dst_x + a->w &&
-           a->dst_y < b->dst_y + b->h && b->dst_y < a->dst_y + a->h;
+    for (const ASS_Region *a = frame->regions; a; a = a->next)
+        for (const ASS_Region *b = a->next; b; b = b->next)
+            if (a->dst_x < b->dst_x + b->w && b->dst_x < a->dst_x + a->w &&
+                    a->dst_y < b->dst_y + b->h && b->dst_y < a->dst_y + a->h)
+                return true;
+    return false;
 }
 
 /**
- * \brief Convert to a single image with components from 0 to 1 in RGBA order.
+ * \brief Draw all regions. Components are from 0 to 1 and in RGBA order.
  * Also checks everything guaranteed by the API.
  */
 static float *flatten(const ASS_Frame *frame)
@@ -122,8 +128,6 @@ static float *flatten(const ASS_Frame *frame)
         CHECK(region->stride >= (int) (4 * size) * region->w);
         CHECK(!(region->stride % (4 * size)));
         CHECK(!((uintptr_t) region->bitmap % (4 * size)));
-        for (const ASS_Region *other = region->next; other; other = other->next)
-            CHECK(!overlap(region, other));
 
         for (int y = 0; y < region->h; y++) {
             const uint8_t *row =
@@ -134,13 +138,15 @@ static float *flatten(const ASS_Frame *frame)
                     k = 2 - k;
                 size_t pos = 4 * ((size_t) (region->dst_y + y) * WIDTH +
                                   region->dst_x + x / 4) + k;
-                out[pos] = size == 2 ?
-                    ((const uint16_t *) row)[x] / 65535.0f : row[x] / 255.0f;
+                float alpha = size == 2 ?
+                    ((const uint16_t *) row)[x | 3] / 65535.0f : row[x | 3] / 255.0f;
+                out[pos] = out[pos] * (1 - alpha) + (size == 2 ?
+                    ((const uint16_t *) row)[x] / 65535.0f : row[x] / 255.0f);
             }
         }
     }
     for (int i = 0; i < N_COMPONENTS; i++)
-        if (out[i] > out[i | 3]) {
+        if (out[i] > out[i | 3] + 1e-6) {
             CHECK(!"color larger than alpha");
             break;
         }
@@ -224,7 +230,8 @@ static void check_pixels(ASS_Renderer *renderer, ASS_Track *track, long long now
         double error = 0;
         for (int j = 0; j < N_COMPONENTS; j++)
             error = fmax(error, fabs(pixels[j] - expected[j]));
-        if (error > modes[i].max_error) {
+        // Each of the regions is rounded on its own
+        if (error > modes[i].max_error * (has_overlaps(frame) ? 2 : 1)) {
             printf("at %lld ms, mode %d: error of %.3f/255\n", now, (int) i, 255 * error);
             failures++;
         }
@@ -262,6 +269,80 @@ static void test_pixels(ASS_Library *lib, ASS_Renderer *renderer)
     ass_free_track(track);
 }
 
+/**
+ * \brief Test when images are split into several regions, and their order.
+ */
+static void test_regions(ASS_Library *lib, ASS_Renderer *renderer)
+{
+#define BOX(color, x, y, w, h) \
+    EVENT("00", "01", "\\1a&H60&\\1c&H" color "&\\pos(" #x "," #y ")}m 0 0 l " \
+          #w " 0 " #w " " #h " 0 " #h)
+    static const struct {
+        const char *events;
+        int n_regions;      // 0 if it depends on how much images are padded
+    } layouts[] = {
+        // Vertical line touching a horizontal one at a corner, or overlapping it
+        { BOX("0000FF", 10, 5, 10, 160) BOX("00FF00", 20, 165, 290, 10), 2 },
+        { BOX("0000FF", 10, 5, 10, 165) BOX("00FF00", 10, 160, 300, 10), 2 },
+        { BOX("0000FF", 150, 5, 10, 170) BOX("00FF00", 10, 80, 300, 10), 2 },
+        // The third one fits to the first, but is above the second
+        { BOX("0000FF", 150, 5, 10, 170) BOX("00FF00", 10, 80, 300, 10)
+          BOX("FF0000", 152, 7, 10, 160), 3 },
+        // It's part of the first if it doesn't overlap the second
+        { BOX("0000FF", 150, 5, 10, 170) BOX("00FF00", 10, 80, 300, 10)
+          BOX("FF0000", 148, 20, 10, 30), 2 },
+        // Steps
+        { BOX("0000FF", 10, 10, 30, 20) BOX("00FF00", 40, 30, 30, 20)
+          BOX("FF0000", 70, 50, 30, 20) BOX("FFFF00", 100, 70, 30, 20)
+          BOX("00FFFF", 130, 90, 30, 20) BOX("FF00FF", 160, 110, 30, 20), 0 },
+        // Words of a line, and layers of the same text
+        { BOX("0000FF", 10, 30, 50, 20) BOX("00FF00", 60, 35, 30, 20)
+          BOX("FF0000", 90, 28, 90, 18) BOX("FFFF00", 180, 40, 4, 9), 1 },
+        { BOX("0000FF", 10, 30, 90, 20) BOX("00FF00", 12, 32, 86, 16)
+          BOX("FF0000", 14, 34, 90, 20), 1 },
+        // Not worth it
+        { BOX("0000FF", 10, 10, 50, 20) BOX("00FF00", 10, 30, 30, 30), 1 },
+    };
+    for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++) {
+        ASS_Track *track = create_track(lib, layouts[i].events);
+        check_pixels(renderer, track, 0);
+        ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+        int n_regions = count_regions(frame);
+        int n_pixels = 0, x0 = WIDTH, y0 = HEIGHT, x1 = 0, y1 = 0;
+        for (const ASS_Region *region = frame->regions; region; region = region->next) {
+            n_pixels += region->w * region->h;
+            x0 = region->dst_x < x0 ? region->dst_x : x0;
+            y0 = region->dst_y < y0 ? region->dst_y : y0;
+            x1 = region->dst_x + region->w > x1 ? region->dst_x + region->w : x1;
+            y1 = region->dst_y + region->h > y1 ? region->dst_y + region->h : y1;
+        }
+        if ((layouts[i].n_regions && n_regions != layouts[i].n_regions) ||
+                (layouts[i].n_regions != 1 && 2 * n_pixels > (x1 - x0) * (y1 - y0))) {
+            printf("layout %d: %d regions with %d pixels\n", (int) i, n_regions, n_pixels);
+            failures++;
+        }
+        ass_frame_unref(frame);
+        ass_compositor_free(comp);
+        ass_free_track(track);
+    }
+
+    // Lines which cross again and again, first with too many parts for a split
+    for (int n = 40; n > 1; n -= 11) {
+        char events[40 * 160] = "";
+        for (int i = 0; i < n; i++) {
+            size_t len = strlen(events);
+            snprintf(events + len, sizeof(events) - len,
+                     EVENT("00", "01", "\\1a&HD0&\\1c&H%06X&\\pos(%d,%d)}m 0 0 l %d 0 %d %d 0 %d"),
+                     0x3A5F17u * i & 0xFFFFFF, i % 2 ? 5 : 40 + 5 * i, i % 2 ? 4 * i : 5,
+                     i % 2 ? 300 : 3, i % 2 ? 300 : 3, i % 2 ? 3 : 170, i % 2 ? 3 : 170);
+        }
+        ASS_Track *track = create_track(lib, events);
+        check_pixels(renderer, track, 0);
+        ass_free_track(track);
+    }
+}
+
 static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
 {
     ASS_Track *track = create_track(lib,
@@ -273,7 +354,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         EVENT("06", "07", "\\clip(m 30 0 l 200 90 30 180)" TOP_BOX)
         EVENT("06", "07", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
         EVENT("07", "08", "\\clip(m 40 0 l 200 90 30 180)" TOP_BOX)
-        EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX));
+        EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
+        EVENT("08", "09", TALL_BOX) EVENT("08", "09", WIDE_BOX)
+        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX));
     static const struct {
         long long now;
         int n_regions, change;
@@ -291,6 +374,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         { 6000, 2, 2, 0 },
         { 6500, 2, 0, 2 },  // vector clips
         { 7500, 2, 2, 1 },
+        { 8500, 2, 2, 0 },
+        { 9500, 2, 2, 2 },  // overlapping regions in a different order
+        { 9600, 2, 0, 2 },
     };
     ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
     const ASS_Frame *prev = NULL;
@@ -424,6 +510,18 @@ static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable
     return render_format(lib, renderer, ASS_PIXFMT_RGBA16, enable, text, convert, data);
 }
 
+// To PQ with a white level of 203 cd/m^2. Changing primaries is left out, as only
+// single components of the test glyphs are dark.
+static void convert_pq(float rgb[3], ASS_ColorSource source, void *data)
+{
+    (void) source;
+    (void) data;
+    for (int i = 0; i < 3; i++) {
+        double val = pow(srgb_to_linear(rgb[i]) * 203 / 10000, 2610.0 / 16384);
+        rgb[i] = pow((3424.0 / 4096 + 2413.0 / 128 * val) / (1 + 2392.0 / 128 * val), 2523.0 / 32);
+    }
+}
+
 #define FACE      "\xF0\x9F\x98\x80" // U+1F600, opaque
 #define BUBBLE    "\xF0\x9F\x98\x81" // U+1F601, partly translucent
 #define HEART     "\xE2\x9D\xA4"     // U+2764
@@ -487,6 +585,28 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
     free(pixels);
     free(original);
     free(expected);
+
+    // Interpolation has to be accurate even if the function is extremely steep
+    pixels = render_event(lib, renderer, true, FACE BUBBLE, convert_pq, NULL);
+    original = render_event(lib, renderer, true, FACE BUBBLE, NULL, NULL);
+    error = 0;
+    for (int i = 0; i < N_COMPONENTS; i += 4) {
+        double alpha = original[i + 3];
+        if (!alpha)
+            continue;
+        float rgb[3];
+        for (int j = 0; j < 3; j++)
+            rgb[j] = original[i + j] / alpha;
+        convert_pq(rgb, ASS_COLOR_FONT, NULL);
+        for (int j = 0; j < 3; j++)
+            error = fmax(error, fabs(pixels[i + j] - alpha * rgb[j]));
+    }
+    if (error > 0.25 / 255) {
+        printf("colors converted to PQ: error of %.3f/255\n", 255 * error);
+        failures++;
+    }
+    free(pixels);
+    free(original);
 
     // Glyphs larger than the frame aren't drawn completely, but the shadow can
     // be visible without the glyph. Compare it with the glyph itself.
@@ -678,6 +798,7 @@ int main(int argc, char *argv[])
     CHECK(!ass_compositor_new(renderer, (ASS_PixelFormat) 99));
 
     test_pixels(lib, renderer);
+    test_regions(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
     if (has_color_font) {
