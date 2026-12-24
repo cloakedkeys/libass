@@ -48,6 +48,8 @@
 // Limit for the number of pixels to be processed, relative to the image size;
 // complex emoji need up to about 150
 #define MAX_OVERDRAW 512
+// Absolute limit, only matters for the largest sizes
+#define MAX_BUDGET (INT64_C(1) << 28)
 // Costs of rasterizing a clip, expressed as a number of pixels
 #define CLIP_COST 256
 
@@ -534,8 +536,8 @@ static bool init_color_line(Painter *p, hb_color_line_t *src, ColorLine *line)
             p->ramp[i][j] = FFMIN(p->ramp[i][j], p->ramp[i][3]);
         p->ramp_text[i] = FFMIN(p->ramp_text[i], p->ramp[i][3]);
     }
-    if (!(max > min)) {
-        // Both sides of the edge
+    if (line->extend == HB_PAINT_EXTEND_PAD) {
+        // Extends up to the first stop, even if there are others at its position
         convert_color(stops[0].color, stops[0].is_foreground, p->ramp[0], &p->ramp_text[0]);
     }
     return true;
@@ -677,7 +679,7 @@ static void radial_gradient_func(hb_paint_funcs_t *funcs, void *data,
         .type = RADIAL, .x = x0, .y = y0, .dx = x1 - x0, .dy = y1 - y0,
         .r = r0, .dr = r1 - r0,
     };
-    if (!g.dx && !g.dy && !g.dr)
+    if (!g.dr && ((!g.dx && !g.dy) || g.r <= 0))
         return;
     ColorLine line;
     if (init_color_line(data, color_line, &line))
@@ -724,9 +726,10 @@ static void set_luminosity(float c[3], float val)
     float lum = luminosity(c);
     float min = FFMIN(FFMIN(c[0], c[1]), c[2]), max = FFMAX(FFMAX(c[0], c[1]), c[2]);
     for (int i = 0; i < 3; i++) {
-        if (min < 0)
+        // Due to rounding, all of them can be the same but outside of the range
+        if (min < 0 && lum > min)
             c[i] = lum + (c[i] - lum) * lum / (lum - min);
-        if (max > 1)
+        if (max > 1 && max > lum)
             c[i] = lum + (c[i] - lum) * (1 - lum) / (max - lum);
     }
 }
@@ -1128,12 +1131,12 @@ bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
     return true;
 }
 
-static Painter *create_painter(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
-                               int glyph_index, int ppem, int max_size)
+/**
+ * \param min, max bounds like from ass_colr_get_bounds, changed to pixels
+ */
+static Painter *create_painter(ASS_Renderer *render_priv, FT_Face face,
+                               double min[2], double max[2], int ppem, int max_size)
 {
-    double min[2], max[2];
-    if (!ass_colr_get_bounds(font, face_index, glyph_index, min, max))
-        return NULL;
     for (int i = 0; i < 2; i++) {
         // One more pixel for rounding
         min[i] = floor(min[i] * ppem) - 1;
@@ -1146,14 +1149,14 @@ static Painter *create_painter(ASS_Renderer *render_priv, const ASS_Font *font, 
     if (!p)
         return NULL;
     p->render_priv = render_priv;
-    p->face = font->faces[face_index];
-    double scale = (double) ppem / FFMAX(p->face->units_per_EM, 1);
+    p->face = face;
+    double scale = (double) ppem / FFMAX(face->units_per_EM, 1);
     p->transforms[0] = (Transform) { .xx = scale, .yy = -scale };
     p->n_transforms = 1;
     ASS_Rect rect = { min[0], min[1], max[0], max[1] };
     p->clips[0].rect = rect;
     p->n_clips = 1;
-    p->budget = MAX_OVERDRAW * (int64_t) rect_area(&rect);
+    p->budget = FFMIN(MAX_OVERDRAW * (int64_t) rect_area(&rect), MAX_BUDGET);
     push_layer(p, rect);
     return p;
 }
@@ -1207,10 +1210,14 @@ static hb_paint_funcs_t *create_funcs(void)
 bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
                      int glyph_index, int ppem, int max_size, ColrImage *image)
 {
+    double min[2], max[2];
+    if (!ass_colr_get_bounds(font, face_index, glyph_index, min, max))
+        return false;
     hb_paint_funcs_t *funcs = create_funcs();
     if (!funcs)
         return false;
-    Painter *p = create_painter(render_priv, font, face_index, glyph_index, ppem, max_size);
+    Painter *p = create_painter(render_priv, font->faces[face_index],
+                                min, max, ppem, max_size);
     if (p)
         hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, p,
                             0, HB_COLOR(0, 0, 0, 255));
@@ -1221,7 +1228,19 @@ bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_i
 bool ass_colr_render_text(ASS_Renderer *render_priv, const ASS_Font *font, int face_index,
                           int glyph_index, int ppem, int max_size, ColrImage *image)
 {
-    Painter *p = create_painter(render_priv, font, face_index, glyph_index, ppem, max_size);
+    // Bounds of the paint graph can be what is invalid, so don't use them
+    FT_Face face = font->faces[face_index];
+    if (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP |
+                                         FT_LOAD_IGNORE_TRANSFORM) ||
+            face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ||
+            !face->glyph->outline.n_points)
+        return false;
+    FT_BBox box;
+    FT_Outline_Get_CBox(&face->glyph->outline, &box);
+    double scale = 1.0 / FFMAX(face->units_per_EM, 1);
+    double min[2] = { box.xMin * scale, -box.yMax * scale };
+    double max[2] = { box.xMax * scale, -box.yMin * scale };
+    Painter *p = create_painter(render_priv, face, min, max, ppem, max_size);
     if (!p)
         return false;
     if (!p->failed) {
