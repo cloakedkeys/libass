@@ -30,6 +30,9 @@
 /*
  * AVX2 is enabled for each function instead of the whole file, so it can't be
  * used by anything else, e.g. inline functions from headers.
+ *
+ * Some compilers don't add vzeroupper to such functions, so this is explicit.
+ * It has to be at the end, as they can also use AVX2 for what looks scalar.
  */
 #if defined(__GNUC__) || defined(__clang__)
 #define AVX2 __attribute__((target("avx2")))
@@ -187,6 +190,7 @@ AVX2 void ass_sample_color_avx2(uint8_t *const dst[N_SAMPLED_PLANES],
             memcpy(dst[i], buf, n);
         }
     }
+    _mm256_zeroupper();
 }
 
 AVX2 static inline __m256i clamp(__m256i val, __m256i min, __m256i max)
@@ -262,6 +266,7 @@ AVX2 void ass_sample_border_avx2(uint8_t *dst, const DistanceSampler *sampler,
         _mm_storel_epi64((__m128i *) buf, res);
         memcpy(dst, buf, n);
     }
+    _mm256_zeroupper();
 }
 
 
@@ -303,8 +308,10 @@ AVX2 void ass_add_color_planes_avx2(uint8_t *const dst[5], const uint8_t *const 
         const uint8_t *rest_src[5];
         for (int i = 0; i < 5; i++)
             rest_src[i] = src[i] ? src[i] + x : NULL;
+        _mm256_zeroupper();
         ass_add_color_planes_c(rest_dst, rest_src, width - x);
     }
+    _mm256_zeroupper();
 }
 
 // Same as (val + 32767) / 65535 for sums of products
@@ -371,6 +378,7 @@ AVX2 void ass_blend_mask_avx2(uint16_t *restrict dst, ptrdiff_t dst_stride,
             }
         }
     }
+    _mm256_zeroupper();
     if (aligned_width < width)
         ass_blend_mask_c(dst + 4 * aligned_width, dst_stride, src + aligned_width, src_stride,
                          width - aligned_width, height, color, opacity);
@@ -407,8 +415,10 @@ AVX2 void ass_mix_colors_avx2(uint16_t *restrict dst, const uint8_t *const src[5
         const uint8_t *const rest[5] = {
             src[0] + x, src[1] + x, src[2] + x, src[3] + x, src[4] + x
         };
+        _mm256_zeroupper();
         ass_mix_colors_c(dst + 4 * x, rest, color, width - x);
     }
+    _mm256_zeroupper();
 }
 
 AVX2 void ass_blend_pixels_avx2(uint16_t *restrict dst, const uint16_t *restrict src,
@@ -428,6 +438,7 @@ AVX2 void ass_blend_pixels_avx2(uint16_t *restrict dst, const uint16_t *restrict
         __m256i res = _mm256_add_epi16(mul_16bit_avx2(_mm256_loadu_si256(ptr), rest), pix);
         _mm256_storeu_si256(ptr, res);
     }
+    _mm256_zeroupper();
     ass_blend_pixels_c(dst + 4 * x, src + 4 * x, opacity + x, width - x);
 }
 
@@ -446,6 +457,7 @@ AVX2 void ass_round_to_8bit_avx2(uint8_t *restrict dst, const uint16_t *restrict
         __m256i res = _mm256_permute4x64_epi64(_mm256_packus_epi16(a, b), 0xD8);
         _mm256_storeu_si256((__m256i *) (dst + i), res);
     }
+    _mm256_zeroupper();
     ass_round_to_8bit_c(dst + i, src + i, n - i);
 }
 
