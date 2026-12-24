@@ -15,6 +15,10 @@ libass_compare = executable(
 
 test('compare-color', libass_compare,
      args: ['-c', '-p', '1', '-i', join_paths(meson.current_source_dir(), 'test', 'color')])
+if dependency('harfbuzz').version().version_compare('>=7.0.0')
+    test('compare-colr', libass_compare,
+         args: ['-c', '-p', '1', '-i', join_paths(meson.current_source_dir(), 'test', 'colr')])
+endif
 
 art_samples = get_option('art-samples')
 if art_samples != ''
