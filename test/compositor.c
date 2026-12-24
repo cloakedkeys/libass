@@ -403,7 +403,7 @@ static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable
 {
     char event[256];
     snprintf(event, sizeof(event), "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
-             "{\\an7\\pos(20,20)\\fs100\\fnTest CBDT}%s\n", text);
+             "{\\an7%s\\fs100\\fnTest CBDT}%s\n", strstr(text, "\\pos") ? "" : "\\pos(20,20)", text);
     ASS_Track *track = create_track(lib, event);
     CHECK(!ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, enable));
     ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
@@ -479,6 +479,34 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
     free(pixels);
     free(original);
     free(expected);
+
+    // Glyphs larger than the frame aren't drawn completely, but the shadow can
+    // be visible without the glyph. Compare it with the glyph itself.
+    static const char *shadows[][2] = {
+        { "{\\fs900\\pos(-60,-150)}", "{\\fs900\\pos(-2060,-150)\\xshad2000\\4a&H00&}" },
+        { "{\\fs900\\pos(-60,-150)}", "{\\fs900\\pos(-60,1850)\\yshad-2000\\4a&H00&}" },
+        { "{\\fs900\\pos(-60,-150)\\blur5}", "{\\fs900\\pos(2940,-150)\\xshad-3000\\blur5\\4a&H00&}" },
+        { "{\\fs900\\pos(-60,-150)\\be20}", "{\\fs900\\pos(2940,-150)\\xshad-3000\\be20\\4a&H00&}" },
+    };
+    for (size_t i = 0; i < sizeof(shadows) / sizeof(shadows[0]); i++) {
+        char text[2][128];
+        float *res[2];
+        for (int j = 0; j < 2; j++) {
+            snprintf(text[j], sizeof(text[j]), "%s" FACE, shadows[i][j]);
+            res[j] = render_event(lib, renderer, true, text[j], NULL, NULL);
+        }
+        double error = 0, max = 0;
+        for (int j = 3; j < N_COMPONENTS; j += 4) {
+            error = fmax(error, fabs(res[0][j] - res[1][j]));
+            max = fmax(max, res[1][j]);
+        }
+        if (error > 1.1 / 255 || max < 0.99) {
+            printf("shadow %d: maximum %.3f, error of %.3f/255\n", (int) i, max, 255 * error);
+            failures++;
+        }
+        free(res[0]);
+        free(res[1]);
+    }
 
     // Such fonts must not be used unless enabled
     pixels = render_event(lib, renderer, false, FACE BUBBLE, NULL, NULL);
