@@ -1034,6 +1034,7 @@ char *ass_font_select(ASS_FontSelector *priv,
     if (!res && priv->path_default) {
         res = priv->path_default;
         *index = priv->index_default;
+        *uid = 0;   // others start at 1
         ass_msg(priv->library, MSGL_WARN, "fontselect: Using default font: "
                 "(%s, %d, %d) -> %s, %d, %s", family, bold, italic,
                 priv->path_default, *index,
