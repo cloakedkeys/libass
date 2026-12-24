@@ -38,6 +38,7 @@
 #define EXIT_SKIPPED 77
 
 static int failures = 0;
+static char font_path[4096];
 
 #define CHECK(cond) \
     do { \
@@ -160,18 +161,22 @@ static double srgb_to_linear(double val)
 
 static int n_converted;
 
-static void convert_linear(float rgb[3], ASS_ColorSource source, void *data)
+static void convert_linear(float rgb[3], ASS_ColorSource source,
+                           ASS_RegionRole role, void *data)
 {
     CHECK(source == ASS_COLOR_SCRIPT);
+    CHECK(role == ASS_ROLE_TYPESETTING);
     CHECK(data == &n_converted);
     n_converted++;
     for (int i = 0; i < 3; i++)
         rgb[i] = srgb_to_linear(rgb[i]);
 }
 
-static void convert_invalid(float rgb[3], ASS_ColorSource source, void *data)
+static void convert_invalid(float rgb[3], ASS_ColorSource source,
+                           ASS_RegionRole role, void *data)
 {
     (void) source;
+    (void) role;
     (void) data;
     rgb[0] = NAN;
     rgb[1] = 7;
@@ -239,6 +244,36 @@ static void check_pixels(ASS_Renderer *renderer, ASS_Track *track, long long now
         free(pixels);
         free(expected);
     }
+}
+
+/**
+ * \brief Check the result of many overlapping regions, and the limits for them.
+ * \param n_regions expected number, or -1
+ */
+static void check_order(ASS_Renderer *renderer, ASS_Track *track, int n_regions)
+{
+    double *expected = blend_exact(ass_render_frame(renderer, track, 0, NULL), false);
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+    ass_compositor_free(comp);
+    float *pixels = flatten(frame);
+    double error = 0;
+    for (int i = 0; i < N_COMPONENTS; i++)
+        error = fmax(error, fabs(pixels[i] - expected[i]));
+    int n = 0, n_pixels = 0;
+    for (const ASS_Region *region = frame->regions; region; region = region->next) {
+        n++;
+        n_pixels += region->w * region->h;
+    }
+    if (error > 0.2 / 255 || n > 128 || n_pixels > 5 * WIDTH * HEIGHT ||
+            (n_regions >= 0 && n != n_regions)) {
+        printf("%d regions with %d pixels, expected %d; error of %.3f/255\n",
+               n, n_pixels, n_regions, 255 * error);
+        failures++;
+    }
+    ass_frame_unref(frame);
+    free(pixels);
+    free(expected);
 }
 
 static void test_pixels(ASS_Library *lib, ASS_Renderer *renderer)
@@ -341,6 +376,251 @@ static void test_regions(ASS_Library *lib, ASS_Renderer *renderer)
         check_pixels(renderer, track, 0);
         ass_free_track(track);
     }
+}
+
+#define ROLE_EVENT(start, end, text) \
+    "Dialogue: 0,0:00:" start ".00,0:00:" end ".00,Default,,0,0,0,," text "\n"
+#define ROLE_BOX(tag, color, x, y, w, h) \
+    ROLE_EVENT("00", "01", tag "{\\an7\\p1\\1a&H60&\\1c&H" color "&\\pos(" #x "," #y ")}" \
+               "m 0 0 l " #w " 0 " #w " " #h " 0 " #h)
+
+// Makes the role of everything visible
+static void convert_role(float rgb[3], ASS_ColorSource source,
+                         ASS_RegionRole role, void *data)
+{
+    (void) source;
+    (void) data;
+    rgb[0] = role == ASS_ROLE_DIALOGUE;
+    rgb[1] = 0;
+    rgb[2] = role == ASS_ROLE_TYPESETTING;
+}
+
+/**
+ * \brief Check that regions are only drawn using colors for their role.
+ */
+static void check_roles(ASS_Renderer *renderer, ASS_Track *track, int expected_regions)
+{
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    ass_compositor_set_color_func(comp, convert_role, NULL);
+    const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+    CHECK(count_regions(frame) == expected_regions);
+    for (const ASS_Region *region = frame->regions; region; region = region->next) {
+        CHECK(region->role == ASS_ROLE_DIALOGUE || region->role == ASS_ROLE_TYPESETTING);
+        int used = region->role == ASS_ROLE_DIALOGUE ? 0 : 2;
+        bool ok = true;
+        for (int y = 0; y < region->h; y++) {
+            const uint16_t *row = (const uint16_t *)
+                ((const uint8_t *) region->bitmap + (ptrdiff_t) y * region->stride);
+            for (int x = 0; x < region->w; x++, row += 4)
+                ok = ok && row[used] == row[3] && !row[1] && !row[2 - used];
+        }
+        CHECK(ok);
+    }
+    ass_frame_unref(frame);
+    ass_compositor_free(comp);
+}
+
+static bool equal_images(const ASS_Image *a, const ASS_Image *b)
+{
+    for (; a && b; a = a->next, b = b->next) {
+        if (a->w != b->w || a->h != b->h || a->dst_x != b->dst_x ||
+                a->dst_y != b->dst_y || a->color != b->color || a->type != b->type)
+            return false;
+        for (int y = 0; y < a->h; y++)
+            if (memcmp(a->bitmap + (ptrdiff_t) y * a->stride,
+                       b->bitmap + (ptrdiff_t) y * b->stride, a->w))
+                return false;
+    }
+    return !a && !b;
+}
+
+static void test_role_tags(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    static const struct {
+        const char *text, *plain;   // plain is the same without the tag, if any
+        ASS_RegionRole role;
+    } events[] = {
+        { "Text", NULL, ASS_ROLE_DIALOGUE },
+        { "{\\an8\\b1\\i1}Text", NULL, ASS_ROLE_DIALOGUE },
+        { "{\\pos(50,50)}Text", NULL, ASS_ROLE_TYPESETTING },
+        { "{\\clip(0,0,300,170)}Text", NULL, ASS_ROLE_TYPESETTING },
+        { "{\\p1}m 0 0 l 50 0 50 50", NULL, ASS_ROLE_TYPESETTING },
+        { "{ts}Text", "Text", ASS_ROLE_TYPESETTING },
+        { "{dialogue}{\\pos(50,50)}Text", "{\\pos(50,50)}Text", ASS_ROLE_DIALOGUE },
+        { "{ts}{\\bord3\\shad2}Text", "{\\bord3\\shad2}Text", ASS_ROLE_TYPESETTING },
+        // Only the first one counts
+        { "{ts}{dialogue}Text", "Text", ASS_ROLE_TYPESETTING },
+        // Just comments
+        { "{TS}Text", "Text", ASS_ROLE_DIALOGUE },
+        { "{ts }Text", "Text", ASS_ROLE_DIALOGUE },
+        { "{ ts}Text", "Text", ASS_ROLE_DIALOGUE },
+        { "{tsk}Text", "Text", ASS_ROLE_DIALOGUE },
+        { "{ts: sign}Text", "Text", ASS_ROLE_DIALOGUE },
+        { "{ts\\b1}Text", "{\\b1}Text", ASS_ROLE_DIALOGUE },
+        { "{\\b1}{ts}Text", "{\\b1}Text", ASS_ROLE_DIALOGUE },
+        { "Te{ts}xt", "Text", ASS_ROLE_DIALOGUE },
+        { "\\{ts}Text", NULL, ASS_ROLE_DIALOGUE },
+        { "{dialogues}{\\pos(50,50)}Text", "{\\pos(50,50)}Text", ASS_ROLE_TYPESETTING },
+        { "{dialogue\\pos(50,50)}Text", "{\\pos(50,50)}Text", ASS_ROLE_TYPESETTING },
+    };
+    // Margins make it visible if an event isn't laid out as before
+    ass_set_margins(renderer, 10, 10, 10, 10);
+    ass_set_use_margins(renderer, 1);
+    ASS_Renderer *other = check_alloc(ass_renderer_init(lib));
+    ass_set_storage_size(other, WIDTH, HEIGHT);
+    ass_set_frame_size(other, WIDTH, HEIGHT);
+    ass_set_margins(other, 10, 10, 10, 10);
+    ass_set_use_margins(other, 1);
+    ass_set_fonts(other, font_path, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+        char event[256];
+        snprintf(event, sizeof(event), ROLE_EVENT("00", "01", "%s"), events[i].text);
+        ASS_Track *track = create_track(lib, event);
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+        if (!frame->regions || frame->regions->role != events[i].role) {
+            printf("wrong role: %s\n", events[i].text);
+            failures++;
+        }
+        ass_frame_unref(frame);
+        if (events[i].plain) {
+            snprintf(event, sizeof(event), ROLE_EVENT("00", "01", "%s"), events[i].plain);
+            ASS_Track *plain = create_track(lib, event);
+            if (!equal_images(ass_render_frame(renderer, track, 0, NULL),
+                              ass_render_frame(other, plain, 0, NULL))) {
+                printf("tag changes images: %s\n", events[i].text);
+                failures++;
+            }
+            ass_free_track(plain);
+        }
+        ass_free_track(track);
+    }
+    ass_compositor_free(comp);
+    ass_renderer_done(other);
+    ass_set_use_margins(renderer, 0);
+    ass_set_margins(renderer, 0, 0, 0, 0);
+}
+
+static void test_roles(ASS_Library *lib, ASS_Renderer *renderer)
+{
+#define D(...) ROLE_BOX("{dialogue}", __VA_ARGS__)
+#define T(...) ROLE_BOX("{ts}", __VA_ARGS__)
+    static const struct {
+        const char *events;
+        int n_regions;
+    } layouts[] = {
+        // Next to each other, touching, and overlapping in both orders
+        { D("0000FF", 10, 10, 50, 50) T("00FF00", 100, 10, 50, 50), 2 },
+        { D("0000FF", 10, 10, 50, 50) T("00FF00", 60, 10, 50, 50), 2 },
+        { D("0000FF", 10, 10, 50, 50) T("00FF00", 30, 30, 50, 50), 2 },
+        { T("0000FF", 10, 10, 50, 50) D("00FF00", 30, 30, 50, 50), 2 },
+        // The third one can't be joined with the first
+        { D("0000FF", 10, 10, 90, 90) T("00FF00", 30, 30, 50, 50)
+          D("FF0000", 40, 40, 90, 90), 3 },
+        { T("0000FF", 10, 10, 90, 90) D("00FF00", 30, 30, 50, 50)
+          T("FF0000", 40, 40, 90, 90), 3 },
+        // But it can if it doesn't overlap the second
+        { D("0000FF", 10, 10, 90, 90) T("00FF00", 30, 30, 50, 50)
+          D("FF0000", 98, 30, 50, 50), 2 },
+        { T("0000FF", 10, 10, 90, 90) D("00FF00", 30, 30, 50, 50)
+          T("FF0000", 40, 40, 90, 90) D("FFFF00", 5, 5, 290, 160), 4 },
+        // Regions of a single batch still can be split
+        { T("0000FF", 150, 5, 10, 170) T("00FF00", 10, 80, 300, 10)
+          D("FF0000", 5, 5, 290, 160), 3 },
+    };
+#undef D
+#undef T
+    for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++) {
+        ASS_Track *track = create_track(lib, layouts[i].events);
+        check_order(renderer, track, layouts[i].n_regions);
+        check_roles(renderer, track, layouts[i].n_regions);
+        ass_free_track(track);
+    }
+
+    // Random boxes. There are too few to reach any limit.
+    unsigned seed = 1;
+    for (int n = 0; n < 60; n++) {
+        char events[12 * 160] = "";
+        for (int i = 0; i < 12; i++) {
+            unsigned r[4];
+            for (int j = 0; j < 4; j++) {
+                seed = seed * 1103515245 + 12345;
+                r[j] = seed >> 16 & 0x7FFF;
+            }
+            size_t len = strlen(events);
+            snprintf(events + len, sizeof(events) - len,
+                     ROLE_EVENT("00", "01", "%s{\\an7\\p1\\1a&H80&\\1c&H%06X&\\pos(%d,%d)}"
+                                "m 0 0 l %d 0 %d %d 0 %d"),
+                     r[0] & 64 ? "{ts}" : "{dialogue}", 0x3A5F17u * (i + n) & 0xFFFFFF,
+                     r[0] % 57 * 4, r[1] % 120, 5 + r[2] % 90, 5 + r[2] % 90,
+                     5 + r[3] % 50, 5 + r[3] % 50);
+        }
+        ASS_Track *track = create_track(lib, events);
+        check_order(renderer, track, -1);
+        ass_free_track(track);
+    }
+}
+
+/**
+ * \brief Test that memory is limited if roles alternate very often.
+ */
+static void test_role_limits(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    // Boxes covering the whole frame or in the same place, and separate stacks
+    for (int mode = 0; mode < 3; mode++) {
+        const int n = 2000, size = mode ? 5 : 400;
+        size_t len = 0, max_len = n * 160;
+        char *events = check_alloc(malloc(max_len));
+        for (int i = 0; i < n; i++) {
+            int pos = mode == 2 ? i / 8 : 0;
+            len += snprintf(events + len, max_len - len,
+                            ROLE_EVENT("00", "01", "%s{\\an7\\p1\\1a&HE0&\\1c&H%06X&\\pos(%d,%d)}"
+                                       "m 0 0 l %d 0 %d %d 0 %d"),
+                            i % 2 ? "{ts}" : "{dialogue}", 0x3A5F17u * i & 0xFFFFFF,
+                            pos % 30 * 10, pos / 30 * 10, size, size, size, size);
+        }
+        ASS_Track *track = create_track(lib, events);
+        free(events);
+        check_order(renderer, track, -1);
+        ass_free_track(track);
+    }
+}
+
+static void test_role_changes(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    // Same pixels and order, only the role is different
+#define BOX_TEXT "{\\an7\\p1\\pos(20,10)}m 0 0 l 60 0 60 30 0 30"
+    ASS_Track *track = create_track(lib,
+        ROLE_EVENT("00", "01", "{ts}" BOX_TEXT)
+        ROLE_EVENT("01", "02", "{dialogue}" BOX_TEXT)
+        ROLE_EVENT("02", "03", "{dialogue}" BOX_TEXT));
+    static const struct {
+        long long now;
+        int change;
+        ASS_RegionRole role;
+    } steps[] = {
+        {    0, 2, ASS_ROLE_TYPESETTING },
+        {  500, 0, ASS_ROLE_TYPESETTING },
+        { 1000, 2, ASS_ROLE_DIALOGUE },
+        { 1500, 0, ASS_ROLE_DIALOGUE },
+        { 2500, 0, ASS_ROLE_DIALOGUE },
+    };
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+    uint64_t id = 0;
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        int change = -1;
+        const ASS_Frame *frame = check_alloc((void *)
+            ass_compositor_render(comp, track, steps[i].now, &change));
+        CHECK(count_regions(frame) == 1);
+        CHECK(change == steps[i].change);
+        CHECK(frame->regions->role == steps[i].role);
+        CHECK((frame->regions->id == id) == !steps[i].change);
+        id = frame->regions->id;
+        ass_frame_unref(frame);
+    }
+    ass_compositor_free(comp);
+    ass_free_track(track);
 }
 
 static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
@@ -475,8 +755,10 @@ static bool add_font(ASS_Library *lib, const char *dir, const char *name)
     return true;
 }
 
-static void convert_by_source(float rgb[3], ASS_ColorSource source, void *data)
+static void convert_by_source(float rgb[3], ASS_ColorSource source,
+                           ASS_RegionRole role, void *data)
 {
+    (void) role;
     ++((int *) data)[source];
     rgb[0] = source == ASS_COLOR_FONT ? srgb_to_linear(rgb[0]) : 0;
     rgb[1] = source == ASS_COLOR_FONT ? srgb_to_linear(rgb[1]) : 0;
@@ -485,7 +767,7 @@ static void convert_by_source(float rgb[3], ASS_ColorSource source, void *data)
 
 static float *render_format(ASS_Library *lib, ASS_Renderer *renderer,
                             ASS_PixelFormat format, bool enable, const char *text,
-                            void (*convert)(float *, ASS_ColorSource, void *),
+                            void (*convert)(float *, ASS_ColorSource, ASS_RegionRole, void *),
                             void *data)
 {
     char event[256];
@@ -504,7 +786,7 @@ static float *render_format(ASS_Library *lib, ASS_Renderer *renderer,
 }
 
 static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable,
-                           const char *text, void (*convert)(float *, ASS_ColorSource, void *),
+                           const char *text, void (*convert)(float *, ASS_ColorSource, ASS_RegionRole, void *),
                            void *data)
 {
     return render_format(lib, renderer, ASS_PIXFMT_RGBA16, enable, text, convert, data);
@@ -512,14 +794,62 @@ static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable
 
 // To PQ with a white level of 203 cd/m^2. Changing primaries is left out, as only
 // single components of the test glyphs are dark.
-static void convert_pq(float rgb[3], ASS_ColorSource source, void *data)
+static void convert_pq(float rgb[3], ASS_ColorSource source,
+                           ASS_RegionRole role, void *data)
 {
     (void) source;
+    (void) role;
     (void) data;
     for (int i = 0; i < 3; i++) {
         double val = pow(srgb_to_linear(rgb[i]) * 203 / 10000, 2610.0 / 16384);
         rgb[i] = pow((3424.0 / 4096 + 2413.0 / 128 * val) / (1 + 2392.0 / 128 * val), 2523.0 / 32);
     }
+}
+
+// Different for each role, and more curved than a table for the other could be
+static void convert_by_role(float rgb[3], ASS_ColorSource source,
+                            ASS_RegionRole role, void *data)
+{
+    if (role == ASS_ROLE_TYPESETTING)
+        convert_pq(rgb, source, role, data);
+}
+
+/**
+ * \brief Test that both roles can use different conversions in the same frame.
+ */
+static void test_role_colors(ASS_Library *lib, ASS_Renderer *renderer)
+{
+#define EMOJI(tag, x) \
+    ROLE_EVENT("00", "01", tag "{\\an7\\fs100\\fnTest CBDT\\pos(" #x ",20)}\xF0\x9F\x98\x81")
+    static const char *const events[] = {
+        EMOJI("{dialogue}", 10), EMOJI("{ts}", 180),
+        EMOJI("{dialogue}", 10) EMOJI("{ts}", 180), EMOJI("{ts}", 180) EMOJI("{dialogue}", 10),
+    };
+#undef EMOJI
+    float *pixels[4];
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    for (int i = 0; i < 4; i++) {
+        ASS_Track *track = create_track(lib, events[i]);
+        CHECK(!ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1));
+        ass_compositor_set_color_func(comp, convert_by_role, NULL);
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+        CHECK(count_regions(frame) == (i < 2 ? 1 : 2));
+        pixels[i] = flatten(frame);
+        ass_frame_unref(frame);
+        ass_free_track(track);
+    }
+    ass_compositor_free(comp);
+    for (int i = 2; i < 4; i++) {
+        double error = 0, sum = 0;
+        for (int j = 0; j < N_COMPONENTS; j++) {
+            error = fmax(error, fabs(pixels[i][j] - fmax(pixels[0][j], pixels[1][j])));
+            sum += pixels[i][j];
+        }
+        CHECK(sum > 1000);
+        CHECK(!error);
+    }
+    for (int i = 0; i < 4; i++)
+        free(pixels[i]);
 }
 
 #define FACE      "\xF0\x9F\x98\x80" // U+1F600, opaque
@@ -599,7 +929,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
         float rgb[3];
         for (int j = 0; j < 3; j++)
             rgb[j] = original[i + j] / alpha;
-        convert_pq(rgb, ASS_COLOR_FONT, NULL);
+        convert_pq(rgb, ASS_COLOR_FONT, ASS_ROLE_DIALOGUE, NULL);
         for (int j = 0; j < 3; j++)
             error = fmax(error, fabs(pixels[i + j] - alpha * rgb[j]));
     }
@@ -819,14 +1149,15 @@ int main(int argc, char *argv[])
     }
 
     // Automake doesn't support arguments, but sets srcdir
-    char path[3072], font[4096];
+    char path[3072];
+    char *font = font_path;
     const char *dir = argv[1];
     if (!dir) {
         const char *srcdir = getenv("srcdir");
         snprintf(path, sizeof(path), "%s/compare/test", srcdir ? srcdir : ".");
         dir = path;
     }
-    snprintf(font, sizeof(font), "%s/font1.ttf", dir);
+    snprintf(font, sizeof(font_path), "%s/font1.ttf", dir);
     FILE *fp = fopen(font, "rb");
     if (!fp) {
         printf("Cannot open font '%s', skipping test\n", font);
@@ -851,6 +1182,10 @@ int main(int argc, char *argv[])
 
     test_pixels(lib, renderer);
     test_regions(lib, renderer);
+    test_role_tags(lib, renderer);
+    test_roles(lib, renderer);
+    test_role_limits(lib, renderer);
+    test_role_changes(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
     if (has_color_font) {
@@ -859,6 +1194,7 @@ int main(int argc, char *argv[])
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
         test_color_glyphs(lib, renderer);
         test_rounding(lib, renderer);
+        test_role_colors(lib, renderer);
     }
 
     if (has_colr_font) {

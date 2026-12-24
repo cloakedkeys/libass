@@ -64,6 +64,8 @@ typedef struct {
     const unsigned char *unclipped; // pixels before clipping
     int clip_x, clip_y;             // position of clip relative to buffer
     bool clip_inverse;
+
+    ASS_RegionRole role;
 } ASS_ImagePriv;
 
 typedef struct {

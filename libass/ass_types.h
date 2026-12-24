@@ -261,6 +261,60 @@ typedef enum ASS_YCbCrMatrix {
     // New enum values can be added here in new ABI-compatible library releases.
 } ASS_YCbCrMatrix;
 
+/**
+ * Optional headers describing the colors of a script, mainly for HDR
+ *
+ * This is an experimental extension. The headers are independent of each other
+ * and of "YCbCr Matrix", and none of them changes what libass renders.
+ *
+ * If all are missing, nothing changes: the script is SDR, see above.
+ * API users should treat unknown values like missing ones.
+ *
+ *  - If both script and video are SDR, colors must not be converted because of
+ *    these headers, even if they differ. Otherwise, colors matching the video
+ *    could be broken by nothing but imprecise tags. The only exception are
+ *    scripts with "Color Match: Generic".
+ *  - If the transfer function is PQ or HLG and "YCbCr Matrix" is missing, that
+ *    should be treated as "None". No old VSFilter has to be emulated for these.
+ *  - Typesetting of a script for HDR uses the declared color space. If the
+ *    video uses the same, it should be displayed just like the video, including
+ *    any tone mapping. Dialogue is always SDR, see ASS_RegionRole in ass.h.
+ */
+
+// "Color Primaries" header
+typedef enum ASS_ColorPrimaries {
+    ASS_PRIMARIES_DEFAULT = 0,  // Header missing
+    ASS_PRIMARIES_UNKNOWN,      // Header could not be parsed correctly
+    ASS_PRIMARIES_BT709,        // "BT.709"
+    ASS_PRIMARIES_BT2020,       // "BT.2020"
+    ASS_PRIMARIES_DISPLAY_P3,   // "Display P3"
+    ASS_PRIMARIES_BT601_525,    // "BT.601-525"
+    ASS_PRIMARIES_BT601_625     // "BT.601-625"
+    // New enum values can be added here in new ABI-compatible library releases.
+} ASS_ColorPrimaries;
+
+// "Transfer Function" header
+typedef enum ASS_TransferFunction {
+    ASS_TRANSFER_DEFAULT = 0,   // Header missing
+    ASS_TRANSFER_UNKNOWN,       // Header could not be parsed correctly
+    ASS_TRANSFER_SDR,           // "SDR", i.e. whichever the SDR video uses
+    ASS_TRANSFER_BT1886,        // "BT.1886"
+    ASS_TRANSFER_SRGB,          // "sRGB"
+    ASS_TRANSFER_PQ,            // "PQ", 10000 cd/m^2 for the largest value
+    ASS_TRANSFER_HLG,           // "HLG"
+    ASS_TRANSFER_LINEAR         // "Linear"
+    // New enum values can be added here in new ABI-compatible library releases.
+} ASS_TransferFunction;
+
+// "Color Match" header
+typedef enum ASS_ColorMatch {
+    ASS_COLOR_MATCH_DEFAULT = 0,    // Header missing
+    ASS_COLOR_MATCH_UNKNOWN,        // Header could not be parsed correctly
+    ASS_COLOR_MATCH_VIDEO,          // "Video": made to match a specific video
+    ASS_COLOR_MATCH_GENERIC         // "Generic": independent of the video
+    // New enum values can be added here in new ABI-compatible library releases.
+} ASS_ColorMatch;
+
 /*
  * ass track represent either an external script or a matroska subtitle stream
  * (no real difference between them); it can be used in rendering after the
@@ -301,6 +355,13 @@ typedef struct ass_track {
 
     int LayoutResX;  // overrides values from ass_set_storage_size and
     int LayoutResY;  // also takes precedence over ass_set_pixel_aspect
+
+    // Optional headers describing colors, see ASS_ColorPrimaries
+    ASS_ColorPrimaries ColorPrimaries;
+    ASS_TransferFunction TransferFunction;
+    ASS_ColorMatch ColorMatch;
+    double ReferenceWhite;  // luminance of SDR white in cd/m^2, at most 10000;
+                            // 0 if the header is missing or invalid
 
     // New fields can be added here in new ABI-compatible library releases.
 } ASS_Track;

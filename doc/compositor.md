@@ -89,7 +89,7 @@ Frames
 - Colors are **premultiplied**: `result = region + background * (1 - alpha)`.
   On a GPU, this is the blend function `(ONE, ONE_MINUS_SRC_ALPHA)`.
 - Regions have to be drawn in the order of the list, as they can overlap. Currently,
-  there are at most 32, but don't rely on this.
+  there are at most 128, and usually less than 10, but don't rely on this.
 - Frames never change and are independent of everything else. They can be
   passed to another thread, and released after the library has been freed.
   Each frame returned has to be released by `ass_frame_unref()`.
@@ -120,7 +120,57 @@ Blending always uses 16 bits per component, and only the result is rounded.
 By default, colors are the ones in the file. Use `ass_compositor_set_color_func()`
 to convert them, e.g. to the color space of the video. The function gets to know
 where a color is from: those in ASS files depend on `YCbCr Matrix`, while those in
-fonts are always sRGB.
+fonts are always sRGB. It also gets the role of the region, see below.
+
+
+Dialogue and typesetting
+------------------------
+
+Each region has a `role`, and never contains anything with the other one:
+
+- `ASS_ROLE_TYPESETTING`: signs etc. which should look like a part of the video
+- `ASS_ROLE_DIALOGUE`: everything else, to be displayed like a user interface
+
+By default, events with explicit positions, clips, drawings or scrolling effects are
+typesetting. This is the same rule as for selective style overrides. If it's wrong for
+an event, its text can start with exactly `{ts}` or `{dialogue}`:
+
+```
+Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{ts}Aligned with the sign below
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
+```
+
+These are comments for all other renderers. They only change the role, but not the
+layout, style overrides or the result of `ass_render_frame()`.
+
+- The order of drawing is the same as without roles, so typesetting can be above
+  dialogue. Drawing one role completely before the other can look wrong.
+- Regions for HDR video can use a different color space for each role: the function
+  for converting colors can e.g. return PQ for typesetting, and sRGB for dialogue.
+- To limit the use of memory, files alternating between roles again and again within
+  the same area can get a last region with everything left. It's treated as if all of
+  it had the role of this region, and the order is still right.
+
+
+HDR
+---
+
+A script can describe its colors in `[Script Info]`. All of these are optional, and
+experimental extensions of this fork:
+
+| Header | Values | Field of `ASS_Track` |
+|---|---|---|
+| `Color Primaries` | `BT.709`, `BT.2020`, `Display P3`, `BT.601-525`, `BT.601-625` | `ColorPrimaries` |
+| `Transfer Function` | `SDR`, `BT.1886`, `sRGB`, `PQ`, `HLG`, `Linear` | `TransferFunction` |
+| `Reference White` | Luminance of SDR white in cd/m², up to 10000 | `ReferenceWhite` |
+| `Color Match` | `Video` or `Generic` | `ColorMatch` |
+
+libass only parses them. The application has to convert colors, see `ass_types.h`
+for how to do this without breaking scripts which match the colors of SDR video.
+
+For typesetting with PQ, use `ASS_PIXFMT_RGBA16`. Linear light with a white level of
+10000 cd/m² isn't suitable: even with 16 bits, dark colors get less precise than PQ
+with 8 bits.
 
 
 Color glyphs

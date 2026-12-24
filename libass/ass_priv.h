@@ -44,8 +44,12 @@ typedef enum {
     SINFO_SCRIPTTYPE   = 1 << 8,
     SINFO_LAYOUTRESX   = 1 << 9,
     SINFO_LAYOUTRESY   = 1 << 10,
+    SINFO_PRIMARIES    = 1 << 11,
+    SINFO_TRANSFER     = 1 << 12,
+    SINFO_COLORMATCH   = 1 << 13,
     // for legacy detection
-    GENBY_FFMPEG       = 1 << 14
+    GENBY_FFMPEG       = 1 << 14,
+    SINFO_REFWHITE     = 1 << 15
     // max 32 enumerators
 } ScriptInfo;
 
