@@ -19,6 +19,7 @@ Makefile.in
 
 # Test programs
 /test/test
+/test/color_headers
 /test/compositor
 /test/load_file
 /test/rasterizer

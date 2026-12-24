@@ -38,3 +38,23 @@ test('load_file', executable(
     dependencies: deps,
     link_with: libass_for_tools,
 ))
+
+test('color_headers', executable(
+    'test_color_headers',
+    files('color_headers.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+))
+
+if add_languages('cpp', native: false, required: false)
+    test('headers_cpp', executable(
+        'test_headers_cpp',
+        files('headers_cpp.cpp'),
+        install: false,
+        include_directories: incs,
+        dependencies: deps,
+        link_with: libass_for_tools,
+    ))
+endif

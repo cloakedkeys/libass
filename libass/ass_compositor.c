@@ -25,8 +25,16 @@
 #include "ass_parse.h"
 #include "ass_render.h"
 
-// Bounds both the number of regions in a frame and the time needed to find them
+// Bounds both the number of regions in a batch and the time needed to find them
 #define MAX_REGIONS 32
+
+// Limits for hostile files, as batches can overlap completely: the number of
+// batches and of regions in a frame, and the area of all batches in frames
+#define MAX_BATCHES 32
+#define MAX_FRAME_REGIONS 128
+#define MAX_BATCH_AREA 4
+
+#define N_ROLES 2
 
 // Images which touch are only put into separate regions if a common one would
 // have at least this many times as many pixels
@@ -68,15 +76,15 @@ typedef struct {
     ASS_Frame result;
     ASS_RefCount ref_count;
     size_t n_regions;
-    RegionPriv regions[MAX_REGIONS];
+    RegionPriv regions[];
 } FramePriv;
 
 struct ass_compositor {
     ASS_Renderer *renderer;
     ASS_PixelFormat format;
-    void (*convert)(float rgb[3], ASS_ColorSource source, void *data);
+    void (*convert)(float rgb[3], ASS_ColorSource source, ASS_RegionRole role, void *data);
     void *convert_data;
-    uint16_t (*color_table)[3]; // created when needed, NULL if outdated
+    uint16_t (*color_tables[N_ROLES])[3];   // created when needed, NULL if outdated
     uint64_t last_id;
     Bitmap strip;               // reused buffer, width in bytes
 
@@ -133,6 +141,53 @@ static inline int64_t common_area(const Rect *a, const Rect *b)
     return w > 0 && h > 0 ? (int64_t) w * h : 0;
 }
 
+/*
+ * Images with the same role. Batches are drawn one after another.
+ */
+typedef struct {
+    ASS_RegionRole role;
+    Rect rect;                  // contains all images
+    size_t n_images;
+} Batch;
+
+/**
+ * \brief Add an image to one of the batches, or as a new one.
+ * \param area total area of all batches, will be updated
+ * \return index of the batch
+ */
+static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
+                          const ASS_Image *img, int64_t *area, int64_t max_area)
+{
+    Rect rect = image_rect(img);
+    ASS_RegionRole role = ((const ASS_ImagePriv *) img)->role;
+
+    // It has to be drawn after everything it overlaps
+    size_t i = *n_batches;
+    while (i && batches[i - 1].role != role && !common_area(&batches[i - 1].rect, &rect))
+        i--;
+    bool found = i && batches[i - 1].role == role;
+    size_t pos = found ? i - 1 : *n_batches;
+
+    Rect merged = found ? rect_union(&batches[pos].rect, &rect) : rect;
+    int64_t new_area = *area + rect_area(&merged) -
+        (found ? rect_area(&batches[pos].rect) : 0);
+    if (*n_batches && (pos == MAX_BATCHES || new_area > max_area)) {
+        // Keep the order at least. Only the last batch can still grow, so
+        // together they are never larger than the limit and one more frame.
+        *area = max_area;
+        pos = *n_batches - 1;
+        merged = rect_union(&batches[pos].rect, &rect);
+    } else {
+        *area = new_area;
+    }
+
+    if (pos == *n_batches)
+        batches[(*n_batches)++] = (Batch) { .role = role };
+    batches[pos].rect = merged;
+    batches[pos].n_images++;
+    return pos;
+}
+
 /**
  * \brief Find the rectangle that grows the least when extended to cover rect.
  */
@@ -156,14 +211,14 @@ static size_t cheapest_rect(const Rect *rects, size_t n_rects, const Rect *rect)
  * The results never overlap, and together they are never larger than the frame.
  * \return new number of rectangles
  */
-static size_t add_rect(Rect *rects, size_t n_rects, Rect rect)
+static size_t add_rect(Rect *rects, size_t n_rects, size_t max_rects, Rect rect)
 {
     while (true) {
         size_t i = 0;
         while (i < n_rects && !rects_touch(&rects[i], &rect))
             i++;
         if (i == n_rects) {
-            if (n_rects < MAX_REGIONS)
+            if (n_rects < max_rects)
                 break;
             i = cheapest_rect(rects, n_rects, &rect);
         }
@@ -253,46 +308,42 @@ static bool use_split(const Split *split, const Rect *rect, size_t max_parts)
 }
 
 /**
- * \brief Find rectangles for the regions of a frame.
+ * \brief Find rectangles for the regions of a batch.
  * \param rects result, in the order of drawing
- * \param index out: index of the rectangle for each image which isn't empty
+ * \param max_rects maximum number of rectangles
+ * \param images all of them must not be empty
+ * \param index out: index of the rectangle for each image
  * \return number of rectangles
  */
-static size_t find_rects(Rect rects[MAX_REGIONS], const ASS_Image *images, uint8_t *index)
+static size_t find_rects(Rect *rects, size_t max_rects, const ASS_Image *const *images,
+                         size_t n_images, uint8_t *index)
 {
     Rect separate[MAX_REGIONS];
     size_t n_separate = 0;
-    for (const ASS_Image *img = images; img; img = img->next)
-        if (!is_empty(img))
-            n_separate = add_rect(separate, n_separate, image_rect(img));
+    for (size_t i = 0; i < n_images; i++)
+        n_separate = add_rect(separate, n_separate, max_rects, image_rect(images[i]));
 
     Split splits[MAX_REGIONS];
     for (size_t i = 0; i < n_separate; i++)
         splits[i].n_parts = 0;
-    size_t pos = 0;
-    for (const ASS_Image *img = images; img; img = img->next)
-        if (!is_empty(img))
-            index[pos++] = split_image(&splits[find_rect(separate, n_separate, img)], img);
+    for (size_t i = 0; i < n_images; i++)
+        index[i] = split_image(&splits[find_rect(separate, n_separate, images[i])], images[i]);
 
     size_t n_rects = 0, first[MAX_REGIONS];
     bool used[MAX_REGIONS];
     for (size_t i = 0; i < n_separate; i++) {
         first[i] = n_rects;
         used[i] = use_split(&splits[i], &separate[i],
-                            MAX_REGIONS - n_rects - (n_separate - i - 1));
+                            max_rects - n_rects - (n_separate - i - 1));
         size_t n_parts = used[i] ? splits[i].n_parts : 1;
         memcpy(rects + n_rects, used[i] ? splits[i].rects : &separate[i],
                n_parts * sizeof(*rects));
         n_rects += n_parts;
     }
 
-    pos = 0;
-    for (const ASS_Image *img = images; img; img = img->next) {
-        if (is_empty(img))
-            continue;
-        size_t i = find_rect(separate, n_separate, img);
-        index[pos] = first[i] + (used[i] ? index[pos] : 0);
-        pos++;
+    for (size_t i = 0; i < n_images; i++) {
+        size_t rect = find_rect(separate, n_separate, images[i]);
+        index[i] = first[rect] + (used[rect] ? index[i] : 0);
     }
     return n_rects;
 }
@@ -322,47 +373,81 @@ static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
 }
 
 /**
- * \brief Set up the regions of a frame, but not their pixels.
+ * \brief Create a frame and set up its regions, but not their pixels.
  * \param keys array for the keys of all images, will be sorted by region
  * \param sorted like keys, but for the images themselves
+ * \param grouped temporary array with an element for each image
  * \param index temporary array with an element for each image
+ * \return NULL on failure
  */
-static void init_regions(FramePriv *frame, const ASS_Image *images,
-                         ImageKey *keys, const ASS_Image **sorted, uint8_t *index)
+static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *images,
+                               ImageKey *keys, const ASS_Image **sorted,
+                               const ASS_Image **grouped, uint8_t *index)
 {
-    Rect rects[MAX_REGIONS];
-    frame->n_regions = find_rects(rects, images, index);
+    // Most frames only have a single batch
+    Batch batches[MAX_BATCHES];
+    size_t n_batches = 0, n_images = 0;
+    int64_t area = 0, max_area = MAX_BATCH_AREA *
+        (int64_t) comp->renderer->width * comp->renderer->height;
+    for (const ASS_Image *img = images; img; img = img->next)
+        if (!is_empty(img))
+            index[n_images++] = batch_image(batches, &n_batches, img, &area, max_area);
 
+    size_t pos[MAX_FRAME_REGIONS];
+    for (size_t i = 0, first = 0; i < n_batches; i++) {
+        pos[i] = first;
+        first += batches[i].n_images;
+    }
     size_t img_pos = 0;
     for (const ASS_Image *img = images; img; img = img->next)
         if (!is_empty(img))
-            frame->regions[index[img_pos++]].n_images++;
+            grouped[pos[index[img_pos++]]++] = img;
 
-    size_t n_images = 0;
-    for (size_t i = 0; i < frame->n_regions; i++) {
+    Rect rects[MAX_FRAME_REGIONS];
+    ASS_RegionRole roles[MAX_FRAME_REGIONS];
+    size_t n_regions = 0;
+    for (size_t i = 0, first = 0; i < n_batches; i++) {
+        // Leave at least one for each of the others
+        size_t max_rects = MAX_FRAME_REGIONS - n_regions - (n_batches - i - 1);
+        size_t n_rects = find_rects(rects + n_regions, FFMIN(max_rects, MAX_REGIONS),
+                                    grouped + first, batches[i].n_images, index + first);
+        for (size_t j = 0; j < batches[i].n_images; j++)
+            index[first + j] += n_regions;
+        for (size_t j = 0; j < n_rects; j++)
+            roles[n_regions + j] = batches[i].role;
+        first += batches[i].n_images;
+        n_regions += n_rects;
+    }
+
+    FramePriv *frame = calloc(1, sizeof(*frame) + n_regions * sizeof(*frame->regions));
+    if (!frame)
+        return NULL;
+    ass_refcount_init(&frame->ref_count);
+    frame->result.format = comp->format;
+    frame->n_regions = n_regions;
+    if (n_regions)
+        frame->result.regions = &frame->regions[0].result;
+
+    for (size_t i = 0; i < n_images; i++)
+        frame->regions[index[i]].n_images++;
+    for (size_t i = 0, first = 0; i < n_regions; i++) {
         RegionPriv *region = &frame->regions[i];
         region->result.w = rects[i].x1 - rects[i].x0;
         region->result.h = rects[i].y1 - rects[i].y0;
         region->result.dst_x = rects[i].x0;
         region->result.dst_y = rects[i].y0;
-        region->first_image = n_images;
-        n_images += region->n_images;
-        region->n_images = 0;
+        region->result.role = roles[i];
+        region->first_image = pos[i] = first;
+        first += region->n_images;
         if (i)
             frame->regions[i - 1].result.next = &region->result;
     }
-    if (frame->n_regions)
-        frame->result.regions = &frame->regions[0].result;
-
-    img_pos = 0;
-    for (const ASS_Image *img = images; img; img = img->next) {
-        if (is_empty(img))
-            continue;
-        RegionPriv *region = &frame->regions[index[img_pos++]];
-        size_t pos = region->first_image + region->n_images++;
-        keys[pos] = image_key(img, &region->result);
-        sorted[pos] = img;
+    for (size_t i = 0; i < n_images; i++) {
+        size_t dst = pos[index[i]]++;
+        keys[dst] = image_key(grouped[i], &frame->regions[index[i]].result);
+        sorted[dst] = grouped[i];
     }
+    return frame;
 }
 
 
@@ -397,10 +482,10 @@ static void unref_pixels(PixelBuffer *pixels)
  * \param out components in the order of the output format
  */
 static void convert_color(const ASS_Compositor *comp, float rgb[3],
-                          ASS_ColorSource source, uint16_t out[3])
+                          ASS_ColorSource source, ASS_RegionRole role, uint16_t out[3])
 {
     if (comp->convert)
-        comp->convert(rgb, source, comp->convert_data);
+        comp->convert(rgb, source, role, comp->convert_data);
 
     bool bgr = comp->format == ASS_PIXFMT_BGRA8;
     for (int i = 0; i < 3; i++) {
@@ -410,10 +495,11 @@ static void convert_color(const ASS_Compositor *comp, float rgb[3],
     }
 }
 
-static void get_color(const ASS_Compositor *comp, uint32_t color, uint16_t out[4])
+static void get_color(const ASS_Compositor *comp, uint32_t color,
+                      ASS_RegionRole role, uint16_t out[4])
 {
     float rgb[3] = { _r(color) / 255.f, _g(color) / 255.f, _b(color) / 255.f };
-    convert_color(comp, rgb, ASS_COLOR_SCRIPT, out);
+    convert_color(comp, rgb, ASS_COLOR_SCRIPT, role, out);
     out[3] = 65535;
 }
 
@@ -434,14 +520,13 @@ static inline float table_to_color(float pos)
     return pos < 0.4f ? 1.5625f * pos * pos : 1.25f * pos - 0.25f;
 }
 
-static bool init_color_table(ASS_Compositor *comp)
+static bool init_color_table(ASS_Compositor *comp, ASS_RegionRole role)
 {
-    if (comp->color_table)
+    if (comp->color_tables[role])
         return true;
     const int size = COLOR_TABLE_SIZE;
-    comp->color_table =
-        ass_realloc_array(NULL, size * size * size, sizeof(*comp->color_table));
-    if (!comp->color_table)
+    uint16_t (*table)[3] = ass_realloc_array(NULL, size * size * size, sizeof(*table));
+    if (!table)
         return false;
     for (int i = 0; i < size * size * size; i++) {
         float rgb[3] = {
@@ -449,16 +534,25 @@ static bool init_color_table(ASS_Compositor *comp)
             table_to_color(i / size % size   / (size - 1.f)),
             table_to_color(i % size          / (size - 1.f)),
         };
-        convert_color(comp, rgb, ASS_COLOR_FONT, comp->color_table[i]);
+        convert_color(comp, rgb, ASS_COLOR_FONT, role, table[i]);
     }
+    comp->color_tables[role] = table;
     return true;
+}
+
+static void free_color_tables(ASS_Compositor *comp)
+{
+    for (int i = 0; i < N_ROLES; i++) {
+        free(comp->color_tables[i]);
+        comp->color_tables[i] = NULL;
+    }
 }
 
 /**
  * \brief Look up a color using tetrahedral interpolation.
  * \param rgb components from 0 to 1
  */
-static void lookup_color(const ASS_Compositor *comp, const float rgb[3], float out[3])
+static void lookup_color(const uint16_t (*table)[3], const float rgb[3], float out[3])
 {
     static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
     int pos = 0, order[3] = { 0, 1, 2 };
@@ -480,12 +574,12 @@ static void lookup_color(const ASS_Compositor *comp, const float rgb[3], float o
     }
     float weight = 1 - frac[order[0]];
     for (int i = 0; i < 3; i++)
-        out[i] = weight * comp->color_table[pos][i];
+        out[i] = weight * table[pos][i];
     for (int i = 0; i < 3; i++) {
         pos += steps[order[i]];
         weight = frac[order[i]] - (i < 2 ? frac[order[i + 1]] : 0);
         for (int j = 0; j < 3; j++)
-            out[j] += weight * comp->color_table[pos][j];
+            out[j] += weight * table[pos][j];
     }
 }
 
@@ -493,14 +587,14 @@ static void lookup_color(const ASS_Compositor *comp, const float rgb[3], float o
  * \brief Get premultiplied 16-bit components of an inherent color.
  * \param rgb premultiplied by alpha
  */
-static inline void convert_inherent_color(const ASS_Compositor *comp, const uint8_t rgb[3],
+static inline void convert_inherent_color(const uint16_t (*table)[3], const uint8_t rgb[3],
                                           uint8_t alpha, uint16_t out[3])
 {
     // Conversion isn't linear, so it has to be done without alpha
     float color[3], res[3];
     for (int i = 0; i < 3; i++)
         color[i] = rgb[i] / (float) alpha;
-    lookup_color(comp, color, res);
+    lookup_color(table, color, res);
     for (int i = 0; i < 3; i++)
         out[i] = FFMIN(res[i] * (alpha / 255.f) + 0.5f, 257 * alpha);
 }
@@ -532,17 +626,18 @@ static inline bool has_inherent_colors(const ASS_Image *img)
 /**
  * \brief Same as MixColorsFunc, but also converts inherent colors.
  */
-static void mix_converted_colors(const ASS_Compositor *comp, uint16_t *dst,
-                                 const uint8_t *const src[N_COLOR_PLANES],
+static void mix_converted_colors(const ASS_Compositor *comp, ASS_RegionRole role,
+                                 uint16_t *dst, const uint8_t *const src[N_COLOR_PLANES],
                                  const uint16_t text_color[4], int width)
 {
+    const uint16_t (*table)[3] = (const uint16_t (*)[3]) comp->color_tables[role];
     int red = comp->format == ASS_PIXFMT_BGRA8 ? 4 : 2;
     for (int x = 0; x < width; x++, dst += 4) {
         uint32_t text = src[0][x], alpha = src[1][x];
         dst[0] = dst[1] = dst[2] = 0;
         if (alpha) {
             const uint8_t rgb[3] = { src[red][x], src[3][x], src[6 - red][x] };
-            convert_inherent_color(comp, rgb, alpha, dst);
+            convert_inherent_color(table, rgb, alpha, dst);
         }
         for (int i = 0; i < 3; i++)
             dst[i] += mul_16bit(257 * text, text_color[i]);
@@ -573,9 +668,9 @@ static void get_clip(const ASS_ImagePriv *priv, int x, int y, int width,
  * As long as the result is rounded monotonically, colors never exceed alpha.
  * \param dst position of the first of the rows
  */
-static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
-                              ptrdiff_t dst_stride, const ASS_Image *img,
-                              int first_row, int n_rows)
+static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
+                              uint16_t *dst, ptrdiff_t dst_stride,
+                              const ASS_Image *img, int first_row, int n_rows)
 {
     const BitmapEngine *engine = &comp->renderer->engine;
     const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
@@ -584,7 +679,7 @@ static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
     int clip_row;
     const Bitmap *bm = get_source(img, &offset, &clip_row);
     uint16_t text_color[4];
-    get_color(comp, img->color, text_color);
+    get_color(comp, img->color, role, text_color);
     const uint32_t opacity = 257 * (255 - _a(img->color));
 
     // Planes in the order of the output format
@@ -607,7 +702,7 @@ static void blend_color_image(const ASS_Compositor *comp, uint16_t *dst,
             if (clip)
                 get_clip(priv, x, y + clip_row, width, opacity, k);
             if (comp->convert)
-                mix_converted_colors(comp, src, planes, text_color, width);
+                mix_converted_colors(comp, role, src, planes, text_color, width);
             else
                 engine->mix_colors(src, planes, text_color, width);
             engine->blend_pixels(dst + 4 * x, src, k, width);
@@ -626,6 +721,8 @@ static bool blend_rows(ASS_Compositor *comp, const RegionPriv *region,
                        int first_row, int n_rows)
 {
     const BitmapEngine *engine = &comp->renderer->engine;
+    // Not the one of the image, as all pixels need to have the same color space
+    ASS_RegionRole role = region->result.role;
     for (size_t i = 0; i < region->n_images; i++) {
         const ASS_Image *img = images[i];
         int x = img->dst_x - region->result.dst_x;
@@ -640,14 +737,14 @@ static bool blend_rows(ASS_Compositor *comp, const RegionPriv *region,
         uint16_t *dst = buf + (top - first_row) * stride + 4 * x;
 
         if (has_inherent_colors(img)) {
-            if (comp->convert && !init_color_table(comp))
+            if (comp->convert && !init_color_table(comp, role))
                 return false;
-            blend_color_image(comp, dst, stride, img, top - y, height);
+            blend_color_image(comp, role, dst, stride, img, top - y, height);
             continue;
         }
 
         uint16_t color[4];
-        get_color(comp, img->color, color);
+        get_color(comp, img->color, role, color);
         engine->blend_mask(dst, stride, img->bitmap + (top - y) * img->stride,
                            img->stride, img->w, height, color, 255 - _a(img->color));
     }
@@ -750,7 +847,7 @@ void ass_compositor_free(ASS_Compositor *comp)
     if (!comp)
         return;
     forget_frame(comp);
-    free(comp->color_table);
+    free_color_tables(comp);
     ass_free_bitmap(&comp->strip);
     free(comp);
 }
@@ -758,13 +855,13 @@ void ass_compositor_free(ASS_Compositor *comp)
 void ass_compositor_set_color_func(ASS_Compositor *comp,
                                    void (*convert)(float rgb[3],
                                                    ASS_ColorSource source,
+                                                   ASS_RegionRole role,
                                                    void *data),
                                    void *data)
 {
     comp->convert = convert;
     comp->convert_data = data;
-    free(comp->color_table);
-    comp->color_table = NULL;
+    free_color_tables(comp);
     forget_frame(comp);
 }
 
@@ -775,17 +872,18 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
  *             Reusing each only once ensures that none gets lost unnoticed.
  */
 static const RegionPriv *find_unchanged(const ASS_Compositor *comp, const RegionPriv *region,
-                                        const ImageKey *keys, bool used[MAX_REGIONS])
+                                        const ImageKey *keys, bool used[MAX_FRAME_REGIONS])
 {
     if (!comp->frame)
         return NULL;
 
     const ASS_Region *cur = &region->result;
-    size_t found = MAX_REGIONS;
+    size_t found = MAX_FRAME_REGIONS;
     for (size_t i = 0; i < comp->frame->n_regions; i++) {
         const RegionPriv *old = &comp->frame->regions[i];
         if (used[i] || old->n_images != region->n_images ||
                 old->result.w != cur->w || old->result.h != cur->h ||
+                old->result.role != cur->role ||
                 memcmp(comp->keys + old->first_image, keys,
                        region->n_images * sizeof(*keys)))
             continue;
@@ -794,7 +892,7 @@ static const RegionPriv *find_unchanged(const ASS_Compositor *comp, const Region
         if (old->result.dst_x == cur->dst_x && old->result.dst_y == cur->dst_y)
             break;
     }
-    if (found == MAX_REGIONS)
+    if (found == MAX_FRAME_REGIONS)
         return NULL;
     used[found] = true;
     return &comp->frame->regions[found];
@@ -807,7 +905,7 @@ static const RegionPriv *find_unchanged(const ASS_Compositor *comp, const Region
 static bool fill_regions(ASS_Compositor *comp, FramePriv *frame,
                          const ImageKey *keys, const ASS_Image **images, int *change)
 {
-    bool used[MAX_REGIONS] = {0};
+    bool used[MAX_FRAME_REGIONS] = {0};
     *change = comp->frame && comp->frame->n_regions == frame->n_regions ? 0 : 2;
     for (size_t i = 0; i < frame->n_regions; i++) {
         RegionPriv *region = &frame->regions[i];
@@ -857,21 +955,19 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
         n_images++;
     ImageKey *keys = ass_realloc_array(NULL, n_images, sizeof(*keys));
     const ASS_Image **sorted = ass_realloc_array(NULL, n_images, sizeof(*sorted));
+    const ASS_Image **grouped = ass_realloc_array(NULL, n_images, sizeof(*grouped));
     uint8_t *index = ass_realloc_array(NULL, n_images, sizeof(*index));
-    FramePriv *frame = calloc(1, sizeof(*frame));
-    if (!keys || !sorted || !index || !frame) {
-        free(frame);
+    FramePriv *frame = NULL;
+    if (keys && sorted && grouped && index)
+        frame = create_frame(comp, images, keys, sorted, grouped, index);
+    if (!frame)
         goto fail;
-    }
-
-    ass_refcount_init(&frame->ref_count);
-    frame->result.format = comp->format;
-    init_regions(frame, images, keys, sorted, index);
     if (!fill_regions(comp, frame, keys, sorted, &change)) {
         ass_frame_unref(&frame->result);
         goto fail;
     }
     free(sorted);
+    free(grouped);
     free(index);
 
     forget_frame(comp);
@@ -889,6 +985,7 @@ fail:
     ass_msg(renderer->library, MSGL_ERR, "Failed to allocate frame");
     free(keys);
     free(sorted);
+    free(grouped);
     free(index);
     if (detect_change)
         *detect_change = 2;

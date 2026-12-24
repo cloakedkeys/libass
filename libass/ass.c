@@ -349,6 +349,78 @@ static char parse_bool(char *str)
     return !ass_strncasecmp(str, "yes", 3) || strtol(str, NULL, 10) > 0;
 }
 
+typedef struct {
+    const char *name;
+    int value;
+} HeaderValue;
+
+/**
+ * \brief Parse a header with a fixed set of values, ignoring case.
+ * \param values possible values, terminated by one without name
+ * \return 0 if empty, 1 if unknown, like for all enums used for headers
+ */
+static int parse_enum_header(char *str, const HeaderValue *values)
+{
+    skip_spaces(&str);
+    char *end = str + strlen(str);
+    rskip_spaces(&end, str);
+    size_t len = end - str;
+    if (!len)
+        return 0;
+    for (; values->name; values++)
+        if (strlen(values->name) == len && !ass_strncasecmp(str, values->name, len))
+            return values->value;
+    return 1;
+}
+
+static ASS_ColorPrimaries parse_color_primaries(char *str)
+{
+    static const HeaderValue values[] = {
+        { "BT.709",     ASS_PRIMARIES_BT709 },
+        { "BT.2020",    ASS_PRIMARIES_BT2020 },
+        { "Display P3", ASS_PRIMARIES_DISPLAY_P3 },
+        { "BT.601-525", ASS_PRIMARIES_BT601_525 },
+        { "BT.601-625", ASS_PRIMARIES_BT601_625 },
+        { NULL, 0 }
+    };
+    return parse_enum_header(str, values);
+}
+
+static ASS_TransferFunction parse_transfer_function(char *str)
+{
+    static const HeaderValue values[] = {
+        { "SDR",     ASS_TRANSFER_SDR },
+        { "BT.1886", ASS_TRANSFER_BT1886 },
+        { "sRGB",    ASS_TRANSFER_SRGB },
+        { "PQ",      ASS_TRANSFER_PQ },
+        { "HLG",     ASS_TRANSFER_HLG },
+        { "Linear",  ASS_TRANSFER_LINEAR },
+        { NULL, 0 }
+    };
+    return parse_enum_header(str, values);
+}
+
+static ASS_ColorMatch parse_color_match(char *str)
+{
+    static const HeaderValue values[] = {
+        { "Video",   ASS_COLOR_MATCH_VIDEO },
+        { "Generic", ASS_COLOR_MATCH_GENERIC },
+        { NULL, 0 }
+    };
+    return parse_enum_header(str, values);
+}
+
+static double parse_reference_white(char *str)
+{
+    skip_spaces(&str);
+    char *end;
+    double val = ass_strtod(str, &end);
+    bool valid = end != str;
+    skip_spaces(&end);
+    // Written such that NaN is invalid
+    return valid && !*end && val > 0 && val <= 10000 ? val : 0;
+}
+
 static int parse_ycbcr_matrix(char *str)
 {
     skip_spaces(&str);
@@ -581,6 +653,14 @@ void ass_process_force_style(ASS_Track *track)
             track->Kerning = parse_bool(token);
         else if (!ass_strcasecmp(*fs, "YCbCr Matrix"))
             track->YCbCrMatrix = parse_ycbcr_matrix(token);
+        else if (!ass_strcasecmp(*fs, "Color Primaries"))
+            track->ColorPrimaries = parse_color_primaries(token);
+        else if (!ass_strcasecmp(*fs, "Transfer Function"))
+            track->TransferFunction = parse_transfer_function(token);
+        else if (!ass_strcasecmp(*fs, "Color Match"))
+            track->ColorMatch = parse_color_match(token);
+        else if (!ass_strcasecmp(*fs, "Reference White"))
+            track->ReferenceWhite = parse_reference_white(token);
 
         dt = strrchr(*fs, '.');
         if (dt) {
@@ -908,6 +988,18 @@ static int process_info_line(ASS_Track *track, char *str)
     } else if (!strncmp(str, "YCbCr Matrix:", 13)) {
         check_duplicate_info_line(track, SINFO_COLOURMATRIX, "YCbCr Matrix");
         track->YCbCrMatrix = parse_ycbcr_matrix(str + 13);
+    } else if (!strncmp(str, "Color Primaries:", 16)) {
+        check_duplicate_info_line(track, SINFO_PRIMARIES, "Color Primaries");
+        track->ColorPrimaries = parse_color_primaries(str + 16);
+    } else if (!strncmp(str, "Transfer Function:", 18)) {
+        check_duplicate_info_line(track, SINFO_TRANSFER, "Transfer Function");
+        track->TransferFunction = parse_transfer_function(str + 18);
+    } else if (!strncmp(str, "Color Match:", 12)) {
+        check_duplicate_info_line(track, SINFO_COLORMATCH, "Color Match");
+        track->ColorMatch = parse_color_match(str + 12);
+    } else if (!strncmp(str, "Reference White:", 16)) {
+        check_duplicate_info_line(track, SINFO_REFWHITE, "Reference White");
+        track->ReferenceWhite = parse_reference_white(str + 16);
     } else if (!strncmp(str, "Language:", 9)) {
         check_duplicate_info_line(track, SINFO_LANGUAGE, "Language");
         char *p = str + 9;

@@ -117,6 +117,28 @@ typedef enum {
 } ASS_ColorSource;
 
 /*
+ * What a part of a frame is used for. Can be set for each event by starting its
+ * text with exactly "{dialogue}" or "{ts}", which are comments for all other
+ * renderers. This has no other effects, in particular not on the layout or on
+ * selective style overrides. Otherwise, events with explicit positions, clips,
+ * drawings or scrolling effects are typesetting, and all others are dialogue.
+ */
+typedef enum {
+    /**
+     * Text which isn't part of the picture. For HDR video, it should be treated
+     * like a user interface, i.e. as SDR with constant brightness.
+     */
+    ASS_ROLE_DIALOGUE = 0,
+
+    /**
+     * Signs and the like, which should look as if they were part of the video.
+     */
+    ASS_ROLE_TYPESETTING,
+
+    // New enum values can be added here in new ABI-compatible library releases.
+} ASS_RegionRole;
+
+/*
  * Part of a frame produced by ASS_Compositor.
  *
  * Colors are premultiplied, i.e. never larger than alpha. Alpha is 0 for
@@ -138,6 +160,11 @@ typedef struct ass_region {
                                     // Never 0.
 
     const struct ass_region *next;  // Next region, or NULL
+
+    ASS_RegionRole role;            // Same for everything in this region. Only
+                                    // frames with an absurd number of layers
+                                    // alternating between roles are an exception:
+                                    // the last region then contains the rest.
 
     // New fields can be added here in new ABI-compatible library releases.
 } ASS_Region;
@@ -744,6 +771,10 @@ void ass_compositor_free(ASS_Compositor *comp);
  * ASS_PIXFMT_RGBA16 in this case, as 8 bits are not enough for linear values.
  * By default colors are left unchanged, which is what ASS files expect.
  *
+ * The function also gets the role of the region the color is used in, and can
+ * return values in a different color space for each role. For example, emoji in
+ * typesetting for HDR video can be converted to PQ, but not those in dialogue.
+ *
  * If the function starts to give different results, e.g. because the video
  * color space has changed, ass_compositor_set_color_func() must be called again.
  * \param comp compositor
@@ -753,6 +784,7 @@ void ass_compositor_free(ASS_Compositor *comp);
 void ass_compositor_set_color_func(ASS_Compositor *comp,
                                    void (*convert)(float rgb[3],
                                                    ASS_ColorSource source,
+                                                   ASS_RegionRole role,
                                                    void *data),
                                    void *data);
 

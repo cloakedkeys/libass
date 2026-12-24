@@ -2972,6 +2972,20 @@ static void add_background(RenderContext *state, EventImages *event_images)
 }
 
 /**
+ * \brief Find out what an event is used for.
+ * Deliberately doesn't affect state->explicit, which changes the layout.
+ */
+static ASS_RegionRole get_role(const RenderContext *state)
+{
+    const char *text = state->event->Text;
+    if (!strncmp(text, "{dialogue}", 10))
+        return ASS_ROLE_DIALOGUE;
+    if (!strncmp(text, "{ts}", 4))
+        return ASS_ROLE_TYPESETTING;
+    return state->explicit ? ASS_ROLE_TYPESETTING : ASS_ROLE_DIALOGUE;
+}
+
+/**
  * \brief Main ass rendering function, glues everything together
  * \param event event to render
  * \param event_images struct containing resulting images, will also be initialized
@@ -3190,6 +3204,10 @@ ass_render_event(RenderContext *state, ASS_Event *event,
 
     if (state->border_style == 4)
         add_background(state, event_images);
+
+    ASS_RegionRole role = get_role(state);
+    for (ASS_Image *img = event_images->imgs; img; img = img->next)
+        ((ASS_ImagePriv *) img)->role = role;
 
     ass_shaper_cleanup(state->shaper, text_info);
     free_render_context(state);

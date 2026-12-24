@@ -23,6 +23,15 @@ test_load_file_SOURCES = test/load_file.c
 test_load_file_LDADD = libass/libass.la
 test_load_file_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/color_headers
+TESTS += test/color_headers$(EXEEXT)
+test_color_headers_SOURCES = test/color_headers.c
+test_color_headers_LDADD = libass/libass.la
+test_color_headers_LDFLAGS = $(AM_LDFLAGS) -static
+
+# Only built with Meson
+EXTRA_DIST += test/headers_cpp.cpp
+
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile
 endif
