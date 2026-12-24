@@ -137,6 +137,10 @@ Color glyphs are disabled by default, as VSFilter doesn't support them. If
   Attached fonts are preferred.
 - Borders, shadows, blur, clips, fades, karaoke and transforms work as usual.
   `\1c` only affects parts of glyphs which use the color of the text.
+- If `COLR` version 1 uses the color of the text in a blend mode like multiply, the
+  glyph is rendered again for each color. This is done in sRGB, before the function
+  set by `ass_compositor_set_color_func()` is called. While `\kf` changes the color
+  of such a glyph, blending uses the one at its center. Emoji fonts don't do this.
 - `ass_render_frame()` never returns inherent colors. It uses the shapes of these
   glyphs with the color of the text.
 

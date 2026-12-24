@@ -57,6 +57,7 @@ typedef struct {
 typedef struct {
     bool present;
     bool is_border;
+    bool needs_text_color;      // see ass_colr_get_bounds
     // Positions and sizes of the source are relative to the em size,
     // as the actual size in pixels is only chosen when drawing
     double map[2][3];           // from source to coordinates of the outline

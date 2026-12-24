@@ -659,6 +659,7 @@ static bool quantize_transform(double m[3][3], ASS_Vector *pos,
     key->matrix_y.x = qm[1][0];  key->matrix_y.y = qm[1][1];
     key->matrix_z.x = qm[2][0];  key->matrix_z.y = qm[2][1];
     key->clip_min = key->clip_max = (ASS_Vector) {0};
+    key->text_color = 0;
     return true;
 }
 
@@ -1474,6 +1475,17 @@ static void calc_transform_matrix(RenderContext *state,
 }
 
 /**
+ * \brief Get the color of the text for a glyph which needs it for rendering.
+ * If \kf splits it, only one color can be used: the one at its center.
+ */
+static uint32_t current_text_color(const GlyphInfo *info)
+{
+    int pos = info->effect_type == EF_KARAOKE_KF ? info->advance.x / 2 : 0;
+    bool is_sung = info->effect_type == EF_NONE || info->effect_timing > pos;
+    return info->c[is_sung ? 0 : 1] & ~UINT32_C(0xFF);
+}
+
+/**
  * \brief Get bitmaps for a glyph
  * \param info glyph info
  * Tries to get glyph bitmaps from bitmap cache.
@@ -1486,7 +1498,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
                  int32_t *leftmost_x,
                  ASS_Vector *pos, ASS_Vector *pos_o,
                  ASS_DVector *offset, bool first, int flags,
-                 const FilterDesc *filter)
+                 const FilterDesc *filter, uint32_t text_color)
 {
     ASS_Renderer *render_priv = state->renderer;
 
@@ -1522,6 +1534,8 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
     if (!quantize_transform(m, pos, offset, first, &key))
         return;
     clip_color_glyph(render_priv, &key, *pos, filter);
+    if (info->outline->color.needs_text_color)
+        key.text_color = text_color;
 
     info->bm = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
     if (!info->bm || !info->bm->buffer)
@@ -1675,7 +1689,8 @@ size_t ass_bitmap_construct(void *key, void *value, void *priv)
             k->clip_min.x, k->clip_min.y, k->clip_max.x, k->clip_max.y
         };
         bool has_clip = clip.x_min < clip.x_max;
-        if (!ass_color_glyph_to_bitmap(state, bm, k->outline, m, has_clip ? &clip : NULL))
+        if (!ass_color_glyph_to_bitmap(state, bm, k->outline, m, has_clip ? &clip : NULL,
+                                       k->text_color))
             memset(bm, 0, sizeof(*bm));
         return sizeof(BitmapHashKey) + sizeof(Bitmap) + bitmap_size(bm) +
             sizeof(OutlineHashValue);
@@ -2612,6 +2627,8 @@ static void render_and_combine_glyphs(RenderContext *state,
         if (info->skip)
             continue;
 
+        // Karaoke is only set up for the first glyph of a cluster
+        uint32_t text_color = current_text_color(info);
         for (; info; info = info->next) {
             int flags = 0;
             if (info->border_style == 3)
@@ -2691,7 +2708,7 @@ static void render_and_combine_glyphs(RenderContext *state,
             info->pos.y = double_to_d6(device_y) + info->pos.y;
             get_bitmap_glyph(state, info, &current_info->leftmost_x, &pos, &pos_o,
                              &offset, !current_info->bitmap_count, flags,
-                             &current_info->filter);
+                             &current_info->filter, text_color);
 
             if (!info->bm && !info->bm_o)
                 continue;

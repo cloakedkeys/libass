@@ -19,6 +19,8 @@ In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
   U+1F601  translucent radial gradient
   U+1F602  linear gradient, rotated and without clip box
   U+2764   text color multiplied with a gradient
+  U+1F534  red disc, multiplied with a bar using the text color
+  U+1F535  same, but using screen
   U+1F44D  text color outside of a group using source in
   U+2B50   no colors either, same as A
   1        same as A, turns into U+2764 if followed by U+20E3
@@ -248,6 +250,7 @@ def build_colr():
         "face": polygon(circle(500, 320, 480)), "bubble": polygon(circle(500, 320, 480)),
         "star": polygon(star_points()), "heart": polygon(circle(500, 320, 480)),
         "thumb": polygon(circle(500, 320, 480)),
+        "multiply": polygon(circle(500, 320, 480)), "screen": polygon(circle(500, 320, 480)),
         "disc": polygon(circle(500, 320, 480)),
         "eyes": polygon(circle(330, 450, 90), circle(670, 450, 90),
                         [(250, 200), (750, 200), (750, 100), (250, 100)]),
@@ -283,11 +286,14 @@ def build_colr():
         "thumb": {"Format": ot.PaintFormat.PaintColrLayers, "Layers": [
             group("src_in", shape("disc", fill), shape("bar", solid(0, 0.8))),
             shape("eyes", solid(text, 0.5))]},
+        "multiply": group("multiply", shape("bar", solid(text)), shape("disc", solid(2))),
+        "screen": group("screen", shape("bar", solid(text)), shape("disc", solid(2))),
     }
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(list(glyphs))
     builder.setupCharacterMap({0x20: "space", 0x41: "A", 0x1F600: "face", 0x1F601: "bubble",
                                0x1F602: "star", 0x2764: "heart", 0x1F44D: "thumb",
+                               0x1F534: "multiply", 0x1F535: "screen",
                                0x2B50: "A", 0x31: "A", 0x20E3: "skintone",
                                0x1F3FD: "skintone"})
     builder.setupGlyf(glyphs)
