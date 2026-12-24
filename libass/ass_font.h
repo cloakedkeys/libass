@@ -23,6 +23,13 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
+#if FREETYPE_MAJOR == 2 && FREETYPE_MINOR < 5
+// Color bitmaps aren't supported, so no font has any
+#define FT_HAS_COLOR(face) 0
+#define FT_LOAD_COLOR 0
+#define FT_PIXEL_MODE_BGRA FT_PIXEL_MODE_MAX
+#endif
+
 typedef struct ass_font ASS_Font;
 
 #include "ass.h"

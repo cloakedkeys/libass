@@ -19,11 +19,13 @@
 #include "config.h"
 #include "ass_compat.h"
 
-#include <immintrin.h>
-#include <string.h>
-
 #include "ass_bitmap_engine.h"
 #include "ass_utils.h"
+
+#if HAVE_COLOR_AVX2
+
+#include <immintrin.h>
+#include <string.h>
 
 /*
  * AVX2 is enabled for each function instead of the whole file, so it can't be
@@ -446,3 +448,5 @@ AVX2 void ass_round_to_8bit_avx2(uint8_t *restrict dst, const uint16_t *restrict
     }
     ass_round_to_8bit_c(dst + i, src + i, n - i);
 }
+
+#endif

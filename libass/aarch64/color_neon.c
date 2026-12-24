@@ -19,11 +19,13 @@
 #include "config.h"
 #include "ass_compat.h"
 
-#include <arm_neon.h>
-#include <string.h>
-
 #include "ass_bitmap_engine.h"
 #include "ass_utils.h"
+
+#if HAVE_COLOR_NEON
+
+#include <arm_neon.h>
+#include <string.h>
 
 SampleColorFunc    ass_sample_color_neon;
 SampleBorderFunc   ass_sample_border_neon;
@@ -321,3 +323,5 @@ void ass_round_to_8bit_neon(uint8_t *restrict dst, const uint16_t *restrict src,
                                       round_to_8bit(vld1q_u16(src + i + 8))));
     ass_round_to_8bit_c(dst + i, src + i, n - i);
 }
+
+#endif
