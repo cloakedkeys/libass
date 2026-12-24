@@ -49,7 +49,8 @@ typedef struct {
 
 typedef struct {
     int w, h;
-    float *dist;                // negative inside, NULL if invalid
+    int frac_bits;              // precision of distances
+    int16_t *dist;              // negative inside, NULL if invalid
 } DistanceField;
 
 // How to draw a ColorSource

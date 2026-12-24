@@ -60,6 +60,13 @@ bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32
 bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src);
 void ass_free_bitmap(Bitmap *bm);
 
+/**
+ * \brief Reduce the area of a bitmap to what is needed. This keeps at least
+ * one pixel, as positions of other glyphs depend on whether a bitmap exists.
+ * \param rect not empty
+ */
+void ass_clip_bitmap_rect(ASS_Rect *rect, const ASS_Rect *clip);
+
 // adds empty planes to an existing bitmap
 bool ass_alloc_color_planes(const BitmapEngine *engine, Bitmap *bm);
 void ass_free_color_planes(Bitmap *bm);

@@ -44,3 +44,6 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(330,190)\iclip(370,200,5
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(10,250)}{\kf70}A😀B{\kf50}😂A
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(330,250)\fad(1000,0)\bord2}A😂😁
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(500,250)\fnTest CBDT\fs40\frz-90}A😂B
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\fnTest CBDT\pos(-1100,-60)\fs520\xshad1000\bord8}😀
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(330,250)\fs420\bord6\frx55\fry-30}😂👍
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an5\pos(600,330)\fs700\1a&H60&\bord12\blur3\frz20}😁

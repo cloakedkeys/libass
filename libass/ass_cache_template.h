@@ -70,6 +70,9 @@ START(bitmap, bitmap_hash_key)
     VECTOR(matrix_x)
     VECTOR(matrix_y)
     VECTOR(matrix_z)
+    // part of the bitmap that is needed, all of it if empty
+    VECTOR(clip_min)
+    VECTOR(clip_max)
 END(BitmapHashKey)
 
 // font is refed when inserted and unrefed when dropped
@@ -143,6 +146,9 @@ START(filter, filter_desc)
     GENERIC(int, blur_x)
     GENERIC(int, blur_y)
     VECTOR(shadow)
+    // like for bitmaps
+    VECTOR(clip_min)
+    VECTOR(clip_max)
 END(FilterDesc)
 
 // describes glyph bitmap reference

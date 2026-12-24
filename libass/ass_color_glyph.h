@@ -42,9 +42,11 @@ void ass_color_glyph_init_border(const BorderHashKey *key, double stroker_precis
 /**
  * \brief Draw a color glyph or its border, including decorations.
  * \param m transforms outline coordinates to 26.6 screen coordinates
+ * \param clip only draw this part, NULL for everything
  */
 bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
-                               OutlineHashValue *outline, const double m[3][3]);
+                               OutlineHashValue *outline, const double m[3][3],
+                               const ASS_Rect *clip);
 
 /**
  * \brief Combine the color planes of several bitmaps. Later ones are on top.

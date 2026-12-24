@@ -20,6 +20,7 @@
 #include "ass_compat.h"
 
 #include <assert.h>
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include <stdbool.h>
@@ -657,6 +658,7 @@ static bool quantize_transform(double m[3][3], ASS_Vector *pos,
     key->matrix_x.x = qm[0][0];  key->matrix_x.y = qm[0][1];
     key->matrix_y.x = qm[1][0];  key->matrix_y.y = qm[1][1];
     key->matrix_z.x = qm[2][0];  key->matrix_z.y = qm[2][1];
+    key->clip_min = key->clip_max = (ASS_Vector) {0};
     return true;
 }
 
@@ -696,6 +698,72 @@ static void restore_transform(double m[3][3], const BitmapHashKey *key)
 
     for (int i = 0; i < 3; i++)
         m[i][2] -= m[i][0] * x0 + m[i][1] * y0;
+}
+
+static double restore_blur(int qblur)
+{
+    const double scale = 64 * BLUR_PRECISION / POSITION_PRECISION;
+    double sigma = expm1(BLUR_PRECISION * qblur) / scale;
+    return sigma * sigma;
+}
+
+/**
+ * \brief Get which part of a bitmap can affect the frame.
+ * \param pos position of the bitmap within the frame
+ * \param filter applied later, needs more than just the visible part
+ */
+static void get_visible_part(const ASS_Renderer *render_priv, ASS_Vector pos,
+                             const FilterDesc *filter, ASS_Vector *min, ASS_Vector *max)
+{
+    // Gaussian blur is negligible beyond 4 standard deviations. Each step of
+    // \be can move edges by one pixel. The rest is for subpixel shifts.
+    int margin_x = ceil(4 * sqrt(restore_blur(filter->blur_x))) + filter->be + 2;
+    int margin_y = ceil(4 * sqrt(restore_blur(filter->blur_y))) + filter->be + 2;
+    // What is at (x, y) also appears at (x, y) + shadow
+    int shadow_x = filter->shadow.x >> 6, shadow_y = filter->shadow.y >> 6;
+    int x_min = -margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
+    int y_min = -margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
+    int x_max = render_priv->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
+    int y_max = render_priv->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
+
+    // Use steps such that moving glyphs aren't drawn again for each frame
+    const int mask = 255;
+    *min = (ASS_Vector) { x_min & ~mask, y_min & ~mask };
+    *max = (ASS_Vector) { (x_max + mask) & ~mask, (y_max + mask) & ~mask };
+}
+
+static inline bool is_larger_than_frame(const ASS_Renderer *render_priv, double w, double h)
+{
+    return w * h > (double) render_priv->width * render_priv->height;
+}
+
+/**
+ * \brief Restrict drawing of a color glyph to what can be visible if it's
+ * larger than the frame, as unlike rasterizing outlines this is slow.
+ * This happens in particular if it gets close to the camera.
+ */
+static void clip_color_glyph(const ASS_Renderer *render_priv, BitmapHashKey *key,
+                             ASS_Vector pos, const FilterDesc *filter)
+{
+    if (!key->outline->color.present)
+        return;
+
+    double m[3][3];
+    restore_transform(m, key);
+    const ASS_Rect *cbox = &key->outline->cbox;
+    double min[2] = { DBL_MAX, DBL_MAX }, max[2] = { -DBL_MAX, -DBL_MAX };
+    for (int i = 0; i < 4; i++) {
+        double x = i & 1 ? cbox->x_max : cbox->x_min, y = i >> 1 ? cbox->y_max : cbox->y_min;
+        // Same as in ass_outline_transform_3d
+        double z = 1 / FFMAX(m[2][0] * x + m[2][1] * y + m[2][2], 0.1);
+        for (int j = 0; j < 2; j++) {
+            double val = (m[j][0] * x + m[j][1] * y + m[j][2]) * z / 64;
+            min[j] = FFMIN(min[j], val);
+            max[j] = FFMAX(max[j], val);
+        }
+    }
+    if (is_larger_than_frame(render_priv, max[0] - min[0], max[1] - min[1]))
+        get_visible_part(render_priv, pos, filter, &key->clip_min, &key->clip_max);
 }
 
 // Calculate bitmap memory footprint
@@ -1417,7 +1485,8 @@ static void
 get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
                  int32_t *leftmost_x,
                  ASS_Vector *pos, ASS_Vector *pos_o,
-                 ASS_DVector *offset, bool first, int flags)
+                 ASS_DVector *offset, bool first, int flags,
+                 const FilterDesc *filter)
 {
     ASS_Renderer *render_priv = state->renderer;
 
@@ -1452,6 +1521,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
     key.outline = info->outline;
     if (!quantize_transform(m, pos, offset, first, &key))
         return;
+    clip_color_glyph(render_priv, &key, *pos, filter);
 
     info->bm = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
     if (!info->bm || !info->bm->buffer)
@@ -1576,6 +1646,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
     if (!key.outline || !key.outline->valid ||
             !quantize_transform(m, pos_o, offset, false, &key))
         return;
+    clip_color_glyph(render_priv, &key, *pos_o, filter);
 
     info->bm_o = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
     if (!info->bm_o || !info->bm_o->buffer) {
@@ -1600,7 +1671,11 @@ size_t ass_bitmap_construct(void *key, void *value, void *priv)
     restore_transform(m, k);
 
     if (k->outline->color.present) {
-        if (!ass_color_glyph_to_bitmap(state, bm, k->outline, m))
+        ASS_Rect clip = {
+            k->clip_min.x, k->clip_min.y, k->clip_max.x, k->clip_max.y
+        };
+        bool has_clip = clip.x_min < clip.x_max;
+        if (!ass_color_glyph_to_bitmap(state, bm, k->outline, m, has_clip ? &clip : NULL))
             memset(bm, 0, sizeof(*bm));
         return sizeof(BitmapHashKey) + sizeof(Bitmap) + bitmap_size(bm) +
             sizeof(OutlineHashValue);
@@ -2487,11 +2562,34 @@ static int quantize_blur(double radius, int32_t *shadow_mask)
     return ass_lrint(log1p(radius) / BLUR_PRECISION);
 }
 
-static double restore_blur(int qblur)
+static inline void rectangle_combine(ASS_Rect *rect, const Bitmap *bm, ASS_Vector pos)
 {
-    const double scale = 64 * BLUR_PRECISION / POSITION_PRECISION;
-    double sigma = expm1(BLUR_PRECISION * qblur) / scale;
-    return sigma * sigma;
+    pos.x += bm->left;
+    pos.y += bm->top;
+    rectangle_update(rect, pos.x, pos.y, pos.x + bm->w, pos.y + bm->h);
+}
+
+/**
+ * \brief Like clip_color_glyph, but for a whole run. It can also contain
+ * text, which isn't clipped before.
+ */
+static void clip_color_run(const ASS_Renderer *render_priv, CompositeHashKey *key, ASS_Vector pos)
+{
+    bool has_color = false;
+    ASS_Rect rect;
+    rectangle_reset(&rect);
+    for (size_t i = 0; i < key->bitmap_count; i++) {
+        const BitmapRef *ref = &key->bitmaps[i];
+        has_color |= ref->bm && ref->bm->color;
+        if (ref->bm)
+            rectangle_combine(&rect, ref->bm, ref->pos);
+        if (ref->bm_o)
+            rectangle_combine(&rect, ref->bm_o, ref->pos_o);
+    }
+    if (has_color && is_larger_than_frame(render_priv, (double) rect.x_max - rect.x_min,
+                                          (double) rect.y_max - rect.y_min))
+        get_visible_part(render_priv, pos, &key->filter,
+                         &key->filter.clip_min, &key->filter.clip_max);
 }
 
 // Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
@@ -2559,6 +2657,7 @@ static void render_and_combine_glyphs(RenderContext *state,
 
                 FilterDesc *filter = &current_info->filter;
                 filter->flags = flags;
+                filter->clip_min = filter->clip_max = (ASS_Vector) {0};
                 filter->be = info->be;
 
                 int32_t shadow_mask_x, shadow_mask_y;
@@ -2591,7 +2690,8 @@ static void render_and_combine_glyphs(RenderContext *state,
             info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * render_priv->par_scale_x);
             info->pos.y = double_to_d6(device_y) + info->pos.y;
             get_bitmap_glyph(state, info, &current_info->leftmost_x, &pos, &pos_o,
-                             &offset, !current_info->bitmap_count, flags);
+                             &offset, !current_info->bitmap_count, flags,
+                             &current_info->filter);
 
             if (!info->bm && !info->bm_o)
                 continue;
@@ -2635,6 +2735,8 @@ static void render_and_combine_glyphs(RenderContext *state,
             key.bitmaps[j].pos_o.y -= info->y;
         }
 
+        clip_color_run(render_priv, &key, (ASS_Vector) { info->x, info->y });
+
         CompositeHashValue *val = ass_cache_get(render_priv->cache.composite_cache, &key, state);
         if (!val)
             continue;
@@ -2650,13 +2752,6 @@ static void render_and_combine_glyphs(RenderContext *state,
     }
 
     text_info->n_bitmaps = nb_bitmaps;
-}
-
-static inline void rectangle_combine(ASS_Rect *rect, const Bitmap *bm, ASS_Vector pos)
-{
-    pos.x += bm->left;
-    pos.y += bm->top;
-    rectangle_update(rect, pos.x, pos.y, pos.x + bm->w, pos.y + bm->h);
 }
 
 /*
@@ -2687,6 +2782,21 @@ int ass_be_padding(int be)
 }
 
 
+/**
+ * \brief Add as much of a bitmap as is within the other one.
+ */
+static void add_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src, ASS_Vector pos)
+{
+    int x = pos.x + src->left - dst->left;
+    int y = pos.y + src->top  - dst->top;
+    int x0 = FFMAX(-x, 0), x1 = FFMIN(dst->w - x, src->w);
+    int y0 = FFMAX(-y, 0), y1 = FFMIN(dst->h - y, src->h);
+    if (x0 < x1 && y0 < y1)
+        engine->add_bitmaps(dst->buffer + (y + y0) * dst->stride + x + x0, dst->stride,
+                            src->buffer + y0 * src->stride + x0, src->stride,
+                            x1 - x0, y1 - y0);
+}
+
 size_t ass_composite_construct(void *key, void *value, void *priv)
 {
     RenderContext *state = priv;
@@ -2715,6 +2825,17 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         }
     }
 
+    ASS_Rect clip = {
+        k->filter.clip_min.x, k->filter.clip_min.y,
+        k->filter.clip_max.x, k->filter.clip_max.y
+    };
+    if (clip.x_min < clip.x_max) {
+        if (n_bm)
+            ass_clip_bitmap_rect(&rect, &clip);
+        if (n_bm_o)
+            ass_clip_bitmap_rect(&rect_o, &clip);
+    }
+
     int bord = ass_be_padding(k->filter.be);
     if (!bord && n_bm == 1) {
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
@@ -2730,17 +2851,9 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         dst->left = rect.x_min - bord;
         dst->top  = rect.y_min - bord;
         for (int i = 0; i < k->bitmap_count; i++) {
-            Bitmap *src = k->bitmaps[i].bm;
-            if (!src)
-                continue;
-            int x = k->bitmaps[i].pos.x + src->left - dst->left;
-            int y = k->bitmaps[i].pos.y + src->top  - dst->top;
-            assert(x >= 0 && x + src->w <= dst->w);
-            assert(y >= 0 && y + src->h <= dst->h);
-            unsigned char *buf = dst->buffer + y * dst->stride + x;
-            render_priv->engine.add_bitmaps(buf, dst->stride,
-                                            src->buffer, src->stride,
-                                            src->w, src->h);
+            const BitmapRef *ref = &k->bitmaps[i];
+            if (ref->bm)
+                add_bitmap(&render_priv->engine, dst, ref->bm, ref->pos);
         }
         ass_combine_color_planes(&render_priv->engine, dst, k->bitmaps, k->bitmap_count);
     }
@@ -2756,17 +2869,9 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
         dst->left = rect_o.x_min - bord;
         dst->top  = rect_o.y_min - bord;
         for (int i = 0; i < k->bitmap_count; i++) {
-            Bitmap *src = k->bitmaps[i].bm_o;
-            if (!src)
-                continue;
-            int x = k->bitmaps[i].pos_o.x + src->left - dst->left;
-            int y = k->bitmaps[i].pos_o.y + src->top  - dst->top;
-            assert(x >= 0 && x + src->w <= dst->w);
-            assert(y >= 0 && y + src->h <= dst->h);
-            unsigned char *buf = dst->buffer + y * dst->stride + x;
-            render_priv->engine.add_bitmaps(buf, dst->stride,
-                                            src->buffer, src->stride,
-                                            src->w, src->h);
+            const BitmapRef *ref = &k->bitmaps[i];
+            if (ref->bm_o)
+                add_bitmap(&render_priv->engine, dst, ref->bm_o, ref->pos_o);
         }
     }
 

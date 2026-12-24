@@ -30,8 +30,8 @@
 // Em sizes used for rendering COLR glyphs, all of them are powers of two
 #define MIN_COLR_SIZE 64
 #define MAX_COLR_SIZE 1024
-// Largest area of a resampled glyph, as unlike rasterizing this is slow
-#define MAX_COLOR_BITMAP_AREA (1 << 25)
+// Only matters for huge frames, as larger glyphs are clipped
+#define MAX_COLOR_BITMAP_AREA (1 << 26)
 // Bounds the work per pixel if a glyph is minified along one direction only
 #define MAX_SAMPLES 16
 // Larger borders use a smaller version of the glyph
@@ -545,7 +545,7 @@ size_t ass_distance_field_construct(void *key, void *value, void *priv)
     // Add an empty pixel on each side to avoid having to check bounds
     ptrdiff_t stride = w + 2;
     size_t n_nearest = (size_t) stride * (h + 2);
-    float *dist = ass_realloc_array(NULL, (size_t) w * h, sizeof(*dist));
+    int16_t *dist = ass_realloc_array(NULL, (size_t) w * h, sizeof(*dist));
     NearestEdge *nearest = ass_realloc_array(NULL, n_nearest, sizeof(*nearest));
     EdgeSegment *segments =
         ass_realloc_array(NULL, (size_t) src_w * src_h, sizeof(*segments));
@@ -580,13 +580,20 @@ size_t ass_distance_field_construct(void *key, void *value, void *priv)
         propagate_row(first + y * stride, stride, w,
                       scale_x, (y - k->pad_y) * scale_y, k->pad_x);
 
+    // Larger distances than needed for any border using this field are limited
+    float limit = FFMAX(k->pad_x * scale_x, k->pad_y * scale_y) + 2 * FFMAX(scale_x, scale_y);
+    v->frac_bits = 0;
+    while (v->frac_bits < 10 && ldexpf(limit, v->frac_bits + 1) <= INT16_MAX)
+        v->frac_bits++;
+
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             int index = first[y * stride + x].segment;
             if (index < 0) {
                 // All others can be reached from an edge
                 assert(index == EDGE_IRRELEVANT);
-                dist[y * w + x] = index == EDGE_IRRELEVANT ? -MAX_INSIDE_DISTANCE : 1e6f;
+                dist[y * w + x] = index == EDGE_IRRELEVANT ?
+                    -MAX_INSIDE_DISTANCE * (1 << v->frac_bits) : INT16_MAX;
                 continue;
             }
             const EdgeSegment *segment = &segments[index];
@@ -594,7 +601,8 @@ size_t ass_distance_field_construct(void *key, void *value, void *priv)
             float val = segment_distance(segment, src_x * scale_x, src_y * scale_y);
             bool inside = src_x >= 0 && src_y >= 0 && src_x < src_w && src_y < src_h &&
                 shape[src_y * shape_stride + SRC_SIZE * src_x] >= 128;
-            dist[y * w + x] = inside ? FFMAX(-val, -MAX_INSIDE_DISTANCE) : val;
+            val = inside ? FFMAX(-val, -MAX_INSIDE_DISTANCE) : val;
+            dist[y * w + x] = lrintf(FFMIN(ldexpf(val, v->frac_bits), INT16_MAX));
         }
 
     free(nearest);
@@ -719,10 +727,207 @@ static int choose_level(const ColorSource *src, const SourcePos *center)
     return level;
 }
 
-static inline int count_samples(double dx, double dy, double scale)
+/*
+ * Everything below that is done for each pixel uses integers, except for
+ * calculating positions with perspective. Positions within the source are
+ * 24.8 fixed point, and pixels are processed in blocks. These are aligned to
+ * the coordinate system of the glyph and not to the bitmap, so it doesn't
+ * matter for the result which part of the glyph the bitmap covers.
+ */
+#define BLOCK_SIZE 8
+
+/**
+ * \brief Find the pixels of a row that can be affected by the source.
+ * \param w, h size of the source
+ * \param margin how much further than that it reaches
+ * \param x0, x1 out: range within the bitmap
+ */
+static void get_row_span(const Bitmap *bm, int y, const double inv[3][3],
+                         double w, double h, double margin, int *x0, int *x1)
 {
-    double n = sqrt(dx * dx + dy * dy) * scale - 0.01;
-    return n <= 1 ? 1 : n >= MAX_SAMPLES ? MAX_SAMPLES : (int) n + 1;
+    // Each of these linear functions has to be positive
+    double edges[5][3];
+    for (int i = 0; i < 3; i++) {
+        edges[0][i] = inv[2][i];
+        edges[1][i] = inv[0][i] + margin * inv[2][i];
+        edges[2][i] = inv[1][i] + margin * inv[2][i];
+        edges[3][i] = (w + margin) * inv[2][i] - inv[0][i];
+        edges[4][i] = (h + margin) * inv[2][i] - inv[1][i];
+    }
+    double min = bm->left, max = bm->left + (double) bm->w;
+    for (int i = 0; i < 5; i++) {
+        const double *e = edges[i];
+        // Largest value within the row of pixels, not only at their centers
+        double offs = e[1] * (bm->top + y + 0.5) + e[2] + 0.5 * (fabs(e[0]) + fabs(e[1]));
+        if (e[0] > 0)
+            min = FFMAX(min, -offs / e[0] - 1);
+        else if (e[0] < 0)
+            max = FFMIN(max, -offs / e[0] + 1);
+        else if (offs < 0)
+            max = min;
+    }
+    *x0 = *x1 = 0;
+    if (min < max) {
+        *x0 = floor(min) - bm->left;
+        *x1 = FFMIN((int) ceil(max) - bm->left, bm->w);
+    }
+}
+
+// Calculates positions within the source for pixels of a row
+typedef struct {
+    const double (*inv)[3];
+    double scale, offset;       // applied to positions afterwards
+    bool perspective;
+    // 32.32 fixed point, unused with perspective. Overflows are fine except
+    // for the final result, which is close to the source.
+    uint64_t dx[2], dy[2], base[2], row[2];
+} Positions;
+
+// Pixels are huge compared to the source beyond that
+#define MAX_PIXEL_SIZE (1 << 20)
+
+static bool init_positions(Positions *p, const double inv[3][3], double scale, double offset)
+{
+    *p = (Positions) {
+        .inv = inv, .scale = scale, .offset = offset,
+        .perspective = inv[2][0] || inv[2][1],
+    };
+    if (p->perspective)
+        return true;
+    if (!(inv[2][2] > 0))
+        return false;
+    for (int i = 0; i < 2; i++) {
+        double val[3];
+        for (int j = 0; j < 3; j++) {
+            val[j] = inv[i][j] / inv[2][2] * scale;
+            if (!(fabs(val[j]) < MAX_PIXEL_SIZE))
+                return false;
+        }
+        // Use centers of pixels
+        val[2] += 0.5 * (val[0] + val[1]) + offset;
+        p->dx[i]   = llrint(ldexp(val[0], 32));
+        p->dy[i]   = llrint(ldexp(val[1], 32));
+        p->base[i] = llrint(ldexp(val[2], 32)) + (1 << 23);     // for rounding
+    }
+    return true;
+}
+
+static void start_row(Positions *p, int y)
+{
+    for (int i = 0; i < 2; i++)
+        p->row[i] = p->base[i] + p->dy[i] * (uint64_t) (int64_t) y;
+}
+
+static inline int32_t to_position(double val)
+{
+    const double limit = MAX_PIXEL_SIZE;
+    return ass_lrint(256 * FFMINMAX(val, -limit, limit));
+}
+
+/**
+ * \param x, y first pixel, relative to the origin of the glyph
+ */
+static void get_positions(const Positions *p, int x, int y, int n,
+                          int32_t pos_x[BLOCK_SIZE], int32_t pos_y[BLOCK_SIZE])
+{
+    if (!p->perspective) {
+        for (int i = 0; i < n; i++) {
+            uint64_t offs = (int64_t) x + i;
+            pos_x[i] = (int64_t) (p->row[0] + p->dx[0] * offs) >> 24;
+            pos_y[i] = (int64_t) (p->row[1] + p->dx[1] * offs) >> 24;
+        }
+        return;
+    }
+    const double (*inv)[3] = p->inv;
+    double cy = y + 0.5;
+    for (int i = 0; i < n; i++) {
+        double cx = x + i + 0.5;
+        double z = inv[2][0] * cx + inv[2][1] * cy + inv[2][2];
+        z = z > 1e-9 ? p->scale / z : -1;       // behind the camera, see below
+        double sx = (inv[0][0] * cx + inv[0][1] * cy + inv[0][2]) * z;
+        double sy = (inv[1][0] * cx + inv[1][1] * cy + inv[1][2]) * z;
+        pos_x[i] = z > 0 ? to_position(sx + p->offset) : -256 * MAX_PIXEL_SIZE;
+        pos_y[i] = z > 0 ? to_position(sy + p->offset) : -256 * MAX_PIXEL_SIZE;
+    }
+}
+
+/**
+ * \brief Get the range of pixels up to the end of the current block.
+ */
+static inline int block_length(int x, int end)
+{
+    return FFMIN(BLOCK_SIZE - (x & (BLOCK_SIZE - 1)), end - x);
+}
+
+/**
+ * \brief Get how the position changes from pixel to pixel for a whole block.
+ */
+static bool get_footprint(const double inv[3][3], int x, int y, SourcePos *pos)
+{
+    return get_source_pos(inv, (x & -BLOCK_SIZE) + 0.5 * BLOCK_SIZE, y + 0.5, pos);
+}
+
+// Offsets of all samples within a pixel, their number is a power of two
+typedef struct {
+    int order;
+    int32_t x[MAX_SAMPLES * MAX_SAMPLES], y[MAX_SAMPLES * MAX_SAMPLES];
+} SamplePattern;
+
+static inline int sample_order(double dx, double dy, double scale)
+{
+    double size = sqrt(dx * dx + dy * dy) * scale - 0.01;
+    int order = 0;
+    while (size > 1 << order && 1 << order < MAX_SAMPLES)
+        order++;
+    return order;
+}
+
+static void init_samples(SamplePattern *samples, const SourcePos *pos, double scale)
+{
+    int ord_x = sample_order(pos->dx[0], pos->dy[0], scale);
+    int ord_y = sample_order(pos->dx[1], pos->dy[1], scale);
+    int nx = 1 << ord_x, ny = 1 << ord_y;
+    samples->order = ord_x + ord_y;
+    for (int i = 0; i < nx * ny; i++) {
+        double sx = (i % nx + 0.5) / nx - 0.5;
+        double sy = (i / nx + 0.5) / ny - 0.5;
+        samples->x[i] = to_position((sx * pos->dx[0] + sy * pos->dx[1]) * scale);
+        samples->y[i] = to_position((sx * pos->dy[0] + sy * pos->dy[1]) * scale);
+    }
+}
+
+/**
+ * \param dst planes, starting with the shape
+ */
+static void sample_block(uint8_t *const dst[1 + N_COLOR_PLANES], const Sampler *sampler,
+                         const SamplePattern *samples,
+                         const int32_t *pos_x, const int32_t *pos_y, int n)
+{
+    int count = 1 << samples->order;
+    for (int i = 0; i < n; i++) {
+        uint64_t sum[2] = {0};
+        for (int j = 0; j < count; j++)
+            add_sample(sum, sampler, pos_x[i] + samples->x[j], pos_y[i] + samples->y[j]);
+        if (!(sum[0] | sum[1]))
+            continue;
+
+        uint8_t res[SRC_SIZE];
+        uint16_t parts[2][4];
+        memcpy(parts, sum, sizeof(parts));
+        const uint16_t one = 1;
+        bool little_endian = *(const uint8_t *) &one;
+        for (int j = 0; j < SRC_SIZE; j++)
+            res[j] = (parts[little_endian ? j & 1 : ~j & 1][j >> 1] + count / 2) >> samples->order;
+
+        // Both parts of alpha were rounded separately
+        uint8_t alpha = FFMIN(res[SRC_ALPHA], 255 - res[SRC_TEXT]);
+        dst[0][i] = res[SRC_SHAPE];
+        dst[1 + PLANE_TEXT ][i] = res[SRC_TEXT];
+        dst[1 + PLANE_ALPHA][i] = alpha;
+        dst[1 + PLANE_RED  ][i] = FFMIN(res[SRC_RED],   alpha);
+        dst[1 + PLANE_GREEN][i] = FFMIN(res[SRC_GREEN], alpha);
+        dst[1 + PLANE_BLUE ][i] = FFMIN(res[SRC_BLUE],  alpha);
+    }
 }
 
 static void draw_glyph(Bitmap *bm, const ColorSource *src, int level,
@@ -735,122 +940,161 @@ static void draw_glyph(Bitmap *bm, const ColorSource *src, int level,
         .max_y = level_size(src->h, level),
     };
     double scale = ldexp(1, -level);
-    bool perspective = inv[2][0] || inv[2][1];
-    SourcePos pos = {0};
-    int nx = 0, ny = 0;
-    int32_t offsets[2][MAX_SAMPLES * MAX_SAMPLES];
-    for (int y = 0; y < bm->h; y++)
-        for (int x = 0; x < bm->w; x++) {
-            // Without perspective, only the position itself changes.
-            // Otherwise, how it changes varies slowly.
-            bool update = !nx || (perspective && !(x & 7));
-            if (perspective || !nx) {
-                if (!get_source_pos(inv, bm->left + x + 0.5, bm->top + y + 0.5, &pos))
+    Positions positions;
+    SamplePattern samples;
+    SourcePos footprint;
+    // Pixel centers are at half-integers, but there is one more empty pixel
+    if (!init_positions(&positions, inv, scale, 0.5))
+        return;
+    if (!positions.perspective) {
+        if (!get_source_pos(inv, 0, 0, &footprint))
+            return;
+        init_samples(&samples, &footprint, scale);
+    }
+
+    for (int row = 0; row < bm->h; row++) {
+        int start, end, y = bm->top + row;
+        get_row_span(bm, row, inv, src->w, src->h, 1 / scale, &start, &end);
+        start_row(&positions, y);
+        end += bm->left;
+        for (int n, x = bm->left + start; x < end; x += n) {
+            n = block_length(x, end);
+            if (positions.perspective) {
+                if (!get_footprint(inv, x, y, &footprint))
                     continue;
-            } else {
-                double z = 1 / inv[2][2];
-                double sx = bm->left + x + 0.5, sy = bm->top + y + 0.5;
-                pos.x = (inv[0][0] * sx + inv[0][1] * sy + inv[0][2]) * z;
-                pos.y = (inv[1][0] * sx + inv[1][1] * sy + inv[1][2]) * z;
+                init_samples(&samples, &footprint, scale);
             }
-            double reach_x = fabs(pos.dx[0]) + fabs(pos.dx[1]) + 1 / scale;
-            double reach_y = fabs(pos.dy[0]) + fabs(pos.dy[1]) + 1 / scale;
-            if (!(pos.x >= -reach_x && pos.x <= src->w + reach_x &&
-                  pos.y >= -reach_y && pos.y <= src->h + reach_y))
-                continue;
+            int32_t pos_x[BLOCK_SIZE], pos_y[BLOCK_SIZE];
+            get_positions(&positions, x, y, n, pos_x, pos_y);
 
-            if (update) {
-                nx = count_samples(pos.dx[0], pos.dy[0], scale);
-                ny = count_samples(pos.dx[1], pos.dy[1], scale);
-                // Samples far away from the source don't matter
-                double limit = 4.0 * MAX_SOURCE_SIZE;
-                for (int i = 0; i < nx * ny; i++) {
-                    double sx = (i % nx + 0.5) / nx - 0.5;
-                    double sy = (i / nx + 0.5) / ny - 0.5;
-                    double dx = (sx * pos.dx[0] + sy * pos.dx[1]) * scale;
-                    double dy = (sx * pos.dy[0] + sy * pos.dy[1]) * scale;
-                    offsets[0][i] = 256 * FFMINMAX(dx, -limit, limit);
-                    offsets[1][i] = 256 * FFMINMAX(dy, -limit, limit);
-                }
-            }
-
-            // Pixel centers are at half-integers. If a pixel on the screen is
-            // huge compared to the source, its position can be far away as well.
-            double limit = 8.0 * MAX_SOURCE_SIZE;
-            int32_t src_x = 256 * FFMINMAX(pos.x * scale + 0.5, -limit, limit) + 0.5;
-            int32_t src_y = 256 * FFMINMAX(pos.y * scale + 0.5, -limit, limit) + 0.5;
-            uint64_t sum[2] = {0};
-            int n = nx * ny;
-            for (int i = 0; i < n; i++)
-                add_sample(sum, &sampler, src_x + offsets[0][i], src_y + offsets[1][i]);
-            if (!(sum[0] | sum[1]))
-                continue;
-
-            uint8_t res[SRC_SIZE];
-            uint16_t parts[2][4];
-            memcpy(parts, sum, sizeof(parts));
-            const uint16_t one = 1;
-            bool little_endian = *(const uint8_t *) &one;
-            for (int i = 0; i < SRC_SIZE; i++)
-                res[i] = (parts[little_endian ? i & 1 : ~i & 1][i >> 1] + n / 2) / n;
-
-            ptrdiff_t offs = y * bm->stride + x;
-            // Both parts of alpha were rounded separately
-            uint8_t alpha = FFMIN(res[SRC_ALPHA], 255 - res[SRC_TEXT]);
-            bm->buffer[offs] = res[SRC_SHAPE];
-            bm->color[PLANE_TEXT ].buffer[offs] = res[SRC_TEXT];
-            bm->color[PLANE_ALPHA].buffer[offs] = alpha;
-            bm->color[PLANE_RED  ].buffer[offs] = FFMIN(res[SRC_RED],   alpha);
-            bm->color[PLANE_GREEN].buffer[offs] = FFMIN(res[SRC_GREEN], alpha);
-            bm->color[PLANE_BLUE ].buffer[offs] = FFMIN(res[SRC_BLUE],  alpha);
+            ptrdiff_t offs = row * bm->stride + x - bm->left;
+            uint8_t *dst[1 + N_COLOR_PLANES] = { bm->buffer + offs };
+            for (int i = 0; i < N_COLOR_PLANES; i++)
+                dst[1 + i] = bm->color[i].buffer + offs;
+            sample_block(dst, &sampler, &samples, pos_x, pos_y, n);
         }
+    }
 }
 
-static inline float sample_distance(const DistanceField *field, float x, float y)
+/**
+ * \brief Interpolate a distance, positions outside are moved to the edge.
+ * \param x, y position relative to the center of the first pixel
+ * \return distance with 16 more fractional bits, always fits as this is
+ * a weighted average of 16-bit values
+ */
+static inline int32_t sample_distance(const DistanceField *field, int32_t x, int32_t y)
 {
-    x = FFMINMAX(x - 0.5f, 0, field->w - 1.001f);
-    y = FFMINMAX(y - 0.5f, 0, field->h - 1.001f);
-    int x0 = x, y0 = y;
-    float fx = x - x0, fy = y - y0;
-    const float *row = field->dist + y0 * field->w + x0;
-    float top = row[0] + fx * (row[1] - row[0]);
+    x = FFMINMAX(x, 0, 256 * (field->w - 1) - 1);
+    y = FFMINMAX(y, 0, 256 * (field->h - 1) - 1);
+    const int16_t *row = field->dist + (ptrdiff_t) (y >> 8) * field->w + (x >> 8);
+    x &= 255;
+    y &= 255;
+    int32_t top = row[0] * (256 - x) + row[1] * x;
     row += field->w;
-    float bottom = row[0] + fx * (row[1] - row[0]);
-    return top + fy * (bottom - top);
+    int32_t bottom = row[0] * (256 - x) + row[1] * x;
+    return top * (256 - y) + bottom * y;
+}
+
+/*
+ * Coverage of a pixel is its distance to the edge of the border in pixels on
+ * the screen, plus 0.5. To convert the distance, find out how much it changes
+ * from pixel to pixel. This is measured over a distance of at least about one
+ * pixel of the field, as it isn't precise enough otherwise.
+ */
+typedef struct {
+    int32_t size;               // border size, like sample_distance
+    int32_t dx[2], dy[2];       // half of the distance used for measuring
+    int shift, depth_shift;     // to get at most MAX_GRADIENT
+} BorderParams;
+
+// Limited such that sums of two squares are less than 2^22. Up to that, square
+// roots in single precision are exact when rounded down.
+#define MAX_GRADIENT 1447
+// Pixels at least that far from the edge are either 0 or 255 for any gradient
+#define MAX_DEPTH 1024
+
+/**
+ * \param max_slope how fast distances can change per pixel of the field
+ */
+static void init_border(BorderParams *params, const DistanceField *field,
+                        float max_slope, const SourcePos *pos)
+{
+    double step[2] = {
+        hypot(pos->dx[0], pos->dy[0]), hypot(pos->dx[1], pos->dy[1])
+    };
+    int zoom = 0;
+    while (ldexp(FFMAX(step[0], step[1]), zoom) < 1 && zoom < 8)
+        zoom++;
+    for (int i = 0; i < 2; i++) {
+        params->dx[i] = to_position(ldexp(0.5 * pos->dx[i], zoom));
+        params->dy[i] = to_position(ldexp(0.5 * pos->dy[i], zoom));
+    }
+    double max = ldexp(max_slope * hypot(step[0], step[1]), zoom + field->frac_bits + 16);
+    params->shift = zoom;
+    while (params->shift < 31 && ldexp(max, -params->shift) > MAX_GRADIENT)
+        params->shift++;
+    params->depth_shift = params->shift - zoom;
+}
+
+static void border_block(uint8_t *dst, const DistanceField *field, const BorderParams *params,
+                         const int32_t *pos_x, const int32_t *pos_y, int n)
+{
+    for (int i = 0; i < n; i++) {
+        int32_t x = pos_x[i], y = pos_y[i], grad[2];
+        int32_t depth = (params->size - sample_distance(field, x, y)) >> params->depth_shift;
+        if (abs(depth) >= MAX_DEPTH) {
+            dst[i] = depth > 0 ? 255 : 0;
+            continue;
+        }
+        for (int j = 0; j < 2; j++) {
+            int32_t dx = params->dx[j], dy = params->dy[j];
+            grad[j] = (sample_distance(field, x + dx, y + dy) >> params->shift) -
+                      (sample_distance(field, x - dx, y - dy) >> params->shift);
+            grad[j] = FFMINMAX(grad[j], -MAX_GRADIENT, MAX_GRADIENT);
+        }
+        int32_t len = sqrt(grad[0] * grad[0] + grad[1] * grad[1]);
+        len = FFMAX(len, 1);
+        int32_t val = 255 * depth + 128 * len;
+        dst[i] = val > 0 ? FFMIN(val / len, 255) : 0;
+    }
 }
 
 /**
  * \param size border size within the distance field
- * \param max_slope how fast distances can change per pixel of the field
  */
 static void draw_border(Bitmap *bm, const DistanceField *field, float size,
                         float max_slope, const double inv[3][3])
 {
-    for (int y = 0; y < bm->h; y++)
-        for (int x = 0; x < bm->w; x++) {
-            SourcePos pos;
-            if (!get_source_pos(inv, bm->left + x + 0.5, bm->top + y + 0.5, &pos))
-                continue;
-            // The field is large enough, so there is no border outside of it
-            if (pos.x < 0 || pos.y < 0 || pos.x > field->w || pos.y > field->h)
-                continue;
+    Positions positions;
+    SourcePos footprint;
+    BorderParams params = { .size = lrintf(ldexpf(size, field->frac_bits + 16)) };
+    if (!init_positions(&positions, inv, 1, -0.5))
+        return;
+    if (!positions.perspective) {
+        if (!get_source_pos(inv, 0, 0, &footprint))
+            return;
+        init_border(&params, field, max_slope, &footprint);
+    }
 
-            float depth = size - sample_distance(field, pos.x, pos.y);
-            float reach = (fabs(pos.dx[0]) + fabs(pos.dx[1]) +
-                           fabs(pos.dy[0]) + fabs(pos.dy[1])) * max_slope + 1;
-            if (fabsf(depth) < reach) {
-                // Turn into distance on the screen
-                float grad[2];
-                for (int i = 0; i < 2; i++)
-                    grad[i] = sample_distance(field, pos.x + 0.5 * pos.dx[i],
-                                              pos.y + 0.5 * pos.dy[i]) -
-                              sample_distance(field, pos.x - 0.5 * pos.dx[i],
-                                              pos.y - 0.5 * pos.dy[i]);
-                float len = sqrtf(grad[0] * grad[0] + grad[1] * grad[1]);
-                depth = 0.5f + depth / FFMAX(len, 1e-6f);
+    for (int row = 0; row < bm->h; row++) {
+        // The field is large enough, so there is no border outside of it
+        int start, end, y = bm->top + row;
+        get_row_span(bm, row, inv, field->w, field->h, 0, &start, &end);
+        start_row(&positions, y);
+        end += bm->left;
+        for (int n, x = bm->left + start; x < end; x += n) {
+            n = block_length(x, end);
+            if (positions.perspective) {
+                if (!get_footprint(inv, x, y, &footprint))
+                    continue;
+                init_border(&params, field, max_slope, &footprint);
             }
-            bm->buffer[y * bm->stride + x] = 255 * FFMINMAX(depth, 0, 1) + 0.5f;
+            int32_t pos_x[BLOCK_SIZE], pos_y[BLOCK_SIZE];
+            get_positions(&positions, x, y, n, pos_x, pos_y);
+            border_block(bm->buffer + row * bm->stride + x - bm->left,
+                         field, &params, pos_x, pos_y, n);
         }
+    }
 }
 
 static const DistanceField *get_field(ASS_Renderer *render_priv, ColorSource *src,
@@ -944,10 +1188,13 @@ static bool rasterize_outlines(RenderContext *state, Bitmap *bm,
 // Draw decorations on top of the glyph
 static void add_text(Bitmap *bm, const Bitmap *text)
 {
-    for (int y = 0; y < text->h; y++) {
+    // The bitmap doesn't always contain everything
+    int x0 = FFMAX(bm->left - text->left, 0), x1 = FFMIN(bm->left + bm->w - text->left, text->w);
+    int y0 = FFMAX(bm->top  - text->top,  0), y1 = FFMIN(bm->top  + bm->h - text->top,  text->h);
+    for (int y = y0; y < y1; y++) {
         const uint8_t *src = text->buffer + y * text->stride;
-        ptrdiff_t offs = (y + text->top - bm->top) * bm->stride + text->left - bm->left;
-        for (int x = 0; x < text->w; x++, offs++) {
+        ptrdiff_t offs = (y + text->top - bm->top) * bm->stride + text->left + x0 - bm->left;
+        for (int x = x0; x < x1; x++, offs++) {
             bm->buffer[offs] = FFMAX(bm->buffer[offs], src[x]);
             if (!bm->color)
                 continue;
@@ -963,7 +1210,8 @@ static void add_text(Bitmap *bm, const Bitmap *text)
 }
 
 bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
-                               OutlineHashValue *outline, const double m[3][3])
+                               OutlineHashValue *outline, const double m[3][3],
+                               const ASS_Rect *clip)
 {
     ASS_Renderer *render_priv = state->renderer;
     const BitmapEngine *engine = &render_priv->engine;
@@ -1017,6 +1265,10 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
     }
     if (rect.x_min >= rect.x_max || rect.y_min >= rect.y_max)
         goto fail;
+    double center_x = 0.5 * (rect.x_min + rect.x_max);
+    double center_y = 0.5 * (rect.y_min + rect.y_max);
+    if (clip)
+        ass_clip_bitmap_rect(&rect, clip);
     int32_t w = rect.x_max - rect.x_min, h = rect.y_max - rect.y_min;
     if (w > MAX_COLOR_BITMAP_AREA / h) {
         ass_msg(render_priv->library, MSGL_WARN,
@@ -1034,8 +1286,7 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
         goto fail;
     }
     SourcePos center;
-    if (src && get_source_pos(inv, 0.5 * (rect.x_min + rect.x_max),
-                              0.5 * (rect.y_min + rect.y_max), &center)) {
+    if (src && get_source_pos(inv, center_x, center_y, &center)) {
         int level = choose_level(src, &center);
         if (is_border) {
             int pad[2];
@@ -1081,12 +1332,14 @@ void ass_combine_color_planes(const BitmapEngine *engine, Bitmap *dst,
         const Bitmap *src = bitmaps[i].bm;
         if (!src)
             continue;
-        for (int y = 0; y < src->h; y++) {
-            ptrdiff_t src_offs = y * src->stride;
-            ptrdiff_t dst_offs =
-                (bitmaps[i].pos.y + src->top + y - dst->top) * dst->stride +
-                bitmaps[i].pos.x + src->left - dst->left;
-            for (int x = 0; x < src->w; x++, src_offs++, dst_offs++) {
+        int offs_x = bitmaps[i].pos.x + src->left - dst->left;
+        int offs_y = bitmaps[i].pos.y + src->top  - dst->top;
+        int x0 = FFMAX(-offs_x, 0), x1 = FFMIN(dst->w - offs_x, src->w);
+        int y0 = FFMAX(-offs_y, 0), y1 = FFMIN(dst->h - offs_y, src->h);
+        for (int y = y0; y < y1; y++) {
+            ptrdiff_t src_offs = y * src->stride + x0;
+            ptrdiff_t dst_offs = (offs_y + y) * dst->stride + offs_x + x0;
+            for (int x = x0; x < x1; x++, src_offs++, dst_offs++) {
                 int val[N_COLOR_PLANES] = {0};
                 if (src->color) {
                     for (int j = 0; j < N_COLOR_PLANES; j++)
