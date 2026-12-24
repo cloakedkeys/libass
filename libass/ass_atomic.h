@@ -1,0 +1,96 @@
+/*
+ * Copyright (C) 2026 libass contributors
+ *
+ * This file is part of libass.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifndef LIBASS_ATOMIC_H
+#define LIBASS_ATOMIC_H
+
+#include <stdbool.h>
+
+/*
+ * Reference counter that can be used from multiple threads
+ *
+ * ass_refcount_dec returns true if this was the last reference. In this case,
+ * everything done by other threads before dropping theirs is visible.
+ */
+
+#ifdef __ATOMIC_RELAXED   // GCC, Clang and compatible compilers
+
+typedef unsigned ASS_RefCount;
+
+static inline void ass_refcount_init(ASS_RefCount *count)
+{
+    *count = 1;
+}
+
+static inline void ass_refcount_inc(ASS_RefCount *count)
+{
+    __atomic_fetch_add(count, 1, __ATOMIC_RELAXED);
+}
+
+static inline bool ass_refcount_dec(ASS_RefCount *count)
+{
+    return __atomic_fetch_sub(count, 1, __ATOMIC_ACQ_REL) == 1;
+}
+
+#elif defined(_MSC_VER)
+
+#include <intrin.h>
+
+typedef volatile long ASS_RefCount;
+
+static inline void ass_refcount_init(ASS_RefCount *count)
+{
+    *count = 1;
+}
+
+static inline void ass_refcount_inc(ASS_RefCount *count)
+{
+    _InterlockedIncrement(count);
+}
+
+static inline bool ass_refcount_dec(ASS_RefCount *count)
+{
+    return !_InterlockedDecrement(count);
+}
+
+#elif __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
+
+#include <stdatomic.h>
+
+typedef atomic_uint ASS_RefCount;
+
+static inline void ass_refcount_init(ASS_RefCount *count)
+{
+    atomic_init(count, 1);
+}
+
+static inline void ass_refcount_inc(ASS_RefCount *count)
+{
+    atomic_fetch_add_explicit(count, 1, memory_order_relaxed);
+}
+
+static inline bool ass_refcount_dec(ASS_RefCount *count)
+{
+    return atomic_fetch_sub_explicit(count, 1, memory_order_acq_rel) == 1;
+}
+
+#else
+#error "No atomic operations known for this compiler"
+#endif
+
+#endif /* LIBASS_ATOMIC_H */

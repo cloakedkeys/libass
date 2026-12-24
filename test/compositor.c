@@ -1,0 +1,437 @@
+/*
+ * Copyright (C) 2026 libass contributors
+ *
+ * This file is part of libass.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+/*
+ * Tests the behavior of ASS_Compositor using only the public API.
+ * Needs the path of any font, as drawings aren't rendered without one.
+ */
+
+#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ass.h"
+
+#define WIDTH  320
+#define HEIGHT 180
+#define N_COMPONENTS (4 * WIDTH * HEIGHT)
+
+#define EXIT_SKIPPED 77
+
+static int failures = 0;
+
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            printf("%s:%d: check failed: %s\n", __FILE__, __LINE__, #cond); \
+            failures++; \
+        } \
+    } while (0)
+
+static void *check_alloc(void *ptr)
+{
+    if (!ptr) {
+        printf("Not enough memory!\n");
+        exit(1);
+    }
+    return ptr;
+}
+
+static void msg_callback(int level, const char *fmt, va_list va, void *data)
+{
+    if (level > 1)
+        return;
+    vprintf(fmt, va);
+    printf("\n");
+}
+
+// All events consist of drawings: overrides have to be followed by commands
+#define EVENT(start, end, overrides_and_drawing) \
+    "Dialogue: 0,0:00:" start ".00,0:00:" end ".00,Default,,0,0,0,," \
+    "{\\an7\\p1" overrides_and_drawing "\n"
+
+#define TOP_BOX    "\\pos(20,10)}m 0 0 l 60 0 60 30 0 30"
+#define BOTTOM_BOX "\\pos(20,120)}m 0 0 l 90 0 90 30 0 30"
+
+static ASS_Track *create_track(ASS_Library *lib, const char *events)
+{
+    static const char header[] =
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        "PlayResX: 320\n"
+        "PlayResY: 180\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, BorderStyle, Outline, Shadow\n"
+        "Style: Default,Font,20,&H002080F0,&H00604020,&H80102030,1,0,0\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    size_t size = sizeof(header) + strlen(events);
+    char *buf = check_alloc(malloc(size));
+    snprintf(buf, size, "%s%s", header, events);
+    ASS_Track *track = check_alloc(ass_read_memory(lib, buf, size - 1, NULL));
+    free(buf);
+    return track;
+}
+
+static int count_regions(const ASS_Frame *frame)
+{
+    int n = 0;
+    for (const ASS_Region *region = frame->regions; region; region = region->next)
+        n++;
+    return n;
+}
+
+static bool overlap(const ASS_Region *a, const ASS_Region *b)
+{
+    return a->dst_x < b->dst_x + b->w && b->dst_x < a->dst_x + a->w &&
+           a->dst_y < b->dst_y + b->h && b->dst_y < a->dst_y + a->h;
+}
+
+/**
+ * \brief Convert to a single image with components from 0 to 1 in RGBA order.
+ * Also checks everything guaranteed by the API.
+ */
+static float *flatten(const ASS_Frame *frame)
+{
+    float *out = check_alloc(calloc(N_COMPONENTS, sizeof(*out)));
+    size_t size = frame->format == ASS_PIXFMT_RGBA16 ? 2 : 1;
+    for (const ASS_Region *region = frame->regions; region; region = region->next) {
+        CHECK(region->id);
+        CHECK(region->w > 0 && region->h > 0);
+        CHECK(region->dst_x >= 0 && region->dst_x + region->w <= WIDTH);
+        CHECK(region->dst_y >= 0 && region->dst_y + region->h <= HEIGHT);
+        CHECK(region->stride >= (int) (4 * size) * region->w);
+        CHECK(!(region->stride % (4 * size)));
+        CHECK(!((uintptr_t) region->bitmap % (4 * size)));
+        for (const ASS_Region *other = region->next; other; other = other->next)
+            CHECK(!overlap(region, other));
+
+        for (int y = 0; y < region->h; y++) {
+            const uint8_t *row =
+                (const uint8_t *) region->bitmap + (ptrdiff_t) y * region->stride;
+            for (int x = 0; x < 4 * region->w; x++) {
+                int k = x % 4;
+                if (frame->format == ASS_PIXFMT_BGRA8 && k != 3)
+                    k = 2 - k;
+                size_t pos = 4 * ((size_t) (region->dst_y + y) * WIDTH +
+                                  region->dst_x + x / 4) + k;
+                out[pos] = size == 2 ?
+                    ((const uint16_t *) row)[x] / 65535.0f : row[x] / 255.0f;
+            }
+        }
+    }
+    for (int i = 0; i < N_COMPONENTS; i++)
+        if (out[i] > out[i | 3]) {
+            CHECK(!"color larger than alpha");
+            break;
+        }
+    return out;
+}
+
+static double srgb_to_linear(double val)
+{
+    return val <= 0.04045 ? val / 12.92 : pow((val + 0.055) / 1.055, 2.4);
+}
+
+static int n_converted;
+
+static void convert_linear(float rgb[3], ASS_ColorSource source, void *data)
+{
+    CHECK(source == ASS_COLOR_SCRIPT);
+    CHECK(data == &n_converted);
+    n_converted++;
+    for (int i = 0; i < 3; i++)
+        rgb[i] = srgb_to_linear(rgb[i]);
+}
+
+static void convert_invalid(float rgb[3], ASS_ColorSource source, void *data)
+{
+    (void) source;
+    (void) data;
+    rgb[0] = NAN;
+    rgb[1] = 7;
+    rgb[2] = -1;
+}
+
+// Blend the regular output without any rounding
+static double *blend_exact(const ASS_Image *img, bool linear)
+{
+    double *out = check_alloc(calloc(N_COMPONENTS, sizeof(*out)));
+    for (; img; img = img->next) {
+        double color[4] = {
+            (img->color >> 24) / 255.0,
+            (img->color >> 16 & 0xFF) / 255.0,
+            (img->color >>  8 & 0xFF) / 255.0,
+            1
+        };
+        for (int i = 0; linear && i < 3; i++)
+            color[i] = srgb_to_linear(color[i]);
+        double opacity = (255 - (img->color & 0xFF)) / 255.0;
+        for (int y = 0; y < img->h; y++)
+            for (int x = 0; x < img->w; x++) {
+                double k = img->bitmap[(ptrdiff_t) y * img->stride + x] / 255.0 * opacity;
+                double *dst = out + 4 * ((size_t) (img->dst_y + y) * WIDTH + img->dst_x + x);
+                for (int i = 0; i < 4; i++)
+                    dst[i] += (color[i] - dst[i]) * k;
+            }
+    }
+    return out;
+}
+
+static void check_pixels(ASS_Renderer *renderer, ASS_Track *track, long long now)
+{
+    static const struct {
+        ASS_PixelFormat format;
+        bool linear;
+        double max_error;
+    } modes[] = {
+        { ASS_PIXFMT_RGBA8,  false, 0.6 / 255 },
+        { ASS_PIXFMT_BGRA8,  false, 0.6 / 255 },
+        { ASS_PIXFMT_RGBA16, false, 0.1 / 255 },
+        { ASS_PIXFMT_RGBA16, true,  0.1 / 255 },
+    };
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        double *expected =
+            blend_exact(ass_render_frame(renderer, track, now, NULL), modes[i].linear);
+        ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, modes[i].format));
+        if (modes[i].linear)
+            ass_compositor_set_color_func(comp, convert_linear, &n_converted);
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, now, NULL));
+        ass_compositor_free(comp);
+
+        CHECK(frame->format == modes[i].format);
+        CHECK(frame->regions);
+        float *pixels = flatten(frame);
+        double error = 0;
+        for (int j = 0; j < N_COMPONENTS; j++)
+            error = fmax(error, fabs(pixels[j] - expected[j]));
+        if (error > modes[i].max_error) {
+            printf("at %lld ms, mode %d: error of %.3f/255\n", now, (int) i, 255 * error);
+            failures++;
+        }
+        ass_frame_unref(frame);
+        free(pixels);
+        free(expected);
+    }
+}
+
+static void test_pixels(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    ASS_Track *track = create_track(lib,
+        // The last one touches the first, but also overlaps the second
+        EVENT("00", "01", "\\1a&H60&\\1c&H0000FF&\\pos(20,20)}m 0 0 l 50 0 50 20 0 20")
+        EVENT("00", "01", "\\1a&H60&\\1c&H00FF00&\\pos(110,20)}m 0 0 l 20 0 20 90 0 90")
+        EVENT("00", "01", "\\1a&H60&\\1c&HFF0000&\\pos(60,30)}m 0 0 l 90 0 90 15 0 15")
+        EVENT("02", "03", "\\bord4\\shad6\\blur3\\frz20\\pos(80,60)}m 0 0 l 90 0 90 40 0 40")
+        EVENT("04", "05", "\\clip(m 30 0 l 200 90 30 180)\\bord3\\pos(9,50)}m 0 0 l 150 0 150 50")
+        EVENT("06", "07", "\\iclip(m 30 0 l 200 90 30 180)\\bord3\\pos(9,50)}m 0 0 l 150 0 150 50")
+        EVENT("08", "09", "\\pos(-50,-50)}m 0 0 l 900 0 900 900 0 900"));
+    for (int now = 500; now < 9000; now += 2000)
+        check_pixels(renderer, track, now);
+    ass_free_track(track);
+
+    // More separate drawings than there can be regions
+    char events[60 * 160] = "";
+    for (int i = 0; i < 60; i++) {
+        size_t len = strlen(events);
+        snprintf(events + len, sizeof(events) - len,
+                 EVENT("00", "01", "\\1a&H%02X&\\1c&H%06X&\\pos(%d,%d)}m 0 0 l 5 0 5 5 0 5"),
+                 4 * i, 0x040201u * i, 5 + 30 * (i % 10), 5 + 28 * (i / 10));
+    }
+    track = create_track(lib, events);
+    check_pixels(renderer, track, 500);
+    ass_free_track(track);
+}
+
+static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    ASS_Track *track = create_track(lib,
+        EVENT("01", "02", TOP_BOX)
+        EVENT("01", "02", BOTTOM_BOX)
+        EVENT("02", "03", TOP_BOX)
+        EVENT("02", "03", "\\t(\\1c&H00FF00&)" BOTTOM_BOX)
+        EVENT("04", "05", "\\move(20,20,120,20)}m 0 0 l 60 0 60 30 0 30")
+        EVENT("06", "07", "\\clip(m 30 0 l 200 90 30 180)" TOP_BOX)
+        EVENT("06", "07", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
+        EVENT("07", "08", "\\clip(m 40 0 l 200 90 30 180)" TOP_BOX)
+        EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX));
+    static const struct {
+        long long now;
+        int n_regions, change;
+        int n_kept;     // regions with the same id as in the previous frame
+    } steps[] = {
+        {    0, 0, 2, 0 },
+        {    0, 0, 0, 0 },
+        { 1000, 2, 2, 0 },
+        { 1500, 2, 0, 2 },
+        { 2500, 2, 2, 1 },
+        { 2600, 2, 2, 1 },
+        { 3500, 0, 2, 0 },
+        { 4000, 1, 2, 0 },
+        { 4100, 1, 1, 1 },  // moves by 10 pixels
+        { 6000, 2, 2, 0 },
+        { 6500, 2, 0, 2 },  // vector clips
+        { 7500, 2, 2, 1 },
+    };
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+    const ASS_Frame *prev = NULL;
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        int change = -1, n_kept = 0;
+        const ASS_Frame *frame = check_alloc((void *)
+            ass_compositor_render(comp, track, steps[i].now, &change));
+        for (const ASS_Region *a = frame->regions; a; a = a->next)
+            for (const ASS_Region *b = prev ? prev->regions : NULL; b; b = b->next)
+                if (a->id == b->id) {
+                    CHECK(a->bitmap == b->bitmap);
+                    n_kept++;
+                }
+        if (change != steps[i].change || n_kept != steps[i].n_kept ||
+                count_regions(frame) != steps[i].n_regions) {
+            printf("at %lld ms: change %d, %d of %d regions kept\n", steps[i].now,
+                   change, n_kept, count_regions(frame));
+            failures++;
+        }
+        ass_frame_unref(prev);
+        prev = frame;
+    }
+    ass_frame_unref(prev);
+
+    // Everything the pixels depend on besides the track
+    int change;
+    for (int i = 0; i < 4; i++) {
+        if (i == 1)
+            ass_compositor_set_color_func(comp, convert_linear, &n_converted);
+        if (i == 2)
+            ass_set_frame_size(renderer, WIDTH / 2, HEIGHT / 2);
+        if (i == 3)
+            ass_set_frame_size(renderer, WIDTH, HEIGHT);
+        n_converted = 0;
+        ass_frame_unref(ass_compositor_render(comp, track, 1500, &change));
+        CHECK(change == 2);
+        CHECK(!n_converted == !i);
+        n_converted = 0;
+        ass_frame_unref(ass_compositor_render(comp, track, 1500, &change));
+        CHECK(change == 0);
+        CHECK(!n_converted);
+    }
+
+    ass_compositor_set_color_func(comp, convert_invalid, NULL);
+    const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 1500, NULL));
+    float *pixels = flatten(frame);
+    for (int i = 0; i < N_COMPONENTS; i += 4)
+        if (pixels[i] || pixels[i + 1] != pixels[i + 3] || pixels[i + 2]) {
+            CHECK(!"color not clamped");
+            break;
+        }
+    free(pixels);
+    ass_frame_unref(frame);
+
+    ass_compositor_free(comp);
+    ass_free_track(track);
+}
+
+static void test_shared_renderer(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    ASS_Track *track1 = create_track(lib, EVENT("00", "05", TOP_BOX) EVENT("00", "05", BOTTOM_BOX));
+    ASS_Track *track2 = create_track(lib, EVENT("00", "05", TOP_BOX));
+    ASS_Compositor *comp1 = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_BGRA8));
+    ASS_Compositor *comp2 = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    for (int i = 0; i < 5; i++) {
+        int change;
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp1, track1, i, &change));
+        CHECK(change == (i ? 0 : 2));
+        CHECK(count_regions(frame) == 2);
+        ass_frame_unref(frame);
+        frame = check_alloc((void *) ass_compositor_render(comp2, track2, i, &change));
+        CHECK(change == (i ? 0 : 2));
+        CHECK(count_regions(frame) == 1);
+        ass_frame_unref(frame);
+        ass_render_frame(renderer, track2, 9000 * (i % 2), NULL);
+    }
+    ass_compositor_free(comp1);
+    ass_compositor_free(comp2);
+    ass_free_track(track1);
+    ass_free_track(track2);
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc > 2) {
+        printf("Usage: %s [<font-file>]\n", argv[0]);
+        return 1;
+    }
+
+    // Automake doesn't support arguments, but sets srcdir
+    char path[4096];
+    const char *font = argv[1];
+    if (!font) {
+        const char *srcdir = getenv("srcdir");
+        snprintf(path, sizeof(path), "%s/compare/test/font1.ttf", srcdir ? srcdir : ".");
+        font = path;
+    }
+    FILE *fp = fopen(font, "rb");
+    if (!fp) {
+        printf("Cannot open font '%s', skipping test\n", font);
+        return EXIT_SKIPPED;
+    }
+    fclose(fp);
+
+    ass_frame_unref(NULL);
+    CHECK(!ass_frame_ref(NULL));
+    ass_compositor_free(NULL);
+    CHECK(!ass_compositor_new(NULL, ASS_PIXFMT_RGBA8));
+
+    ASS_Library *lib = check_alloc(ass_library_init());
+    ass_set_message_cb(lib, msg_callback, NULL);
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ass_set_storage_size(renderer, WIDTH, HEIGHT);
+    ass_set_frame_size(renderer, WIDTH, HEIGHT);
+    CHECK(!ass_compositor_new(renderer, (ASS_PixelFormat) 99));
+
+    test_pixels(lib, renderer);
+    test_changes(lib, renderer);
+    test_shared_renderer(lib, renderer);
+
+    // Frames can outlive everything else
+    ASS_Track *track = create_track(lib, EVENT("00", "01", TOP_BOX));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+    const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 0, NULL));
+    CHECK(ass_frame_ref(frame) == frame);
+    ass_frame_unref(frame);
+    ass_compositor_free(comp);
+    ass_free_track(track);
+    ass_renderer_done(renderer);
+    ass_library_done(lib);
+    float *pixels = flatten(frame);
+    size_t center = 4 * (25 * WIDTH + 50);
+    CHECK(pixels[center + 3] == 1);
+    free(pixels);
+    ass_frame_unref(frame);
+
+    if (failures) {
+        printf("%d checks failed\n", failures);
+        return 1;
+    }
+    printf("All checks passed\n");
+    return 0;
+}

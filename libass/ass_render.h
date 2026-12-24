@@ -52,9 +52,15 @@
 
 typedef struct {
     ASS_Image result;
-    CompositeHashValue *source;
-    unsigned char *buffer;
+    CompositeHashValue *source;     // NULL for solid boxes
+    unsigned char *buffer;          // owned pixels, NULL if source's are used
     size_t ref_count;
+
+    // Only set if buffer was made by applying a vector clip to source
+    Bitmap *clip;
+    const unsigned char *unclipped; // pixels before clipping
+    int clip_x, clip_y;             // position of clip relative to buffer
+    bool clip_inverse;
 } ASS_ImagePriv;
 
 typedef struct {
@@ -356,8 +362,8 @@ typedef struct {
 } Rect;
 
 void ass_reset_render_context(RenderContext *state, ASS_Style *style);
-void ass_frame_ref(ASS_Image *img);
-void ass_frame_unref(ASS_Image *img);
+void ass_images_ref(ASS_Image *img);
+void ass_images_unref(ASS_Image *img);
 ASS_Vector ass_layout_res(ASS_Renderer *render_priv);
 
 // XXX: this is actually in ass.c, includes should be fixed later on

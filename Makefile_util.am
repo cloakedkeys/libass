@@ -5,6 +5,12 @@ test_test_SOURCES = test/test.c
 test_test_LDADD = libass/libass.la
 test_test_LDFLAGS = $(AM_LDFLAGS) $(LIBPNG_LIBS) -static
 
+check_PROGRAMS += test/compositor
+TESTS += test/compositor$(EXEEXT)
+test_compositor_SOURCES = test/compositor.c
+test_compositor_LDADD = libass/libass.la -lm
+test_compositor_LDFLAGS = $(AM_LDFLAGS) -static
+
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile
 endif

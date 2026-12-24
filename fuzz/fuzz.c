@@ -57,6 +57,8 @@
 
 ASS_Library *ass_library = NULL;
 ASS_Renderer *ass_renderer = NULL;
+// one for each ASS_PixelFormat
+ASS_Compositor *ass_compositors[3] = {0};
 bool quiet = false;
 
 uint8_t hval = 0;
@@ -95,6 +97,17 @@ void msg_callback(int level, const char *fmt, va_list va, void *data)
 static const int RWIDTH  = 854;
 static const int RHEIGHT = 480;
 
+static void free_renderer(void)
+{
+    for (int i = 0; i < 3; i++) {
+        ass_compositor_free(ass_compositors[i]);
+        ass_compositors[i] = NULL;
+    }
+    if (ass_renderer)
+        ass_renderer_done(ass_renderer);
+    ass_renderer = NULL;
+}
+
 static bool init_renderer(void)
 {
     if (ass_renderer)
@@ -108,6 +121,14 @@ static bool init_renderer(void)
                   ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
     ass_set_frame_size(ass_renderer, RWIDTH, RHEIGHT);
     ass_set_storage_size(ass_renderer, RWIDTH, RHEIGHT);
+
+    for (int i = 0; i < 3; i++) {
+        ass_compositors[i] = ass_compositor_new(ass_renderer, i);
+        if (!ass_compositors[i]) {
+            free_renderer();
+            return false;
+        }
+    }
 
     return true;
 }
@@ -155,15 +176,46 @@ static inline void process_image(ASS_Image *imgs)
     }
 }
 
+static inline void process_frame(const ASS_Frame *frame)
+{
+    if (!frame)
+        return;
+    int pixel_size = frame->format == ASS_PIXFMT_RGBA16 ? 8 : 4;
+    for (const ASS_Region *region = frame->regions; region; region = region->next) {
+        assert(region->w > 0 && region->h > 0 &&
+               region->dst_x >= 0 && region->dst_y >= 0 &&
+               region->dst_x + region->w <= RWIDTH &&
+               region->dst_y + region->h <= RHEIGHT &&
+               region->stride >= pixel_size * region->w);
+        const uint8_t *src = region->bitmap;
+#if !ASSFUZZ_HASH_WHOLEBITMAP
+        hval ^= src[(size_t) region->stride * (region->h - 1) + pixel_size * region->w - 1];
+#else
+        for (int y = 0; y < region->h; ++y) {
+            hash(src, pixel_size * region->w);
+            src += region->stride;
+        }
+#endif
+    }
+    ass_frame_unref(frame);
+}
+
+static void consume_time(ASS_Renderer *renderer, ASS_Track *track, long long time,
+                         ASS_PixelFormat format)
+{
+    int change;
+    process_image(ass_render_frame(renderer, track, time, &change));
+    process_frame(ass_compositor_render(ass_compositors[format], track, time, &change));
+}
+
 static void consume_track(ASS_Renderer *renderer, ASS_Track *track)
 {
     for (int n = 0; n < track->n_events; ++n) {
-        int change;
         ASS_Event event = track->events[n];
-        process_image(ass_render_frame(ass_renderer, track, event.Start, &change));
+        consume_time(renderer, track, event.Start, ASS_PIXFMT_RGBA8);
         if (event.Duration > 1) {
-            process_image(ass_render_frame(ass_renderer, track, event.Start + event.Duration/2, &change));
-            process_image(ass_render_frame(ass_renderer, track, event.Start + event.Duration-1, &change));
+            consume_time(renderer, track, event.Start + event.Duration/2, ASS_PIXFMT_BGRA8);
+            consume_time(renderer, track, event.Start + event.Duration-1, ASS_PIXFMT_RGBA16);
         }
     }
 }
@@ -340,7 +392,7 @@ int main(int argc, char *argv[])
 
 cleanup:
     if (track)        ass_free_track(track);
-    if (ass_renderer) ass_renderer_done(ass_renderer);
+    free_renderer();
     if (ass_library)  ass_library_done(ass_library);
 
     return retval;
@@ -386,12 +438,11 @@ int main(int argc, char *argv[])
         consume_track(ass_renderer, track);
 
         ass_free_track(track);
-        ass_renderer_done(ass_renderer);
-        ass_renderer = NULL;
+        free_renderer();
         ass_clear_fonts(ass_library);
     }
 
-    ass_renderer_done(ass_renderer);
+    free_renderer();
     ass_library_done(ass_library);
 
     return 0;
@@ -426,9 +477,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         ass_free_track(track);
     }
 
-    ass_renderer_done(ass_renderer);
+    free_renderer();
     ass_library_done(ass_library);
-    ass_renderer = NULL;
     ass_library = NULL;
 
     return 0;

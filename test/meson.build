@@ -8,3 +8,14 @@ libass_test = executable(
     dependencies: deps + png_deps,
     link_with: libass_for_tools,
 )
+
+libass_test_compositor = executable(
+    'test_compositor',
+    files('compositor.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+)
+
+test('compositor', libass_test_compositor, args: files('../compare/test/font1.ttf'))

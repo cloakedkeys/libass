@@ -182,8 +182,8 @@ void ass_renderer_done(ASS_Renderer *render_priv)
     if (!render_priv)
         return;
 
-    ass_frame_unref(render_priv->images_root);
-    ass_frame_unref(render_priv->prev_images_root);
+    ass_images_unref(render_priv->images_root);
+    ass_images_unref(render_priv->prev_images_root);
 
     render_context_done(&render_priv->state);
 
@@ -236,6 +236,7 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
     ass_cache_inc_ref(source);
     img->buffer = source ? NULL : bitmap;
     img->ref_count = 0;
+    img->clip = NULL;
 
     return &img->result;
 }
@@ -813,8 +814,13 @@ static void blend_vector_clip(RenderContext *state, ASS_Image *head)
 
         ASS_ImagePriv *priv = (ASS_ImagePriv *) cur;
         priv->buffer = cur->bitmap = nbuffer;
-        ass_cache_dec_ref(priv->source);
-        priv->source = NULL;
+        priv->clip = clip_bm;
+        ass_cache_inc_ref(clip_bm);
+        priv->unclipped = state->clip_drawing_mode ?
+            abuffer : abuffer + atop * as + aleft;
+        priv->clip_x = bx - cur->dst_x;
+        priv->clip_y = by - cur->dst_y;
+        priv->clip_inverse = state->clip_drawing_mode;
     }
 }
 
@@ -3351,7 +3357,7 @@ static int ass_detect_change(ASS_Renderer *priv)
  * \param img image as returned by ass_render_frame().
  *        Only img will be freed, not img->next.
  * \return img->next
- * Should not be called outside of ass_frame_unref
+ * Should not be called outside of ass_images_unref
  * once the image list's refcounting is set up.
  */
 static ASS_Image *ass_free_image(ASS_Image *img) {
@@ -3359,6 +3365,7 @@ static ASS_Image *ass_free_image(ASS_Image *img) {
 
     ASS_ImagePriv *priv = (ASS_ImagePriv *) img;
     ass_cache_dec_ref(priv->source);
+    ass_cache_dec_ref(priv->clip);
     ass_aligned_free(priv->buffer);
     free(priv);
 
@@ -3434,13 +3441,13 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
     // If the last image was skipped in the above loop, *tail may not be NULL and needs to be set to NULL.
     *tail = NULL;
 
-    ass_frame_ref(priv->images_root);
+    ass_images_ref(priv->images_root);
 
     if (detect_change)
         *detect_change = ass_detect_change(priv);
 
     // free the previous image list
-    ass_frame_unref(priv->prev_images_root);
+    ass_images_unref(priv->prev_images_root);
     priv->prev_images_root = NULL;
 
     if (track->parser_priv->prune_delay >= 0)
@@ -3460,7 +3467,7 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
  * \brief Add reference to a frame image list.
  * \param image_list image list returned by ass_render_frame()
  */
-void ass_frame_ref(ASS_Image *img)
+void ass_images_ref(ASS_Image *img)
 {
     if (!img)
         return;
@@ -3471,7 +3478,7 @@ void ass_frame_ref(ASS_Image *img)
  * \brief Release reference to a frame image list.
  * \param image_list image list returned by ass_render_frame()
  */
-void ass_frame_unref(ASS_Image *img)
+void ass_images_unref(ASS_Image *img)
 {
     if (!img || --((ASS_ImagePriv *) img)->ref_count)
         return;

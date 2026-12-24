@@ -69,8 +69,26 @@ static void blend_image(Image8 *frame, int32_t x0, int32_t y0,
     }
 }
 
+// Copy to a frame with inverted alpha as used by blend_image
+static void copy_region(Image8 *frame, const ASS_Region *region)
+{
+    size_t stride = 4 * (size_t) frame->width;
+    uint8_t *dst = frame->buffer + region->dst_y * stride + 4 * (size_t) region->dst_x;
+    const uint8_t *src = region->bitmap;
+    for (int y = 0; y < region->h; y++) {
+        for (int x = 0; x < region->w; x++) {
+            for (int k = 0; k < 3; k++)
+                dst[4 * x + k] = src[4 * x + k];
+            dst[4 * x + 3] = 255 - src[4 * x + 3];
+        }
+        dst += stride;
+        src += region->stride;
+    }
+}
+
+// The result is either in img or, if the compositor is tested, in regions
 static void blend_all(Image8 *frame, int32_t x0, int32_t y0,
-                      const ASS_Image *img)
+                      const ASS_Image *img, const ASS_Region *regions)
 {
     uint8_t *dst = frame->buffer;
     size_t size = (size_t) frame->width * frame->height;
@@ -81,6 +99,9 @@ static void blend_all(Image8 *frame, int32_t x0, int32_t y0,
     }
     for (; img; img = img->next)
         blend_image(frame, x0, y0, img);
+    // regions currently never overlap, so there is no need for blending
+    for (; regions; regions = regions->next)
+        copy_region(frame, regions);
 }
 
 inline static uint16_t abs_diff(uint16_t a, uint16_t b)
@@ -138,7 +159,8 @@ static void calc_grad(const Image16 *target, uint16_t *grad)
 }
 
 static int compare1(const Image16 *target, const uint16_t *grad,
-                    const ASS_Image *img, const char *path, double *result)
+                    const ASS_Image *img, const ASS_Region *regions,
+                    const char *path, double *result)
 {
     Image8 frame;
     frame.width  = target->width;
@@ -148,7 +170,7 @@ static int compare1(const Image16 *target, const uint16_t *grad,
     if (!frame.buffer)
         return 0;
 
-    blend_all(&frame, 0, 0, img);
+    blend_all(&frame, 0, 0, img, regions);
 
     double max_err = 0;
     const uint8_t *ptr = frame.buffer;
@@ -170,11 +192,11 @@ static int compare1(const Image16 *target, const uint16_t *grad,
 }
 
 static int compare(const Image16 *target, const uint16_t *grad,
-                   const ASS_Image *img, const char *path,
-                   double *result, int scale_x, int scale_y)
+                   const ASS_Image *img, const ASS_Region *regions,
+                   const char *path, double *result, int scale_x, int scale_y)
 {
     if (scale_x == 1 && scale_y == 1)
-        return compare1(target, grad, img, path, result);
+        return compare1(target, grad, img, regions, path, result);
     int scale_area = scale_x * scale_y;
 
     Image16 frame;
@@ -193,7 +215,7 @@ static int compare(const Image16 *target, const uint16_t *grad,
         free(frame.buffer);
         return 0;
     }
-    blend_all(&temp, 0, 0, img);
+    blend_all(&temp, 0, 0, img, regions);
 
     uint16_t *dst = frame.buffer;
     const uint8_t *src = temp.buffer;
@@ -321,7 +343,9 @@ Result classify_result(double error)
         return R_FAIL;
 }
 
-static Result process_image(ASS_Renderer *renderer, ASS_Track *track,
+// comp is NULL if the regular output is tested
+static Result process_image(ASS_Renderer *renderer, ASS_Compositor *comp,
+                            ASS_Track *track,
                             const char *input, const char *output,
                             const char *file, int64_t time,
                             int scale_x, int scale_y)
@@ -351,7 +375,19 @@ static Result process_image(ASS_Renderer *renderer, ASS_Track *track,
 
     ass_set_storage_size(renderer, target.width, target.height);
     ass_set_frame_size(renderer, scale_x * target.width, scale_y * target.height);
-    ASS_Image *img = ass_render_frame(renderer, track, time, NULL);
+    ASS_Image *img = NULL;
+    const ASS_Frame *frame = NULL;
+    if (comp) {
+        frame = ass_compositor_render(comp, track, time, NULL);
+        if (!frame) {
+            free(target.buffer);
+            free(grad);
+            out_of_memory();
+            return R_ERROR;
+        }
+    } else {
+        img = ass_render_frame(renderer, track, time, NULL);
+    }
 
     const char *out_file = NULL;
     if (output) {
@@ -359,7 +395,9 @@ static Result process_image(ASS_Renderer *renderer, ASS_Track *track,
         out_file = path;
     }
     double max_err;
-    int res = compare(&target, grad, img, out_file, &max_err, scale_x, scale_y);
+    int res = compare(&target, grad, img, frame ? frame->regions : NULL,
+                      out_file, &max_err, scale_x, scale_y);
+    ass_frame_unref(frame);
     free(target.buffer);
     free(grad);
     if (!res) {
@@ -536,7 +574,7 @@ static bool process_input(ItemList *list, const char *path, ASS_Library *lib)
 
 
 enum {
-    OUTPUT, SCALE, LEVEL, INPUT
+    OUTPUT, SCALE, LEVEL, COMPOSITOR, INPUT
 };
 
 static int *parse_cmdline(int argc, char *argv[])
@@ -554,6 +592,11 @@ static int *parse_cmdline(int argc, char *argv[])
         }
         int index;
         switch (argv[i][1]) {
+        case 'c':
+            if (argv[i][2] || pos[COMPOSITOR])
+                goto fail;
+            pos[COMPOSITOR] = i;
+            continue;
         case 'i':  index = input++;  break;
         case 'o':  index = OUTPUT;   break;
         case 's':  index = SCALE;    break;
@@ -570,9 +613,10 @@ static int *parse_cmdline(int argc, char *argv[])
 fail:
     free(pos);
     const char *fmt =
-        "Usage: %s ([-i] <input-dir>)+ [-o <output-dir>] [-s <scale:1-8>[x<scale:1-8>]] [-p <pass-level:0-3>]\n"
+        "Usage: %s ([-i] <input-dir>)+ [-o <output-dir>] [-s <scale:1-8>[x<scale:1-8>]] [-p <pass-level:0-3>] [-c]\n"
         "\n"
-        "Scale can be a single uniform scaling factor or a pair of independent horizontal and vertical factors. -s N is equivalent to -s NxN.\n";
+        "Scale can be a single uniform scaling factor or a pair of independent horizontal and vertical factors. -s N is equivalent to -s NxN.\n"
+        "-c tests the output of ASS_Compositor instead of ass_render_frame.\n";
     printf(fmt, argv[0] ? argv[0] : "compare");
     return NULL;
 }
@@ -606,6 +650,7 @@ int main(int argc, char *argv[])
         return R_ERROR;
 
     ASS_Library *lib = NULL;
+    ASS_Compositor *comp = NULL;
     ItemList list = {0};
     int result = R_ERROR;
 
@@ -659,6 +704,14 @@ int main(int argc, char *argv[])
         goto end;
     }
     ass_set_fonts(renderer, NULL, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    if (pos[COMPOSITOR]) {
+        comp = ass_compositor_new(renderer, ASS_PIXFMT_RGBA8);
+        if (!comp) {
+            printf("ass_compositor_new failed!\n");
+            ass_renderer_done(renderer);
+            goto end;
+        }
+    }
 
     result = 0;
     size_t prefix = 0;
@@ -691,7 +744,7 @@ int main(int argc, char *argv[])
         total++;
         if (!track)
             continue;
-        Result res = process_image(renderer, track, list.items[i].dir, output,
+        Result res = process_image(renderer, comp, track, list.items[i].dir, output,
                                    name, list.items[i].time,
                                    scale_x, scale_y);
         result = FFMAX(result, res);
@@ -700,6 +753,7 @@ int main(int argc, char *argv[])
     }
     if (track)
         ass_free_track(track);
+    ass_compositor_free(comp);
     ass_renderer_done(renderer);
 
     if (!total) {
