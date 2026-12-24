@@ -535,10 +535,11 @@ FT_Face ass_face_stream(ASS_Library *lib, FT_Library ftlib, const char *name,
 /**
  * \brief Select a face with the given charcode and add it to ASS_Font
  * \param color_only only look for fonts with inherent colors
+ * \param copy add the face again even if it's already available
  * \return index of the new face in font->faces, -1 if failed
  */
 static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
-                    bool color_only)
+                    bool color_only, bool copy)
 {
     char *path;
     char *postscript_name = NULL;
@@ -556,7 +557,7 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
     if (!path)
         return -1;
 
-    for (i = 0; i < font->n_faces; i++) {
+    for (i = 0; i < font->n_faces && !copy; i++) {
         if (font->faces_uid[i] == uid) {
             ass_msg(font->library, MSGL_INFO,
                     "Got a font face that already is available! Skipping.");
@@ -585,7 +586,7 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
         // Uses e.g. SVG; don't try it again, but look for another one
         FT_Done_Face(face);
         ass_font_mark_without_color(fontsel, uid);
-        return add_face(fontsel, font, ch, true);
+        return add_face(fontsel, font, ch, true, copy);
     }
 
     ass_charmap_magic(font->library, face);
@@ -632,7 +633,7 @@ size_t ass_font_construct(void *key, void *value, void *priv)
     font->desc.vertical = desc->vertical;
     font->desc.color = desc->color;
 
-    int error = add_face(render_priv->fontselect, font, 0, false);
+    int error = add_face(render_priv->fontselect, font, 0, false, false);
     if (error == -1)
         font->library = NULL;
     return 1;
@@ -870,7 +871,7 @@ static bool get_color_index(ASS_FontSelector *fontsel, ASS_Font *font,
 {
     for (int i = 0; i < ASS_FONT_MAX_FACES; i++) {
         // This only adds fonts which haven't been checked yet
-        if (i == font->n_faces && add_face(fontsel, font, symbol, true) != i)
+        if (i == font->n_faces && add_face(fontsel, font, symbol, true, false) != i)
             return false;
         *face_index = i;
         *glyph_index = get_color_glyph(font, i, symbol);
@@ -878,6 +879,36 @@ static bool get_color_index(ASS_FontSelector *fontsel, ASS_Font *font,
             return true;
     }
     return false;
+}
+
+/**
+ * \brief Find a glyph using the other charmaps of a face
+ * The charmap of a face is used for all of its text, including what will be
+ * rendered later. So add a copy of the face for the glyph instead of changing it.
+ * \param face_index face to search, will be replaced by the one to be used
+ * \return glyph index, or 0 if there is none
+ */
+static int find_in_charmaps(ASS_FontSelector *fontsel, ASS_Font *font,
+                            uint32_t symbol, int *face_index)
+{
+    FT_Face face = font->faces[*face_index];
+    FT_CharMap charmap = face->charmap;
+    int index = 0, i;
+    for (i = 0; i < face->num_charmaps; i++) {
+        FT_Set_Charmap(face, face->charmaps[i]);
+        index = get_glyph_index(face, symbol);
+        if (index)
+            break;
+    }
+    FT_Set_Charmap(face, charmap);
+    if (!index)
+        return 0;
+    int copy = add_face(fontsel, font, symbol, false, true);
+    if (copy < 0 || font->faces[copy]->num_charmaps <= i)
+        return 0;
+    FT_Set_Charmap(font->faces[copy], font->faces[copy]->charmaps[i]);
+    *face_index = copy;
+    return get_glyph_index(font->faces[copy], symbol);
 }
 
 /**
@@ -942,23 +973,16 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
                 "Glyph 0x%X not found, selecting one more "
                 "font for (%.*s, %d, %d)", symbol, (int) font->desc.family.len, font->desc.family.str,
                 font->desc.bold, font->desc.italic);
-        face_idx = *face_index = add_face(fontsel, font, symbol, false);
+        face_idx = *face_index = add_face(fontsel, font, symbol, false, false);
         if (face_idx >= 0) {
             face = font->faces[face_idx];
             index = ass_font_index_magic(face, symbol);
             if (index)
                 index = FT_Get_Char_Index(face, index);
             if (index == 0 && face->num_charmaps > 0) {
-                int i;
                 ass_msg(font->library, MSGL_WARN,
                     "Glyph 0x%X not found, broken font? Trying all charmaps", symbol);
-                for (i = 0; i < face->num_charmaps; i++) {
-                    FT_Set_Charmap(face, face->charmaps[i]);
-                    index = ass_font_index_magic(face, symbol);
-                    if (index)
-                        index = FT_Get_Char_Index(face, index);
-                    if (index) break;
-                }
+                index = find_in_charmaps(fontsel, font, symbol, face_index);
             }
             if (index == 0) {
                 ass_msg(font->library, MSGL_ERR,
