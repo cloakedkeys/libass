@@ -91,12 +91,6 @@ typedef struct {
 
 // Helpers
 
-static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
-{
-    uint32_t val = a * b + 32767;
-    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
-}
-
 static inline bool rect_is_empty(const ASS_Rect *rect)
 {
     return rect->x_min >= rect->x_max || rect->y_min >= rect->y_max;
