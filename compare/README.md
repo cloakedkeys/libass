@@ -5,7 +5,7 @@ To build a test utility configure libass with the `--enable-compare` flag.
 The utility works with `png` image files so there is external dependency of libpng.
 
 Test program command line:  
-`compare ([-i] <input-dir>)+ [-o <output-dir>] [-s <scale:1-8>[x<scale:1-8>]] [-p <pass-level:0-3>]`
+`compare ([-i] <input-dir>)+ [-o <output-dir>] [-s <scale:1-8>[x<scale:1-8>]] [-p <pass-level:0-3>] [-c]`
 
 * `<input-dir>` is a test input directory, can be several of them;
 * `<output-dir>` if present sets directory to store the rendering results;
@@ -16,6 +16,8 @@ Test program command line:
   - 1: `GOOD` level or less required;
   - 2: `BAD` level or less required, default mode;
   - 3: `FAIL` level or less required, i. e. any difference accepted, error checking mode.
+* `-c` tests the output of `ASS_Compositor` instead of `ass_render_frame`.
+  Results can differ slightly, as it blends with a higher precision than `compare` itself.
 
 An input directory consists of font files (`*.ttf`, `*.otf` and `*.pfb`), subtitle files (`*.ass`), and image files (`*.png`).
 All the fonts required for rendering should be present in the input directories as
