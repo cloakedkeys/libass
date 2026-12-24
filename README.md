@@ -1,3 +1,11 @@
+This is an AI Assisted fork of libass, I wanted to have emojis in subtitles but upstream was dead locked on discussions since 2014. I wanted to see what was possible without being encumbered by decisions made 20+ years ago.
+
+I used Claude Code 5.6 Extra Thinking Level and Gemini Neon High Thinking performed adversarial review.
+
+I had both models research the problems raised in both upstream issues #73 and #381. I found Gemini Neon to be have had a deeper understanding of the technical requirements of the work and a better orchestrator.
+
+I'll share my results later.
+
 libass [![Coverity scan build status](https://scan.coverity.com/projects/3531/badge.svg)](https://scan.coverity.com/projects/3531) [![Build status](https://github.com/libass/libass/actions/workflows/ghci.yml/badge.svg?branch=master&event=push)](https://github.com/libass/libass/actions/workflows/ghci.yml?query=branch%3Amaster+event%3Apush)
 ======
 libass is a portable subtitle renderer for the ASS/SSA (Advanced Substation Alpha/Substation Alpha) subtitle format. It is mostly compatible with VSFilter.
