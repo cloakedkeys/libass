@@ -4,7 +4,6 @@ on:
   push:
     branches: [ master, ci ]
   pull_request:
-    branches: [ master ]
 
 jobs:
   build:
@@ -20,7 +19,8 @@ jobs:
             arch: x64
             msvc: true
             shell: 'pwsh'
-            args: '-Ddefault_library=shared'
+            # Optimized, as this has revealed problems before
+            args: '-Ddefault_library=shared -Dbuildtype=release'
             devenv: |
               Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
               Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
@@ -30,8 +30,7 @@ jobs:
             arch: x86
             msvc: true
             shell: 'pwsh'
-            # Require ASM since this is our only 32-bit Windows job
-            args: '-Ddefault_library=shared -Dasm=enabled'
+            args: '-Ddefault_library=shared'
             devenv: |
               Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
               Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x86 -host_arch=x64"
@@ -57,7 +56,7 @@ jobs:
             os: windows-latest
             msystem: UCRT64
             shell: 'msys2 {0}'
-            args: '-Ddefault_library=both'
+            args: '-Ddefault_library=both -Dbuildtype=release'
 
           - name: Windows (MINGW64)
             os: windows-latest
@@ -67,7 +66,12 @@ jobs:
 
           - name: Ubuntu
             os: ubuntu-latest
-            args: '-Db_sanitize=address,undefined'
+            args: '-Db_sanitize=address,undefined -Dwerror=true'
+
+          - name: Ubuntu (Clang)
+            os: ubuntu-latest
+            cc: clang
+            args: '-Dbuildtype=release -Dwerror=true'
 
           - name: Ubuntu (ARM64)
             os: ubuntu-24.04-arm
@@ -75,6 +79,7 @@ jobs:
 
           - name: macOS
             os: macos-latest
+            args: '-Dbuildtype=release'
 
     defaults:
       run:
@@ -156,17 +161,26 @@ jobs:
               ;;
           esac
 
+      - name: Select compiler
+        if: matrix.config.cc
+        run: |
+          sudo apt-get install ${{ matrix.config.cc }}
+          echo "CC=${{ matrix.config.cc }}" >> "$GITHUB_ENV"
+
       - name: Set up WrapDB
         if: matrix.config.msvc || matrix.config.os == 'macos-latest'
         run: |
           meson wrap update-db
 
+      # Assembly is available everywhere here. Without requiring it, checkasm
+      # would silently be skipped if e.g. NASM can't be found.
       - name: Configure
         run: |
           ${{ matrix.config.devenv }}
-          meson setup build ${{ matrix.config.args }} --wrap-mode=nopromote -Dtest=enabled -Dcompare=enabled -Dprofile=enabled -Dfuzz=enabled '-Dart-samples=${{ env.ART_SAMPLES }}' -Dharfbuzz:icu=disabled
+          meson setup build ${{ matrix.config.args }} --wrap-mode=nopromote -Dasm=enabled -Dcheckasm=enabled -Dtest=enabled -Dcompare=enabled -Dprofile=enabled -Dfuzz=enabled '-Dart-samples=${{ env.ART_SAMPLES }}' -Dharfbuzz:icu=disabled
 
       - name: Build
+        id: build
         run: |
           ${{ matrix.config.devenv }}
           meson compile -C build
@@ -179,6 +193,13 @@ jobs:
         run: |
           ${{ matrix.config.devenv }}
           meson test -C build
+
+      # Already part of the tests above, but this shows all tested functions
+      - name: Run checkasm verbosely
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ${{ matrix.config.devenv }}
+          meson test -C build --verbose checkasm
 
       - name: Dump Meson Debug Info
         if: failure()
