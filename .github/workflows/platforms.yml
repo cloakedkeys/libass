@@ -127,6 +127,7 @@ jobs:
           meson setup build ${{ matrix.args }} --wrap-mode=nopromote -Dasm=enabled -Dcheckasm=enabled -Dtest=enabled -Dcompare=enabled -Dfuzz=enabled '-Dart-samples=${{ env.ART_SAMPLES }}'
 
       - name: Build
+        id: build
         run: |
           ${{ matrix.devenv }}
           meson compile -C build
@@ -136,8 +137,9 @@ jobs:
           ${{ matrix.devenv }}
           meson test -C build --suite libass --verbose checkasm
 
+      # Also if checkasm has failed
       - name: Run all tests
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.devenv }}
           meson test -C build --suite libass --print-errorlogs
