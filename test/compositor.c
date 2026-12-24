@@ -18,7 +18,7 @@
 
 /*
  * Tests the behavior of ASS_Compositor using only the public API.
- * Needs the path of any font, as drawings aren't rendered without one.
+ * Needs the directory with fonts for compare, as nothing is rendered without.
  */
 
 #include <math.h>
@@ -373,21 +373,134 @@ static void test_shared_renderer(ASS_Library *lib, ASS_Renderer *renderer)
     ass_free_track(track2);
 }
 
+static bool add_font(ASS_Library *lib, const char *dir, const char *name)
+{
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        printf("Cannot open font '%s'\n", path);
+        return false;
+    }
+    static char data[1 << 16];
+    size_t size = fread(data, 1, sizeof(data), fp);
+    fclose(fp);
+    ass_add_font(lib, name, data, size);
+    return true;
+}
+
+static void convert_by_source(float rgb[3], ASS_ColorSource source, void *data)
+{
+    ++((int *) data)[source];
+    rgb[0] = source == ASS_COLOR_FONT ? srgb_to_linear(rgb[0]) : 0;
+    rgb[1] = source == ASS_COLOR_FONT ? srgb_to_linear(rgb[1]) : 0;
+    rgb[2] = source == ASS_COLOR_FONT ? srgb_to_linear(rgb[2]) : 0;
+}
+
+static float *render_event(ASS_Library *lib, ASS_Renderer *renderer, bool enable,
+                           const char *text, void (*convert)(float *, ASS_ColorSource, void *),
+                           void *data)
+{
+    char event[256];
+    snprintf(event, sizeof(event), "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
+             "{\\an7\\pos(20,20)\\fs100\\fnTest CBDT}%s\n", text);
+    ASS_Track *track = create_track(lib, event);
+    CHECK(!ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, enable));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    ass_compositor_set_color_func(comp, convert, data);
+    const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(comp, track, 500, NULL));
+    float *pixels = flatten(frame);
+    ass_frame_unref(frame);
+    ass_compositor_free(comp);
+    ass_free_track(track);
+    return pixels;
+}
+
+#define FACE   "\xF0\x9F\x98\x80"   // U+1F600, opaque
+#define BUBBLE "\xF0\x9F\x98\x81"   // U+1F601, partly translucent
+
+static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    static const struct {
+        const char *text;
+        double factor;      // compared to the first one
+    } variants[] = {
+        { FACE BUBBLE, 1 },
+        { "{\\1c&H00FF00&}" FACE BUBBLE, 1 },
+        { "{\\kf50}" FACE BUBBLE, 1 },
+        { "{\\alpha&H80&}" FACE BUBBLE, 127 / 255.0 },
+        { "{\\clip(m 0 0 l 320 0 320 180 0 180)}" FACE BUBBLE, 1 },
+        { "{\\iclip(m 0 0 l 320 0 320 180 0 180)}" FACE BUBBLE, 0 },
+    };
+    float *expected = NULL;
+    for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
+        float *pixels = render_event(lib, renderer, true, variants[i].text, NULL, NULL);
+        double error = 0, max = 0;
+        for (int j = 0; expected && j < N_COMPONENTS; j++)
+            error = fmax(error, fabs(pixels[j] - variants[i].factor * expected[j]));
+        for (int j = 0; j < N_COMPONENTS; j++)
+            max = fmax(max, pixels[j]);
+        if (!i && !max) {
+            printf("Color glyphs are missing, FreeType may lack support for PNG\n");
+            free(pixels);
+            return;
+        }
+        if (error > 0.1 / 255) {
+            printf("%s: error of %.3f/255\n", variants[i].text, 255 * error);
+            failures++;
+        }
+        if (expected)
+            free(pixels);
+        else
+            expected = pixels;
+    }
+
+    // Colors have to be converted without alpha
+    int n_calls[2] = {0};
+    float *pixels = render_event(lib, renderer, true, "{\\blur2}" FACE BUBBLE,
+                                 convert_by_source, n_calls);
+    float *original = render_event(lib, renderer, true, "{\\blur2}" FACE BUBBLE, NULL, NULL);
+    CHECK(n_calls[ASS_COLOR_FONT] > 0 && n_calls[ASS_COLOR_FONT] < 50000);
+    double error = 0;
+    for (int i = 0; i < N_COMPONENTS; i++) {
+        double alpha = original[i | 3];
+        double val = i % 4 == 3 ? alpha : alpha ? alpha * srgb_to_linear(original[i] / alpha) : 0;
+        error = fmax(error, fabs(pixels[i] - val));
+    }
+    if (error > 0.5 / 255) {
+        printf("converted colors: error of %.3f/255\n", 255 * error);
+        failures++;
+    }
+    free(pixels);
+    free(original);
+    free(expected);
+
+    // Such fonts must not be used unless enabled
+    pixels = render_event(lib, renderer, false, FACE BUBBLE, NULL, NULL);
+    for (int i = 0; i < N_COMPONENTS; i += 4)
+        if (pixels[i] != 0 && fabs(pixels[i] / pixels[i + 3] - 0xF0 / 255.0) > 0.01) {
+            CHECK(!"color glyph despite being disabled");
+            break;
+        }
+    free(pixels);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
-        printf("Usage: %s [<font-file>]\n", argv[0]);
+        printf("Usage: %s [<font-directory>]\n", argv[0]);
         return 1;
     }
 
     // Automake doesn't support arguments, but sets srcdir
-    char path[4096];
-    const char *font = argv[1];
-    if (!font) {
+    char path[3072], font[4096];
+    const char *dir = argv[1];
+    if (!dir) {
         const char *srcdir = getenv("srcdir");
-        snprintf(path, sizeof(path), "%s/compare/test/font1.ttf", srcdir ? srcdir : ".");
-        font = path;
+        snprintf(path, sizeof(path), "%s/compare/test", srcdir ? srcdir : ".");
+        dir = path;
     }
+    snprintf(font, sizeof(font), "%s/font1.ttf", dir);
     FILE *fp = fopen(font, "rb");
     if (!fp) {
         printf("Cannot open font '%s', skipping test\n", font);
@@ -402,6 +515,7 @@ int main(int argc, char *argv[])
 
     ASS_Library *lib = check_alloc(ass_library_init());
     ass_set_message_cb(lib, msg_callback, NULL);
+    bool has_color_font = add_font(lib, dir, "color/cbdt.ttf");
     ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
     ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
     ass_set_storage_size(renderer, WIDTH, HEIGHT);
@@ -411,6 +525,12 @@ int main(int argc, char *argv[])
     test_pixels(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
+    if (has_color_font) {
+        test_color_glyphs(lib, renderer);
+        // Everything cached belongs to the old fonts
+        ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+        test_color_glyphs(lib, renderer);
+    }
 
     // Frames can outlive everything else
     ASS_Track *track = create_track(lib, EVENT("00", "01", TOP_BOX));
