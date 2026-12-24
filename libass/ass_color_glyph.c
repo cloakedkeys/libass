@@ -885,18 +885,22 @@ static void init_border(BorderParams *params, const DistanceField *field,
     double step[2] = {
         hypot(pos->dx[0], pos->dy[0]), hypot(pos->dx[1], pos->dy[1])
     };
+    // Done for each block with perspective, so avoid slow functions
     int zoom = 0;
-    while (ldexp(FFMAX(step[0], step[1]), zoom) < 1 && zoom < 8)
+    while (FFMAX(step[0], step[1]) * (1 << zoom) < 1 && zoom < 8)
         zoom++;
+    double scale = 0.5 * (1 << zoom);
     for (int i = 0; i < 2; i++) {
-        params->dx[i] = to_position(ldexp(0.5 * pos->dx[i], zoom));
-        params->dy[i] = to_position(ldexp(0.5 * pos->dy[i], zoom));
+        params->dx[i] = to_position(scale * pos->dx[i]);
+        params->dy[i] = to_position(scale * pos->dy[i]);
     }
-    double max = ldexp(max_slope * hypot(step[0], step[1]), zoom + field->frac_bits + 16);
-    params->shift = zoom;
-    while (params->shift < 31 && ldexp(max, -params->shift) > MAX_BORDER_GRADIENT)
-        params->shift++;
-    params->depth_shift = params->shift - zoom;
+    double max = max_slope * hypot(step[0], step[1]) * (1 << (field->frac_bits + 16));
+    params->depth_shift = 0;
+    while (zoom + params->depth_shift < 31 && max > MAX_BORDER_GRADIENT) {
+        max *= 0.5;
+        params->depth_shift++;
+    }
+    params->shift = zoom + params->depth_shift;
 }
 
 /**
