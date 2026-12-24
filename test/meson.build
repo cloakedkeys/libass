@@ -8,3 +8,12 @@ libass_test = executable(
     dependencies: deps + png_deps,
     link_with: libass_for_tools,
 )
+
+test('load_file', executable(
+    'test_load_file',
+    files('load_file.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+))

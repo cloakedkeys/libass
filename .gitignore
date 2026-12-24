@@ -18,6 +18,7 @@ Makefile.in
 /stamp-h1
 
 # Test programs
+/test/load_file
 /test/test
 /compare/compare
 /profile/profile
