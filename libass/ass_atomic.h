@@ -89,6 +89,31 @@ static inline bool ass_refcount_dec(ASS_RefCount *count)
     return atomic_fetch_sub_explicit(count, 1, memory_order_acq_rel) == 1;
 }
 
+#elif defined(__TINYC__) && (defined(__i386__) || defined(__x86_64__))
+
+typedef volatile unsigned ASS_RefCount;
+
+static inline unsigned ass_refcount_add(ASS_RefCount *count, unsigned val)
+{
+    __asm__ __volatile__("lock; xaddl %0, %1" : "+r"(val), "+m"(*count) : : "memory");
+    return val;     // previous value
+}
+
+static inline void ass_refcount_init(ASS_RefCount *count)
+{
+    *count = 1;
+}
+
+static inline void ass_refcount_inc(ASS_RefCount *count)
+{
+    ass_refcount_add(count, 1);
+}
+
+static inline bool ass_refcount_dec(ASS_RefCount *count)
+{
+    return ass_refcount_add(count, -1) == 1;
+}
+
 #else
 #error "No atomic operations known for this compiler"
 #endif

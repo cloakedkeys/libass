@@ -42,6 +42,8 @@
 #if FREETYPE_MAJOR == 2 && FREETYPE_MINOR < 6
 // The lowercase name is still included (as a macro) but deprecated as of 2.6, so avoid using it if we can
 #define FT_SFNT_OS2 ft_sfnt_os2
+#define FT_SFNT_HEAD ft_sfnt_head
+#define FT_SFNT_HHEA ft_sfnt_hhea
 #endif
 
 /**
