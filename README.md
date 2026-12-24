@@ -4,7 +4,7 @@ I used Claude Code 5.6 Extra Thinking Level and Gemini Neon High Thinking perfor
 
 I had both models research the problems raised in both upstream issues #73 and #381. I found Gemini Neon to be have had a deeper understanding of the technical requirements of the work and a better orchestrator.
 
-I'll share my results later.
+I'll share my full results later once I'm done with seeing how it is on a HDR monitor.
 
 libass [![Coverity scan build status](https://scan.coverity.com/projects/3531/badge.svg)](https://scan.coverity.com/projects/3531) [![Build status](https://github.com/libass/libass/actions/workflows/ghci.yml/badge.svg?branch=master&event=push)](https://github.com/libass/libass/actions/workflows/ghci.yml?query=branch%3Amaster+event%3Apush)
 ======
