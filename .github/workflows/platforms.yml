@@ -1,0 +1,149 @@
+name: Platform tests
+
+# Unlike the other workflows, this also runs for pull requests which are based
+# on another branch than master.
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest commit of a pull request matters
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (GCC)
+            os: ubuntu-latest
+            cc: gcc
+            args: '-Dbuildtype=release -Dwerror=true'
+
+          - name: Linux (Clang)
+            os: ubuntu-latest
+            cc: clang
+            args: '-Dbuildtype=release -Dwerror=true'
+
+          - name: Linux (GCC, ASan + UBSan)
+            os: ubuntu-latest
+            cc: gcc
+            args: '-Db_sanitize=address,undefined'
+
+          - name: macOS (ARM64)
+            os: macos-latest
+            args: '-Dbuildtype=release'
+
+          - name: Windows (MSVC x64)
+            os: windows-latest
+            msvc: true
+            shell: pwsh
+            args: '-Dbuildtype=release -Dharfbuzz:icu=disabled'
+            # Has to be repeated for each step
+            devenv: |
+              Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+              Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+
+          - name: Windows (MinGW-w64 GCC)
+            os: windows-latest
+            msystem: UCRT64
+            shell: 'msys2 {0}'
+            args: '-Dbuildtype=release'
+
+    defaults:
+      run:
+        shell: ${{ matrix.shell || 'bash' }}
+
+    env:
+      ART_SAMPLES: ${{ github.workspace }}/ext_art-samples
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download test samples
+        uses: actions/checkout@v6
+        with:
+          repository: libass/libass-tests
+          path: ext_art-samples
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ${{ matrix.cc }} meson ninja-build nasm pkg-config \
+            libfontconfig-dev libfreetype-dev libfribidi-dev libharfbuzz-dev libpng-dev
+          echo "CC=${{ matrix.cc }}" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install meson ninja pkg-config freetype fribidi harfbuzz libpng
+
+      - name: Install dependencies (MinGW)
+        if: matrix.msystem
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          pacboy: >-
+            cc
+            freetype
+            fribidi
+            harfbuzz
+            libpng
+            meson
+            nasm
+            ninja
+            pkgconf
+
+      # Libraries are built from source by Meson
+      - name: Install dependencies (MSVC)
+        if: matrix.msvc
+        run: |
+          python -m pip install meson ninja
+          choco install nasm --no-progress -y
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Could not find a Visual Studio installation" }
+          "VS=$vsPath" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force subprojects | Out-Null
+          meson wrap update-db
+
+      # SIMD has to be available, otherwise checkasm would silently be skipped
+      - name: Configure
+        run: |
+          ${{ matrix.devenv }}
+          meson setup build ${{ matrix.args }} --wrap-mode=nopromote -Dasm=enabled -Dcheckasm=enabled -Dtest=enabled -Dcompare=enabled -Dfuzz=enabled '-Dart-samples=${{ env.ART_SAMPLES }}'
+
+      - name: Build
+        id: build
+        run: |
+          ${{ matrix.devenv }}
+          meson compile -C build
+
+      - name: Run checkasm
+        run: |
+          ${{ matrix.devenv }}
+          meson test -C build --suite libass --verbose checkasm
+
+      # Also if checkasm has failed
+      - name: Run all tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ${{ matrix.devenv }}
+          meson test -C build --suite libass --print-errorlogs
+
+      - name: Show configuration log
+        if: failure()
+        run: cat build/meson-logs/meson-log.txt
