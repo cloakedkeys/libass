@@ -214,6 +214,8 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     if (flags & ASS_CPU_FLAG_ARM_NEON) {
         ALL_PROTOTYPES(16, neon)
         ALL_FUNCTIONS(4, 16, neon)
+        COLOR_PROTOTYPES(neon)
+        COLOR_FUNCTIONS(neon)
         return engine;
     }
 #endif

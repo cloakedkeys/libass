@@ -36,6 +36,7 @@ src_aarch64 = files(
     'aarch64/be_blur.S',
     'aarch64/blend_bitmaps.S',
     'aarch64/blur.S',
+    'aarch64/color_neon.c',
     'aarch64/rasterizer.S',
 )
 src_fontconfig = files('ass_fontconfig.c')
