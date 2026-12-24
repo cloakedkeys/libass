@@ -840,33 +840,52 @@ static bool is_requested_font(const ASS_Font *font)
         (family.len == len || family.str[len] == ' ');
 }
 
+// Visible characters which are parts of emoji sequences.
+// Their glyphs often have no colors, only those for the whole sequence do.
+static bool is_emoji_component(uint32_t symbol)
+{
+    return symbol < 0x80 || symbol == 0x20E3 ||         // keycaps
+        (symbol >= 0x1F1E6 && symbol <= 0x1F1FF) ||     // flags
+        (symbol >= 0x1F3FB && symbol <= 0x1F3FF);       // skin tones
+}
+
+// Get the index of a glyph with inherent colors, 0 if there is none
+static int get_color_glyph(const ASS_Font *font, int face_index, uint32_t symbol)
+{
+    FT_Face face = font->faces[face_index];
+    if (!ass_face_has_color(face))
+        return 0;
+    int index = get_glyph_index(face, symbol);
+    return index && (ass_face_has_color_bitmaps(face) || is_emoji_component(symbol) ||
+                     ass_colr_has_glyph(font, face_index, index)) ? index : 0;
+}
+
 /**
  * \brief Like ass_font_get_index, but only finds glyphs with inherent colors.
  */
 static bool get_color_index(ASS_FontSelector *fontsel, ASS_Font *font,
                             uint32_t symbol, int *face_index, int *glyph_index)
 {
-    int i = 0;
-    for (; i < font->n_faces; i++)
-        if (ass_face_has_color(font->faces[i]) &&
-                get_glyph_index(font->faces[i], symbol))
-            break;
-    if (i == font->n_faces)
-        i = add_face(fontsel, font, symbol, true);
-    if (i < 0 || !ass_face_has_color(font->faces[i]))
-        return false;
-    *face_index = i;
-    *glyph_index = get_glyph_index(font->faces[i], symbol);
-    return *glyph_index;
+    for (int i = 0; i < ASS_FONT_MAX_FACES; i++) {
+        // This only adds fonts which haven't been checked yet
+        if (i == font->n_faces && add_face(fontsel, font, symbol, true) != i)
+            return false;
+        *face_index = i;
+        *glyph_index = get_color_glyph(font, i, symbol);
+        if (*glyph_index)
+            return true;
+    }
+    return false;
 }
 
 /**
  * \brief Get glyph and face index
  * Finds a face that has the requested codepoint and returns both face
  * and glyph index.
+ * \param preferred_face face to be used if it has a color glyph, or -1
  */
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
-                       uint32_t symbol, Presentation presentation,
+                       uint32_t symbol, Presentation presentation, int preferred_face,
                        int *face_index, int *glyph_index)
 {
     int index = 0;
@@ -882,6 +901,15 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
     if (font->n_faces == 0) {
         *face_index = 0;
         return 0;
+    }
+
+    if (font->desc.color && presentation != PRESENTATION_TEXT &&
+            preferred_face >= 0 && preferred_face < font->n_faces) {
+        *glyph_index = get_color_glyph(font, preferred_face, symbol);
+        if (*glyph_index) {
+            *face_index = preferred_face;
+            return 1;
+        }
     }
 
     if (!font->desc.color)

@@ -835,14 +835,23 @@ find_font(ASS_FontSelector *priv,
     return selected ? open_font(selected, index, postscript_name, uid, stream) : NULL;
 }
 
-static ASS_FontInfo *find_loaded_color_font(ASS_FontSelector *priv, uint32_t code)
+static bool has_face(const ASS_Font *font, int uid)
+{
+    for (int i = 0; i < font->n_faces; i++)
+        if (font->faces_uid[i] == uid)
+            return true;
+    return false;
+}
+
+static ASS_FontInfo *find_loaded_color_font(ASS_FontSelector *priv,
+                                            const ASS_Font *exclude, uint32_t code)
 {
     ASS_FontInfo *selected = NULL;
     for (int i = 0; i < priv->n_font; i++) {
         ASS_FontInfo *font = &priv->font_infos[i];
         bool is_embedded = font->provider == priv->embedded_provider;
         if (!font->has_color || (selected && !is_embedded) ||
-                !check_glyph(font, code))
+                (exclude && has_face(exclude, font->uid)) || !check_glyph(font, code))
             continue;
         selected = font;
         if (is_embedded)
@@ -879,14 +888,15 @@ static bool load_system_color_font(ASS_FontSelector *priv)
 /**
  * \brief Find any font with inherent colors that contains the given character.
  * Attached fonts are preferred, as they are what the author has seen.
+ * \param exclude don't return any of its faces, can be NULL
  */
-static char *find_color_font(ASS_FontSelector *priv, int *index,
+static char *find_color_font(ASS_FontSelector *priv, const ASS_Font *exclude, int *index,
                              char **postscript_name, int *uid,
                              ASS_FontStream *stream, uint32_t code)
 {
-    ASS_FontInfo *selected = find_loaded_color_font(priv, code);
+    ASS_FontInfo *selected = find_loaded_color_font(priv, exclude, code);
     if (!selected && load_system_color_font(priv))
-        selected = find_loaded_color_font(priv, code);
+        selected = find_loaded_color_font(priv, exclude, code);
     return selected ? open_font(selected, index, postscript_name, uid, stream) : NULL;
 }
 
@@ -985,7 +995,7 @@ char *ass_font_select(ASS_FontSelector *priv,
     ASS_FontProvider *default_provider = priv->default_provider;
 
     if (color_only) {
-        res = find_color_font(priv, index, postscript_name, uid, data, code);
+        res = find_color_font(priv, font, index, postscript_name, uid, data, code);
         if (!res)
             return NULL;    // will be called again without color_only
     }
@@ -1019,7 +1029,7 @@ char *ass_font_select(ASS_FontSelector *priv,
     }
 
     if (!res && font->desc.color && code)
-        res = find_color_font(priv, index, postscript_name, uid, data, code);
+        res = find_color_font(priv, NULL, index, postscript_name, uid, data, code);
 
     if (!res && priv->path_default) {
         res = priv->path_default;

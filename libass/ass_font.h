@@ -70,7 +70,7 @@ typedef enum {
 } Presentation;
 
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
-                       uint32_t symbol, Presentation presentation,
+                       uint32_t symbol, Presentation presentation, int preferred_face,
                        int *face_index, int *glyph_index);
 uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol);
 bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
