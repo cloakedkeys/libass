@@ -400,7 +400,7 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
     Batch batches[MAX_BATCHES];
     size_t n_batches = 0, n_images = 0;
     int64_t area = 0, max_area = MAX_BATCH_AREA *
-        (int64_t) comp->renderer->width * comp->renderer->height;
+        (int64_t) comp->renderer->frame.width * comp->renderer->frame.height;
     for (const ASS_Image *img = images; img; img = img->next)
         if (!is_empty(img))
             index[n_images++] = batch_image(batches, &n_batches, img, &area, max_area);

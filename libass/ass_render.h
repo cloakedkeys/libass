@@ -93,6 +93,17 @@ typedef struct {
     char *default_family;
 } ASS_Settings;
 
+// How the frame and the video within it are mapped to pixels
+typedef struct {
+    int width, height;          // screen dimensions (the whole frame from ass_set_frame_size)
+    int left_margin, top_margin;    // API margins
+    int content_width;          // content frame width ( = screen width - API margins )
+    int content_height;         // content frame height ( = screen height - API margins )
+    double fit_width;           // content frame width without zoom & pan (fit to screen & letterboxed)
+    double fit_height;          // content frame height without zoom & pan (fit to screen & letterboxed)
+    double par_scale_x;         // x scale applied to all glyphs to preserve text aspect ratio
+} FrameGeometry;
+
 // a rendered event
 typedef struct {
     ASS_Image *imgs;
@@ -232,6 +243,7 @@ struct render_context {
     RasterizerData rasterizer;
 
     ASS_Event *event;
+    const FrameGeometry *frame; // used for this event
     ASS_Style *style;
 
     ASS_Font *font;
@@ -353,14 +365,9 @@ struct ass_renderer {
     int eimg_size;              // allocated buffer size
 
     // frame-global data
-    int width, height;          // screen dimensions (the whole frame from ass_set_frame_size)
-    int frame_content_height;   // content frame height ( = screen height - API margins )
-    int frame_content_width;    // content frame width ( = screen width - API margins )
-    double fit_height;          // content frame height without zoom & pan (fit to screen & letterboxed)
-    double fit_width;           // content frame width without zoom & pan (fit to screen & letterboxed)
+    FrameGeometry frame;
     ASS_Track *track;
     long long time;             // frame's timestamp, ms
-    double par_scale_x;        // x scale applied to all glyphs to preserve text aspect ratio
 
     RenderContext state;
     CacheStore cache;
