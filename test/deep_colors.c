@@ -36,7 +36,7 @@
 #define EXIT_SKIPPED 77
 
 static int failures = 0;
-static int n_warnings;
+static int n_warnings, n_missing;
 
 #define CHECK(cond) \
     do { \
@@ -61,6 +61,8 @@ static void msg_callback(int level, const char *fmt, va_list va, void *data)
     (void) data;
     if (level <= 2 && strstr(fmt, "Ignoring invalid"))
         n_warnings++;
+    if (level <= 2 && strstr(fmt, "no style named"))
+        n_missing++;
 }
 
 typedef struct {
@@ -89,23 +91,27 @@ static ASS_Compositor *comp;
 #define OUTLINE16   COLOR(0x7788, 0x5566, 0x3344)
 #define BACK16      COLOR(0x8899, 0x6677, 0x4455)
 
-static ASS_Track *create_track(const char *styles, const char *events)
+static ASS_Track *create_track_with_info(const char *info, const char *styles, const char *events)
 {
     static const char start[] =
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
         "PlayResX: 320\n"
-        "PlayResY: 180\n"
-        "[V4+ Styles]\n";
+        "PlayResY: 180\n";
     static const char middle[] =
         "\n[Events]\n"
         "Format: Layer, Start, End, Style, Text\n";
-    size_t size = sizeof(start) + sizeof(middle) + strlen(styles) + strlen(events);
+    size_t size = sizeof(start) + sizeof(middle) + strlen(info) + strlen(styles) + strlen(events) + 32;
     char *buf = check_alloc(malloc(size));
-    int len = snprintf(buf, size, "%s%s%s%s", start, styles, middle, events);
+    int len = snprintf(buf, size, "%s%s\n[V4+ Styles]\n%s%s%s", start, info, styles, middle, events);
     ASS_Track *track = check_alloc(ass_read_memory(lib, buf, len, NULL));
     free(buf);
     return track;
+}
+
+static ASS_Track *create_track(const char *styles, const char *events)
+{
+    return create_track_with_info("", styles, events);
 }
 
 static ASS_Track *create_default_track(const char *events)
@@ -343,6 +349,108 @@ static void test_styles(void)
         check_color(__LINE__, "many", render_pixel(track, 1000 * i, 100, 75),
                     i % 7 ? COLOR8(0x30, 0x20, 0x10) : COLOR(1000 * i, 0x2222, 0x1111));
     ass_free_track(track);
+}
+
+static void test_style_headers(void)
+{
+#define PRIMARY8    COLOR8(0x30, 0x20, 0x10)
+#define SECONDARY8  COLOR8(0x60, 0x50, 0x40)
+#define OUTLINE8    COLOR8(0x90, 0x80, 0x70)
+#define BACK8       COLOR8(0xC0, 0xB0, 0xA0)
+#define P16 "Style PrimaryColour16: &H112233445566&=Sign"
+#define OTHER16 COLOR(0x9ABC, 0x5678, 0x1234)
+    const struct {
+        const char *info;
+        Color primary, secondary, outline, back;
+        int n_warnings, n_missing;
+    } tests[] = {
+        { "", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { P16, PRIMARY16, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style SecondaryColour16: &H223344556677&=Sign", PRIMARY8, SECONDARY16, OUTLINE8, BACK8 },
+        { "Style OutlineColour16: &H334455667788&=Sign", PRIMARY8, SECONDARY8, OUTLINE16, BACK8 },
+        { "Style BackColour16: &H445566778899&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK16 },
+        { P16 "\nStyle SecondaryColour16: &H223344556677&=Sign\nStyle OutlineColour16: "
+          "&H334455667788&=Sign\nStyle BackColour16: &H445566778899&=Sign",
+          PRIMARY16, SECONDARY16, OUTLINE16, BACK16 },
+        // Values
+        { "Style PrimaryColour16:112233445566=Sign", PRIMARY16, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16: \t &h12345678abcd& \t = \t Default \t , Sign ",
+          COLOR(0xABCD, 0x5678, 0x1234), SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16: &H112233&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 1 },
+        { "Style PrimaryColour16: &H00112233445566&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 1 },
+        { "Style PrimaryColour16: 0x112233445566=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 1 },
+        { "Style PrimaryColour16: =Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 1 },
+        { "Style PrimaryColour16: &H112233445566&", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 1 },
+        { "Style PrimaryColour16:", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 1 },
+        { P16 "\nStyle PrimaryColour16: x=Sign", PRIMARY16, SECONDARY8, OUTLINE8, BACK8, 1 },
+        // Names of styles
+        { "Style PrimaryColour16: &H112233445566&=", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16: &H112233445566&=Default", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16: &H112233445566&=sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8, 0, 1 },
+        { P16 "\nStyle PrimaryColour16: &H123456789ABC&=Sign", OTHER16, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16: &H123456789ABC&=Sign\n" P16, PRIMARY16, SECONDARY8, OUTLINE8, BACK8 },
+        // Together with other headers for the same style
+        { P16 "\nStyle Role: Typesetting=Sign\nStyle Group: Songs=Sign",
+          PRIMARY16, SECONDARY8, OUTLINE8, BACK8 },
+        // Unknown headers are just ignored
+        { "Style PrimaryColour: &H112233445566&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style primarycolour16: &H112233445566&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16 : &H112233445566&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style PrimaryColour16", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "Style ", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+        { "PrimaryColour16: &H112233445566&=Sign", PRIMARY8, SECONDARY8, OUTLINE8, BACK8 },
+    };
+    static const char styles[] = "Format: " FORMAT "\nStyle: Default,Font,40," STYLE8
+                                 "\nStyle: Sign,Font,40," STYLE8 "\n";
+    static const char events[] = EVENT("Sign", "\\bord10\\shad20\\kf1000");
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        // It doesn't matter if styles already are defined
+        for (int later = 0; later < 2; later++) {
+            char buf[1024];
+            snprintf(buf, sizeof(buf), "%s[Script Info]\n%s\n", styles, later ? tests[i].info : "");
+            n_warnings = n_missing = 0;
+            ASS_Track *track = create_track_with_info(later ? "" : tests[i].info, buf, events);
+            CHECK(n_warnings == tests[i].n_warnings && n_missing == tests[i].n_missing);
+            check_color(__LINE__, tests[i].info, render_pixel(track, 5000, 60, 75), tests[i].primary);
+            check_color(__LINE__, tests[i].info, render_pixel(track, 5000, 140, 75), tests[i].secondary);
+            check_color(__LINE__, tests[i].info, render_pixel(track, 5000, 45, 75), tests[i].outline);
+            check_color(__LINE__, tests[i].info, render_pixel(track, 5000, 175, 75), tests[i].back);
+            // Not visible to the application
+            CHECK(track->styles[track->n_styles - 1].PrimaryColour == 0x30201000);
+            ass_free_track(track);
+        }
+    }
+
+    // Headers are more important than columns
+    for (int later = 0; later < 2; later++) {
+        ASS_Track *track = create_track_with_info(
+            later ? "" : "Style PrimaryColour16: &H123456789ABC&=Deep",
+            later ? "Format: " FORMAT FORMAT16 "\nStyle: Deep,Font,40," STYLE8 "," STYLE16
+                    "\n[Script Info]\nStyle PrimaryColour16: &H123456789ABC&=Deep" :
+                    "Format: " FORMAT FORMAT16 "\nStyle: Deep,Font,40," STYLE8 "," STYLE16,
+            EVENT("Deep", "\\bord10"));
+        check_color(__LINE__, "header and column", render_pixel(track, 0, 100, 75), OTHER16);
+        check_color(__LINE__, "header and column", render_pixel(track, 0, 45, 75), OUTLINE16);
+        ass_free_track(track);
+    }
+
+    // Forced colors and changes by the application are used instead
+    char forced[] = "Sign.PrimaryColour=&H00030201";
+    char *list[] = { forced, NULL };
+    for (int i = 0; i < 2; i++) {
+        const Color expected = i ? COLOR8(1, 2, 3) : PRIMARY16;
+        ass_set_style_overrides(lib, i ? list : NULL);
+        ASS_Track *track = create_track_with_info(P16, styles, EVENT("Sign", ""));
+        check_color(__LINE__, "forced", render_pixel(track, 0, 100, 75), expected);
+        ASS_Style *style = track->styles + track->n_styles - 1;
+        style->PrimaryColour |= 0x40;
+        const ASS_Image *img = ass_render_frame(renderer, track, 0, NULL);
+        CHECK(img && img->color == (to_8bit(expected) | 0x40));
+        style->PrimaryColour = 0x04050600;
+        check_color(__LINE__, "changed", render_pixel(track, 0, 100, 75), COLOR8(4, 5, 6));
+        ass_free_track(track);
+    }
+    ass_set_style_overrides(lib, NULL);
 }
 
 // Changes by the application
@@ -760,6 +868,7 @@ int main(int argc, char *argv[])
 
     test_tags();
     test_styles();
+    test_style_headers();
     test_api();
     test_uses();
     test_changes();
