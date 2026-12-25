@@ -69,12 +69,24 @@ typedef struct {
     const char *group;      // one of the groups of the track, or NULL
 } StyleExtra;
 
-// A style listed in a header like "Style Role", which usually is defined later
+// Names of headers like "Style Role". The first ones are colors, in the same
+// order as in StyleColors16.
+typedef enum {
+    STYLE_HEADER_ROLE = 4,
+    STYLE_HEADER_GROUP,
+    N_STYLE_HEADERS
+} StyleHeaderType;
+
+// A style listed in such a header, which usually is defined later
 typedef struct {
     char *style;
-    const char *group;      // same as in StyleExtra, NULL if the header is for roles
-    ASS_RegionRole role;    // only valid without group
+    StyleHeaderType type;
     bool found;             // whether there is any style with this name
+    union {
+        uint16_t rgb[3];
+        ASS_RegionRole role;
+        const char *group;  // same as in StyleExtra
+    } value;
 } StyleHeader;
 
 struct parser_priv {
