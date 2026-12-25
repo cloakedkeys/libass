@@ -1040,7 +1040,7 @@ static ASS_Style *handle_selective_style_overrides(RenderContext *state,
     // The user style was set with ass_set_selective_style_override().
     ASS_Style *user = &render_priv->user_override_style;
     ASS_Style *new = &state->override_style_temp_storage;
-    int explicit = state->explicit;
+    bool typesetting = state->role == ASS_ROLE_TYPESETTING;
     int requested = render_priv->settings.selective_style_overrides;
     double scale;
 
@@ -1054,11 +1054,14 @@ static ASS_Style *handle_selective_style_overrides(RenderContext *state,
     *new = *rstyle;
 
     state->apply_font_scale =
-        !explicit || !(requested & ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE);
+        !typesetting || !(requested & ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE);
 
-    // On positioned events, do not apply most overrides.
-    if (explicit)
+    // On typesetting, do not apply most overrides.
+    if (typesetting)
         requested = 0;
+    // Dialogue can still be positioned explicitly. Don't move it then.
+    if (state->explicit)
+        requested &= ~(ASS_OVERRIDE_BIT_ALIGNMENT | ASS_OVERRIDE_BIT_MARGINS);
 
     if (requested & ASS_OVERRIDE_BIT_STYLE)
         requested |= ASS_OVERRIDE_BIT_FONT_NAME |
@@ -1068,8 +1071,15 @@ static ASS_Style *handle_selective_style_overrides(RenderContext *state,
                      ASS_OVERRIDE_BIT_ATTRIBUTES;
 
     // Copies fields even not covered by any of the other bits.
-    if (requested & ASS_OVERRIDE_FULL_STYLE)
+    if (requested & ASS_OVERRIDE_FULL_STYLE) {
         *new = *user;
+        if (state->explicit) {
+            new->Alignment = rstyle->Alignment;
+            new->MarginL = rstyle->MarginL;
+            new->MarginR = rstyle->MarginR;
+            new->MarginV = rstyle->MarginV;
+        }
+    }
 
     // The user style is supposed to be independent of the script resolution.
     // Treat the user style's values as if they were specified for a script with
@@ -1244,6 +1254,20 @@ void ass_reset_render_context(RenderContext *state, ASS_Style *style)
 }
 
 /**
+ * \brief Find out what an event is used for.
+ * Deliberately doesn't affect state->explicit, which changes the layout.
+ */
+static ASS_RegionRole get_role(const RenderContext *state)
+{
+    const char *text = state->event->Text;
+    if (!strncmp(text, "{dialogue}", 10))
+        return ASS_ROLE_DIALOGUE;
+    if (!strncmp(text, "{ts}", 4))
+        return ASS_ROLE_TYPESETTING;
+    return state->explicit ? ASS_ROLE_TYPESETTING : ASS_ROLE_DIALOGUE;
+}
+
+/**
  * \brief Start new event. Reset state.
  */
 static void
@@ -1279,6 +1303,7 @@ init_render_context(RenderContext *state, ASS_Event *event)
     ass_apply_transition_effects(state);
     state->explicit = state->evt_type != EVENT_NORMAL ||
                       ass_event_has_hard_overrides(event->Text);
+    state->role = get_role(state);
 
     ass_reset_render_context(state, NULL);
     state->alignment = state->style->Alignment;
@@ -3023,20 +3048,6 @@ static void add_background(RenderContext *state, EventImages *event_images)
 }
 
 /**
- * \brief Find out what an event is used for.
- * Deliberately doesn't affect state->explicit, which changes the layout.
- */
-static ASS_RegionRole get_role(const RenderContext *state)
-{
-    const char *text = state->event->Text;
-    if (!strncmp(text, "{dialogue}", 10))
-        return ASS_ROLE_DIALOGUE;
-    if (!strncmp(text, "{ts}", 4))
-        return ASS_ROLE_TYPESETTING;
-    return state->explicit ? ASS_ROLE_TYPESETTING : ASS_ROLE_DIALOGUE;
-}
-
-/**
  * \brief Main ass rendering function, glues everything together
  * \param event event to render
  * \param event_images struct containing resulting images, will also be initialized
@@ -3256,9 +3267,8 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     if (state->border_style == 4)
         add_background(state, event_images);
 
-    ASS_RegionRole role = get_role(state);
     for (ASS_Image *img = event_images->imgs; img; img = img->next)
-        ((ASS_ImagePriv *) img)->role = role;
+        ((ASS_ImagePriv *) img)->role = state->role;
 
     ass_shaper_cleanup(state->shaper, text_info);
     free_render_context(state);

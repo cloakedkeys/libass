@@ -132,17 +132,23 @@ Each region has a `role`, and never contains anything with the other one:
 - `ASS_ROLE_DIALOGUE`: everything else, to be displayed like a user interface
 
 By default, events with explicit positions, clips, drawings or scrolling effects are
-typesetting. This is the same rule as for selective style overrides. If it's wrong for
-an event, its text can start with exactly `{ts}` or `{dialogue}`:
+typesetting. If it's wrong for an event, its text can start with exactly `{ts}` or `{dialogue}`:
 
 ```
-Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{ts}Aligned with the sign below
-Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}Aligned with the sign below
+Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
 ```
 
-These are comments for all other renderers. They only change the role, but not the
-layout, style overrides or the result of `ass_render_frame()`.
+These are comments for all other renderers.
 
+The role also decides about selective style overrides: with
+`ass_set_selective_style_override_enabled()`, dialogue gets the style of the user, and
+typesetting doesn't. It never affects the layout: dialogue with an explicit position or clip
+gets the font and colors of the user, but not the alignment and margins. Without overrides,
+`ass_render_frame()` returns the same for all roles.
+
+- Renderers don't start without any overrides: `ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE` is set.
+  With it, `ass_set_font_scale()` only affects dialogue.
 - The order of drawing is the same as without roles, so typesetting can be above
   dialogue. Drawing one role completely before the other can look wrong.
 - Regions for HDR video can use a different color space for each role: the function

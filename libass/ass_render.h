@@ -303,8 +303,10 @@ struct render_context {
     unsigned overrides;
     // whether to apply font_scale
     int apply_font_scale;
-    // whether this is assumed to be explicitly positioned
+    // whether this is assumed to be explicitly positioned, only affects the layout
     int explicit;
+    // whether this looks like a part of the video, affects everything else
+    ASS_RegionRole role;
 
     double screen_scale_x;
     double screen_scale_y;
