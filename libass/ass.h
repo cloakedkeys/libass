@@ -117,11 +117,14 @@ typedef enum {
 } ASS_ColorSource;
 
 /*
- * What a part of a frame is used for. Can be set for each event by starting its
- * text with exactly "{dialogue}" or "{ts}", which are comments for all other
- * renderers. This has no other effects, in particular not on the layout or on
- * selective style overrides. Otherwise, events with explicit positions, clips,
- * drawings or scrolling effects are typesetting, and all others are dialogue.
+ * What a part of a frame is used for. The first of these which applies is used:
+ *  - The text of the event starts with exactly "{dialogue}" or "{ts}", which
+ *    are comments for all other renderers.
+ *  - The style of the event has a role, because it's listed in a header of
+ *    [Script Info] like "Style Role: Typesetting=Sign,Sign Small".
+ *  - Events with explicit positions, clips, drawings or scrolling effects are
+ *    typesetting, and all others are dialogue.
+ * Selective style overrides also depend on the role, but the layout doesn't.
  */
 typedef enum {
     /**
@@ -216,6 +219,7 @@ typedef enum {
 /**
  * \brief Style override options. See
  * ass_set_selective_style_override_enabled() for details.
+ * What dialogue events are is described above ASS_RegionRole.
  */
 typedef enum {
     /**
@@ -272,15 +276,20 @@ typedef enum {
     ASS_OVERRIDE_BIT_BORDER = 1 << 6,
     /**
      * On dialogue events override: Alignment
+     * Not applied to events with explicit positions, clips, drawings or scrolling
+     * effects, even if they are marked as dialogue.
      */
     ASS_OVERRIDE_BIT_ALIGNMENT = 1 << 7,
     /**
      * On dialogue events override: MarginL, MarginR, MarginV
+     * Has the same exceptions as ASS_OVERRIDE_BIT_ALIGNMENT.
      */
     ASS_OVERRIDE_BIT_MARGINS = 1 << 8,
     /**
-     * Unconditionally replace all fields of all styles with the one provided
-     * with ass_set_selective_style_override().
+     * Replace all fields of all styles with the one provided
+     * with ass_set_selective_style_override(). This doesn't affect typesetting,
+     * and has the same exceptions as ASS_OVERRIDE_BIT_ALIGNMENT and
+     * ASS_OVERRIDE_BIT_MARGINS for these fields.
      * Does not apply ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE.
      * Add ASS_OVERRIDE_BIT_FONT_SIZE_FIELDS and ASS_OVERRIDE_BIT_BORDER if
      * you want FontSize, Spacing, Outline, Shadow to be scaled to the script
@@ -681,10 +690,11 @@ void ass_set_fonts(ASS_Renderer *priv, const char *default_font,
 /**
  * \brief Set selective style override mode.
  * If enabled, the renderer attempts to override the ASS script's styling of
- * normal subtitles, without affecting explicitly positioned text. If an event
- * looks like a normal subtitle, parts of the font style are copied from the
- * user style set with ass_set_selective_style_override().
- * Warning: the heuristic used for deciding when to override the style is rather
+ * normal subtitles, without affecting typesetting. If an event is dialogue
+ * (see ASS_RegionRole), parts of the font style are copied from the user style
+ * set with ass_set_selective_style_override().
+ * Warning: unless the script declares the role of events or styles, the
+ *          heuristic used for deciding when to override the style is rather
  *          rough, and enabling this option can lead to incorrectly rendered
  *          subtitles. Since the ASS format doesn't have any support for
  *          allowing end-users to customize subtitle styling, this feature can

@@ -76,7 +76,10 @@ void ass_free_track(ASS_Track *track)
         free(track->parser_priv->read_order_bitmap);
         free(track->parser_priv->fontname);
         free(track->parser_priv->fontdata);
-        free(track->parser_priv->style_colors);
+        free(track->parser_priv->style_extras);
+        for (size_t j = 0; j < track->parser_priv->n_style_headers; j++)
+            free(track->parser_priv->style_headers[j].style);
+        free(track->parser_priv->style_headers);
         free(track->parser_priv);
         track->parser_priv = NULL;
     }
@@ -97,11 +100,30 @@ void ass_free_track(ASS_Track *track)
     free(track);
 }
 
-static void clear_style_colors(ASS_Track *track, int sid)
+static void clear_style_extra(ASS_Track *track, int sid)
 {
     ASS_ParserPriv *priv = track->parser_priv;
-    if (priv && sid < priv->n_style_colors)
-        memset(priv->style_colors + sid, 0, sizeof(*priv->style_colors));
+    if (priv && sid < priv->n_style_extras)
+        memset(priv->style_extras + sid, 0, sizeof(*priv->style_extras));
+}
+
+/**
+ * \brief Get everything about a style which isn't in ASS_Style, to change it.
+ * \return NULL if there isn't enough memory
+ */
+static StyleExtra *get_style_extra(ASS_Track *track, int sid)
+{
+    ASS_ParserPriv *priv = track->parser_priv;
+    if (sid >= priv->n_style_extras) {
+        int old_size = priv->n_style_extras;
+        int new_size = FFMAX(track->max_styles, sid + 1);
+        if (!ASS_REALLOC_ARRAY(priv->style_extras, new_size))
+            return NULL;
+        memset(priv->style_extras + old_size, 0,
+               (new_size - old_size) * sizeof(*priv->style_extras));
+        priv->n_style_extras = new_size;
+    }
+    return priv->style_extras + sid;
 }
 
 /**
@@ -112,23 +134,16 @@ static void clear_style_colors(ASS_Track *track, int sid)
 static void set_style_color16(ASS_Track *track, int sid, int index,
                               const uint16_t rgb[3])
 {
-    ASS_ParserPriv *priv = track->parser_priv;
-    if (sid >= priv->n_style_colors) {
-        int old_size = priv->n_style_colors;
-        int new_size = FFMAX(track->max_styles, sid + 1);
-        if (!ASS_REALLOC_ARRAY(priv->style_colors, new_size))
-            return;
-        memset(priv->style_colors + old_size, 0,
-               (new_size - old_size) * sizeof(*priv->style_colors));
-        priv->n_style_colors = new_size;
-    }
+    StyleExtra *extra = get_style_extra(track, sid);
+    if (!extra)
+        return;
 
     const ASS_Style *style = track->styles + sid;
     const uint32_t colors[4] = {
         style->PrimaryColour, style->SecondaryColour,
         style->OutlineColour, style->BackColour,
     };
-    StyleColors16 *dst = priv->style_colors + sid;
+    StyleColors16 *dst = &extra->colors;
     dst->set[index] = true;
     memcpy(dst->rgb[index], rgb, sizeof(dst->rgb[index]));
     dst->color[index] = colors[index];
@@ -180,7 +195,7 @@ int ass_alloc_style(ASS_Track *track)
 
     sid = track->n_styles++;
     memset(track->styles + sid, 0, sizeof(ASS_Style));
-    clear_style_colors(track, sid);
+    clear_style_extra(track, sid);
     return sid;
 }
 
@@ -223,7 +238,7 @@ void ass_free_style(ASS_Track *track, int sid)
 
     free(style->Name);
     free(style->FontName);
-    clear_style_colors(track, sid);
+    clear_style_extra(track, sid);
 }
 
 static int resize_read_order_bitmap(ASS_Track *track, int max_id)
@@ -477,6 +492,20 @@ static ASS_ColorMatch parse_color_match(char *str)
     return parse_enum_header(str, values);
 }
 
+/**
+ * \brief Parse the role of a style.
+ * \return value of ASS_RegionRole, -1 if unknown or -2 if empty
+ */
+static int parse_role(char *str)
+{
+    static const HeaderValue values[] = {
+        { "Dialogue",    2 + ASS_ROLE_DIALOGUE },
+        { "Typesetting", 2 + ASS_ROLE_TYPESETTING },
+        { NULL, 0 }
+    };
+    return parse_enum_header(str, values) - 2;
+}
+
 static double parse_reference_white(char *str)
 {
     skip_spaces(&str);
@@ -681,6 +710,19 @@ static void set_style_alpha(ASS_Style *style, int32_t front_alpha, int32_t back_
 }
 
 /**
+ * \param role value of ASS_RegionRole, or negative to only use the one of events
+ */
+static void set_style_role(ASS_Track *track, int sid, int role)
+{
+    StyleExtra *extra = get_style_extra(track, sid);
+    if (!extra)
+        return;
+    extra->has_role = role >= 0;
+    if (extra->has_role)
+        extra->role = role;
+}
+
+/**
  * \brief Parse command line style overrides (--ass-force-style option)
  * \param track track to apply overrides to
  * The format for overrides is [StyleName.]Field=Value
@@ -738,6 +780,12 @@ void ass_process_force_style(ASS_Track *track)
             style = NULL;
             tname = *fs;
         }
+        bool is_role = !ass_strcasecmp(tname, "Role");
+        int role = is_role ? parse_role(token) : -1;
+        if (is_role && role == -1) {
+            ass_msg(track->library, MSGL_WARN, "Ignoring invalid role '%s'", token);
+            is_role = false;
+        }
         for (sid = 0; sid < track->n_styles; ++sid) {
             if (style == NULL
                 || ass_strcasecmp(track->styles[sid].Name, style) == 0) {
@@ -746,8 +794,10 @@ void ass_process_force_style(ASS_Track *track)
                 int color16 = parse_style_color16(track, tname, token, rgb);
                 if (color16 >= 0)
                     set_style_color16(track, sid, color16, rgb);
-                StyleColors16 *colors16 = sid < track->parser_priv->n_style_colors ?
-                    track->parser_priv->style_colors + sid : NULL;
+                if (is_role)
+                    set_style_role(track, sid, role);
+                StyleColors16 *colors16 = sid < track->parser_priv->n_style_extras ?
+                    &track->parser_priv->style_extras[sid].colors : NULL;
                 PARSE_START
                     STRVAL(FontName)
                     COLORVAL(PrimaryColour)
@@ -790,6 +840,73 @@ void ass_process_force_style(ASS_Track *track)
         *eq = '=';
         if (dt)
             *dt = '.';
+    }
+}
+
+static void apply_style_header(ASS_Track *track, int sid, StyleHeader *header)
+{
+    // Styles added by the application might not have a name yet
+    const char *name = track->styles[sid].Name;
+    if (!name || strcmp(name, header->style))
+        return;
+    header->found = true;
+    set_style_role(track, sid, header->role);
+}
+
+/**
+ * \brief Parse the "Style Role" header, e.g. " Typesetting=Sign,Sign Small".
+ * It can be repeated. Styles usually are defined afterwards, so remember the
+ * names. Unlike a column of the styles, this doesn't affect other programs.
+ */
+static void process_style_role(ASS_Track *track, char *str)
+{
+    ASS_ParserPriv *priv = track->parser_priv;
+    // Names of styles can contain this too, but roles can't
+    char *list = strchr(str, '=');
+    if (list)
+        *list++ = '\0';
+    int role = parse_role(str);
+    if (!list || role < 0) {
+        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style Role:%s'", str);
+        return;
+    }
+
+    char *name;
+    while ((name = next_token(&list, true))) {
+        name = ass_normalize_style_name(name);
+        if (!*name)
+            continue;
+        if (priv->n_style_headers == priv->max_style_headers) {
+            size_t new_max = 2 * priv->max_style_headers + 8;
+            if (!ASS_REALLOC_ARRAY(priv->style_headers, new_max))
+                return;
+            priv->max_style_headers = new_max;
+        }
+        StyleHeader *header = priv->style_headers + priv->n_style_headers;
+        header->style = strdup(name);
+        if (!header->style)
+            return;
+        header->role = role;
+        header->found = false;
+        priv->n_style_headers++;
+        // At least there is the default style, which scripts don't have to define
+        for (int sid = 0; sid < track->n_styles; sid++)
+            apply_style_header(track, sid, header);
+    }
+}
+
+/**
+ * \brief Report names in headers without any style, as these are likely typos.
+ * To be called when reading events, as all styles should be known by then.
+ */
+static void check_style_headers(ASS_Track *track)
+{
+    ASS_ParserPriv *priv = track->parser_priv;
+    for (; priv->n_checked_style_headers < priv->n_style_headers; priv->n_checked_style_headers++) {
+        const StyleHeader *header = priv->style_headers + priv->n_checked_style_headers;
+        if (!header->found)
+            ass_msg(track->library, MSGL_WARN,
+                    "Header 'Style Role': no style named '%s' found", header->style);
     }
 }
 
@@ -925,6 +1042,8 @@ static int process_style(ASS_Track *track, char *str)
     for (int i = 0; i < 4; i++)
         if (has_rgb16[i])
             set_style_color16(track, sid, i, rgb16[i]);
+    for (size_t i = 0; i < track->parser_priv->n_style_headers; i++)
+        apply_style_header(track, sid, track->parser_priv->style_headers + i);
     return 0;
 
 fail:
@@ -1093,6 +1212,8 @@ static int process_info_line(ASS_Track *track, char *str)
     } else if (!strncmp(str, "Reference White:", 16)) {
         check_duplicate_info_line(track, SINFO_REFWHITE, "Reference White");
         track->ReferenceWhite = parse_reference_white(str + 16);
+    } else if (!strncmp(str, "Style Role:", 11)) {
+        process_style_role(track, str + 11);
     } else if (!strncmp(str, "Language:", 9)) {
         check_duplicate_info_line(track, SINFO_LANGUAGE, "Language");
         char *p = str + 9;
@@ -1211,6 +1332,8 @@ static int process_events_line(ASS_Track *track, char *str)
             if (!track->event_format)
                 return -1;
         }
+
+        check_style_headers(track);
 
         str += 9;
         skip_spaces(&str);
@@ -1508,6 +1631,8 @@ void ass_process_chunk(ASS_Track *track, const char *data, int size,
         ass_msg(track->library, MSGL_WARN, "Event format header missing");
         goto cleanup;
     }
+
+    check_style_headers(track);
 
     str = malloc(size + 1);
     if (!str)

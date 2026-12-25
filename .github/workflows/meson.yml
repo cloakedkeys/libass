@@ -75,7 +75,9 @@ jobs:
 
           - name: Ubuntu (ARM64)
             os: ubuntu-24.04-arm
-            args: '-Db_sanitize=address,undefined'
+            # ASan of GCC gets extremely slow here
+            cc: clang
+            args: '-Db_sanitize=address,undefined -Db_lundef=false'
 
           - name: macOS
             os: macos-latest
@@ -166,6 +168,7 @@ jobs:
         run: |
           sudo apt-get install ${{ matrix.config.cc }}
           echo "CC=${{ matrix.config.cc }}" >> "$GITHUB_ENV"
+          echo "CXX=${{ matrix.config.cc }}++" >> "$GITHUB_ENV"
 
       - name: Set up WrapDB
         if: matrix.config.msvc || matrix.config.os == 'macos-latest'

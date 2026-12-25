@@ -170,6 +170,7 @@ void ass_utf16be_to_utf8(char *dst, size_t dst_size, uint8_t *src, size_t src_si
     __attribute__ ((format (printf, 3, 4)))
 #endif
 void ass_msg(ASS_Library *priv, int lvl, const char *fmt, ...);
+char *ass_normalize_style_name(char *name);
 int ass_lookup_style(ASS_Track *track, char *name);
 bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3]);
 
