@@ -21,8 +21,10 @@ Makefile.in
 /test/test
 /test/color_headers
 /test/compositor
+/test/deep_colors
 /test/load_file
 /test/rasterizer
+/test/roles
 /compare/compare
 /profile/profile
 /fuzz/fuzz
