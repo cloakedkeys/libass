@@ -156,6 +156,26 @@ static void set_style_color16(ASS_Track *track, int sid, int index,
     dst->color[index] = colors[index];
 }
 
+// See StyleHeaderType
+static const char *const style_header_names[N_STYLE_HEADERS] = {
+    "PrimaryColour16", "SecondaryColour16", "OutlineColour16", "BackColour16",
+    "Role", "Group",
+};
+
+/**
+ * \brief Parse a color with 16 bits per component, ignoring spaces around it.
+ * \return 1 if it's valid, 0 if it's empty, or -1 if it's invalid
+ */
+static int parse_color16(char *str, uint16_t rgb[3])
+{
+    skip_spaces(&str);
+    char *end = str + strlen(str);
+    rskip_spaces(&end, str);
+    if (end == str)
+        return 0;
+    return ass_parse_color16(str, end, rgb) ? 1 : -1;
+}
+
 /**
  * \brief Parse the value of a field of a style like PrimaryColour16.
  * \return index of the color, or -1 if it's a different field or invalid
@@ -163,20 +183,16 @@ static void set_style_color16(ASS_Track *track, int sid, int index,
 static int parse_style_color16(ASS_Track *track, const char *name,
                                char *value, uint16_t rgb[3])
 {
-    static const char *const names[4] = {
-        "PrimaryColour16", "SecondaryColour16", "OutlineColour16", "BackColour16",
-    };
     for (int i = 0; i < 4; i++) {
-        if (ass_strcasecmp(name, names[i]))
+        if (ass_strcasecmp(name, style_header_names[i]))
             continue;
-        skip_spaces(&value);
-        char *end = value + strlen(value);
-        rskip_spaces(&end, value);
-        if (end == value)
-            break;  // not set, e.g. if only a later column is used
-        if (ass_parse_color16(value, end, rgb))
+        int res = parse_color16(value, rgb);
+        if (res > 0)
             return i;
-        ass_msg(track->library, MSGL_WARN, "Ignoring invalid %s: '%s'", names[i], value);
+        // Can be empty, e.g. if only a later column is used
+        if (res < 0)
+            ass_msg(track->library, MSGL_WARN, "Ignoring invalid %s: '%s'",
+                    style_header_names[i], value);
         break;
     }
     return -1;
@@ -966,19 +982,24 @@ static void apply_style_header(ASS_Track *track, int sid, StyleHeader *header)
     if (!name || strcmp(name, header->style))
         return;
     header->found = true;
-    if (header->group)
-        set_style_group(track, sid, header->group);
-    else
-        set_style_role(track, sid, header->role);
+    switch (header->type) {
+    case STYLE_HEADER_ROLE:
+        set_style_role(track, sid, header->value.role);
+        break;
+    case STYLE_HEADER_GROUP:
+        set_style_group(track, sid, header->value.group);
+        break;
+    default:
+        set_style_color16(track, sid, header->type, header->value.rgb);
+    }
 }
 
 /**
  * \brief Parse the list of styles in a header like "Style Role".
- * Styles usually are defined afterwards, so remember their names. Unlike a
- * column of the styles, this doesn't affect other programs.
- * \param value what to set for all of these styles
+ * Styles usually are defined afterwards, so remember their names.
+ * \param common everything except for the name, same for all of these styles
  */
-static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *value)
+static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *common)
 {
     ASS_ParserPriv *priv = track->parser_priv;
     char *name;
@@ -993,7 +1014,7 @@ static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *v
             priv->max_style_headers = new_max;
         }
         StyleHeader *header = priv->style_headers + priv->n_style_headers;
-        *header = *value;
+        *header = *common;
         header->style = strdup(name);
         if (!header->style)
             return;
@@ -1005,45 +1026,46 @@ static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *v
 }
 
 /**
- * \brief Split a header like "Style Role" into the value and the list of styles.
- * \param str will only contain the value afterwards
- * \return list, or NULL if there is none
+ * \brief Parse a header which sets something for a list of styles.
+ * All of them can be repeated. Unlike columns of the styles, these don't affect
+ * other programs.
+ * \param str e.g. "Role: Typesetting=Sign,Sign Small", so without "Style "
  */
-static char *split_style_header(char *str)
+static void process_style_header(ASS_Track *track, char *str)
 {
+    const size_t len = strcspn(str, ":");
+    int type = 0;
+    while (type < N_STYLE_HEADERS && (strlen(style_header_names[type]) != len ||
+                                      strncmp(style_header_names[type], str, len)))
+        type++;
+    if (type == N_STYLE_HEADERS || !str[len])
+        return;     // unknown, like any other header
+
     // Names of styles can contain this too, but values can't
-    char *list = strchr(str, '=');
+    char *value = str + len + 1;
+    char *list = strchr(value, '=');
+    bool valid = list;
     if (list)
         *list++ = '\0';
-    return list;
-}
 
-/**
- * \brief Parse the "Style Role" header, e.g. " Typesetting=Sign,Sign Small".
- * It can be repeated.
- */
-static void process_style_role(ASS_Track *track, char *str)
-{
-    char *list = split_style_header(str);
-    int role = parse_role(str);
-    if (list && role >= 0)
-        add_style_headers(track, list, &(StyleHeader) { .role = role });
-    else
-        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style Role:%s'", str);
-}
+    StyleHeader header = { .type = type };
+    if (type == STYLE_HEADER_ROLE) {
+        int role = parse_role(value);
+        valid &= role >= 0;
+        if (valid)
+            header.value.role = role;
+    } else if (type == STYLE_HEADER_GROUP) {
+        header.value.group = valid ? parse_group(track, value) : NULL;
+        valid = header.value.group;
+    } else {
+        valid &= parse_color16(value, header.value.rgb) > 0;
+    }
 
-/**
- * \brief Parse the "Style Group" header, e.g. " Songs=Opening,Ending".
- * It can be repeated.
- */
-static void process_style_group(ASS_Track *track, char *str)
-{
-    char *list = split_style_header(str);
-    const char *group = list ? parse_group(track, str) : NULL;
-    if (group)
-        add_style_headers(track, list, &(StyleHeader) { .group = group });
+    if (valid)
+        add_style_headers(track, list, &header);
     else
-        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style Group:%s'", str);
+        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style %s:%s'",
+                style_header_names[type], value);
 }
 
 /**
@@ -1058,7 +1080,7 @@ static void check_style_headers(ASS_Track *track)
         if (!header->found)
             ass_msg(track->library, MSGL_WARN,
                     "Header 'Style %s': no style named '%s' found",
-                    header->group ? "Group" : "Role", header->style);
+                    style_header_names[header->type], header->style);
     }
 }
 
@@ -1364,10 +1386,8 @@ static int process_info_line(ASS_Track *track, char *str)
     } else if (!strncmp(str, "Reference White:", 16)) {
         check_duplicate_info_line(track, SINFO_REFWHITE, "Reference White");
         track->ReferenceWhite = parse_reference_white(str + 16);
-    } else if (!strncmp(str, "Style Role:", 11)) {
-        process_style_role(track, str + 11);
-    } else if (!strncmp(str, "Style Group:", 12)) {
-        process_style_group(track, str + 12);
+    } else if (!strncmp(str, "Style ", 6)) {
+        process_style_header(track, str + 6);
     } else if (!strncmp(str, "Language:", 9)) {
         check_duplicate_info_line(track, SINFO_LANGUAGE, "Language");
         char *p = str + 9;

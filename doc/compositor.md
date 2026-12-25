@@ -223,19 +223,24 @@ for how to do this without breaking scripts which match the colors of SDR video.
 ### Colors with 16 bits
 
 With 8 bits per component, steps of PQ are visible, and most colors of 10-bit video
-can't be matched exactly. These optional tags and columns of `[V4+ Styles]` have 16 bits,
-which is enough for all values of PQ and HLG with 10 or 12 bits:
+can't be matched exactly. These optional tags, and headers of `[Script Info]` for styles, have
+16 bits, which is enough for all values of PQ and HLG with 10 or 12 bits:
 
-| Tag | Column | Same color with 8 bits |
+| Tag | Header | Same color with 8 bits |
 |---|---|---|
-| `\1hc` | `PrimaryColour16` | `\1c`, `PrimaryColour` |
-| `\2hc` | `SecondaryColour16` | `\2c`, `SecondaryColour` |
-| `\3hc` | `OutlineColour16` | `\3c`, `OutlineColour` |
-| `\4hc` | `BackColour16` | `\4c`, `BackColour` |
+| `\1hc` | `Style PrimaryColour16` | `\1c`, `PrimaryColour` |
+| `\2hc` | `Style SecondaryColour16` | `\2c`, `SecondaryColour` |
+| `\3hc` | `Style OutlineColour16` | `\3c`, `OutlineColour` |
+| `\4hc` | `Style BackColour16` | `\4c`, `BackColour` |
+
+```
+[Script Info]
+Style PrimaryColour16: &H8012A034C056&=Sign,Sign Small
+```
 
 - The value is `&HBBBBGGGGRRRR&`: exactly 12 hexadecimal digits, in the order blue, green,
   red. The `&H` and the `&` at the end are optional. Anything else is ignored, with a warning
-  for the first tag. Columns can be empty.
+  for the first tag.
 - To convert a full range value with 10 bits, use `round(value * 65535 / 1023)`.
 - Other renderers ignore them, so put the closest color with 8 bits before it:
   `{\1c&H80A0C0&\1hc&H8012A034C056&}`. The last one wins, so the order matters.
@@ -243,10 +248,12 @@ which is enough for all values of PQ and HLG with 10 or 12 bits:
   `{\t(\1c&HFFFFFF&\1hc&HFFFFFFFFFFFF&)}` is only animated once.
 - Without a value, `\1hc` is the color of the style again, as is `\1c`.
 - Alpha is still set by `\1a` etc. and the regular columns.
-- Add columns after all others, and set `ScaledBorderAndShadow` explicitly, as its default
-  is different in libass if the `Format:` line isn't the standard one.
-- Aegisub can't open files with these columns, as it only accepts the standard ones. The tags
-  aren't a problem.
+- The headers have the same rules as `Style Role`. Styles still need the closest color with 8
+  bits for all other programs. If it's changed there, the header has to be changed as well.
+- There also are columns of `[V4+ Styles]` with the names of the headers, but without `Style `.
+  Headers are better: Aegisub can't open files with additional columns, and the default of
+  `ScaledBorderAndShadow` is different in libass if the `Format:` line isn't the standard one.
+  Columns have to be after all others, and can be empty. If a style has both, the header is used.
 - `ass_render_frame()` uses the closest color with 8 bits. `ASS_Style` only has the regular colors:
   if the application changes one of them, it's used instead of the one with 16 bits.
 
