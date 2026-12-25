@@ -827,7 +827,8 @@ void ass_clear_fonts(ASS_Library *library);
  * \param track subtitle track
  * \param now current time in milliseconds
  * \param movement how many events to skip from the one currently displayed
- * +2 means "the one after the next", -1 means "previous"
+ * +2 means "the one after the next", -1 means "previous". If there aren't enough
+ * events, the last one found in this direction is used.
  * \return timeshift in milliseconds
  */
 long long ass_step_sub(ASS_Track *track, long long now, int movement);
