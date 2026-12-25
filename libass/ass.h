@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705003
+#define LIBASS_VERSION 0x01705004
 
 #ifdef __cplusplus
 extern "C" {
@@ -150,6 +150,9 @@ typedef enum {
  * Regions have to be drawn in-order like this, with alpha from 0 to 1:
  *     result = region + background * (1 - region_alpha)
  * Regions can overlap. They are clipped to the frame size, and w/h are never zero.
+ *
+ * All sizes and positions are in pixels of the frame. The only exception are roles
+ * with their own size, see ass_compositor_set_role_size().
  */
 typedef struct ass_region {
     int w, h;                       // Region width/height in pixels
@@ -798,6 +801,39 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
                                                    ASS_RegionRole role,
                                                    void *data),
                                    void *data);
+
+/**
+ * \brief Render everything with a role in another resolution.
+ *
+ * This is meant for typesetting, using the size of the video. Then, signs next
+ * to each other don't have visible gaps because of edges between two pixels, and
+ * rendering is faster if the video is smaller than the screen. The application
+ * has to scale the regions together with the video.
+ *
+ * Regions with this role then use their own pixels for all sizes and positions:
+ *  - (0, 0) is the top left corner of the video, i.e. of the frame without the
+ *    margins set by ass_set_margins(). It's always between two pixels.
+ *  - (w, h) is the bottom right corner of the video.
+ *  - Positions in black bars are negative, or beyond w and h. As the frame can end
+ *    within a pixel, regions can be larger than it by less than one pixel.
+ * So with a video of video_w * video_h pixels on the screen, this is where to
+ * draw a region:
+ *     x = left_margin + dst_x * video_w / w, width = region_w * video_w / w
+ *
+ * The order of regions still includes all roles, and lines still avoid each
+ * other. If there is an absurd number of layers alternating between roles, their
+ * order can be wrong.
+ *
+ * Only this compositor is affected, but no others using the same renderer, and
+ * not ass_render_frame(). The next frame reports changed content.
+ * \param comp compositor
+ * \param role role to change
+ * \param w, h size of the video in pixels, or both 0 for the same resolution as
+ * everything else, which is the default
+ * \return 0 if successful, or -1 without changing anything if the role is unknown,
+ * or if the size is negative, too large, or only one of w and h is 0
+ */
+int ass_compositor_set_role_size(ASS_Compositor *comp, ASS_RegionRole role, int w, int h);
 
 /**
  * \brief Render a frame.

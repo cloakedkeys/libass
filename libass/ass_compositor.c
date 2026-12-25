@@ -34,8 +34,6 @@
 #define MAX_FRAME_REGIONS 128
 #define MAX_BATCH_AREA 4
 
-#define N_ROLES 2
-
 // Images which touch are only put into separate regions if a common one would
 // have at least this many times as many pixels
 #define MIN_SPLIT_RATIO 2
@@ -73,6 +71,7 @@ typedef struct {
     ASS_Region result;
     PixelBuffer *pixels;
     size_t first_image, n_images;   // range in arrays sorted by region
+    int x, y;                   // like dst_x and dst_y, but always relative to the frame
 } RegionPriv;
 
 typedef struct {
@@ -85,6 +84,7 @@ typedef struct {
 struct ass_compositor {
     ASS_Renderer *renderer;
     ASS_PixelFormat format;
+    ASS_Vector role_sizes[N_ROLES];     // 0 if it's the same as usual
     void (*convert)(float rgb[3], ASS_ColorSource source, ASS_RegionRole role, void *data);
     void *convert_data;
     uint16_t (*color_tables[N_ROLES])[3];   // created when needed, NULL if outdated
@@ -154,19 +154,55 @@ typedef struct {
 } Batch;
 
 /**
+ * \brief Convert to pixels of the screen, to compare it with other roles.
+ */
+static Rect screen_rect(const FrameGeometry *frames, ASS_RegionRole role, const Rect *rect)
+{
+    const FrameGeometry *frame = &frames[role];
+    if (frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y)
+        return *rect;
+    // Everything is within the frame, so this can't overflow
+    return (Rect) {
+        .x0 = floor((rect->x0 - frame->offset_x) / frame->scale_x),
+        .y0 = floor((rect->y0 - frame->offset_y) / frame->scale_y),
+        .x1 = ceil((rect->x1 - frame->offset_x) / frame->scale_x),
+        .y1 = ceil((rect->y1 - frame->offset_y) / frame->scale_y),
+    };
+}
+
+static bool has_role_size(const FrameGeometry *frames)
+{
+    for (int role = 0; role < N_ROLES; role++)
+        if (frames[role].scale_x != 1 || frames[role].scale_y != 1 ||
+                frames[role].offset_x || frames[role].offset_y)
+            return true;
+    return false;
+}
+
+static bool is_covered(const FrameGeometry *frames, const Batch *batch,
+                       ASS_RegionRole role, const Rect *rect)
+{
+    Rect a = screen_rect(frames, batch->role, &batch->rect);
+    Rect b = screen_rect(frames, role, rect);
+    return common_area(&a, &b);
+}
+
+/**
  * \brief Add an image to one of the batches, or as a new one.
+ * \param frames geometry for each role
  * \param area total area of all batches, will be updated
  * \return index of the batch
  */
 static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
-                          const ASS_Image *img, int64_t *area, int64_t max_area)
+                          const FrameGeometry *frames, const ASS_Image *img,
+                          int64_t *area, int64_t max_area)
 {
     Rect rect = image_rect(img);
     ASS_RegionRole role = ((const ASS_ImagePriv *) img)->role;
 
     // It has to be drawn after everything it overlaps
     size_t i = *n_batches;
-    while (i && batches[i - 1].role != role && !common_area(&batches[i - 1].rect, &rect))
+    while (i && batches[i - 1].role != role && !is_covered(frames, &batches[i - 1], role, &rect))
         i--;
     bool found = i && batches[i - 1].role == role;
     size_t pos = found ? i - 1 : *n_batches;
@@ -179,7 +215,13 @@ static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
         // together they are never larger than the limit and one more frame.
         *area = max_area;
         pos = *n_batches - 1;
-        merged = rect_union(&batches[pos].rect, &rect);
+        if (has_role_size(frames)) {
+            // Different pixels can't be mixed, so use the last one of each role
+            // instead. Roles always alternate, so only the first can be missing.
+            if (batches[pos].role != role)
+                pos = pos ? pos - 1 : *n_batches;
+        }
+        merged = pos < *n_batches ? rect_union(&batches[pos].rect, &rect) : rect;
     } else {
         *area = new_area;
     }
@@ -357,13 +399,13 @@ static inline bool has_inherent_colors(const ASS_Image *img)
     return priv->source && img->type == IMAGE_TYPE_CHARACTER && priv->source->bm.color;
 }
 
-static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
+static ImageKey image_key(const ASS_Image *img, const RegionPriv *region)
 {
     const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
     ImageKey key = {
         .color = img->color,
-        .x = img->dst_x - region->dst_x,
-        .y = img->dst_y - region->dst_y,
+        .x = img->dst_x - region->x,
+        .y = img->dst_y - region->y,
         .w = img->w,
         .h = img->h,
         .rgb = { priv->rgb[0], priv->rgb[1], priv->rgb[2] },
@@ -399,11 +441,14 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
     // Most frames only have a single batch
     Batch batches[MAX_BATCHES];
     size_t n_batches = 0, n_images = 0;
-    int64_t area = 0, max_area = MAX_BATCH_AREA *
-        (int64_t) comp->renderer->frame.width * comp->renderer->frame.height;
+    const FrameGeometry *frames = comp->renderer->role_frames;
+    int64_t area = 0, max_area = 0;
+    for (int role = 0; role < N_ROLES; role++)
+        max_area = FFMAX(max_area, MAX_BATCH_AREA *
+                         (int64_t) frames[role].width * frames[role].height);
     for (const ASS_Image *img = images; img; img = img->next)
         if (!is_empty(img))
-            index[n_images++] = batch_image(batches, &n_batches, img, &area, max_area);
+            index[n_images++] = batch_image(batches, &n_batches, frames, img, &area, max_area);
 
     size_t pos[MAX_FRAME_REGIONS];
     for (size_t i = 0, first = 0; i < n_batches; i++) {
@@ -446,9 +491,13 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
         RegionPriv *region = &frame->regions[i];
         region->result.w = rects[i].x1 - rects[i].x0;
         region->result.h = rects[i].y1 - rects[i].y0;
-        region->result.dst_x = rects[i].x0;
-        region->result.dst_y = rects[i].y0;
+        region->result.dst_x = region->x = rects[i].x0;
+        region->result.dst_y = region->y = rects[i].y0;
         region->result.role = roles[i];
+        if (comp->role_sizes[roles[i]].x) {
+            region->result.dst_x -= frames[roles[i]].left_margin;
+            region->result.dst_y -= frames[roles[i]].top_margin;
+        }
         region->first_image = pos[i] = first;
         first += region->n_images;
         if (i)
@@ -456,7 +505,7 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
     }
     for (size_t i = 0; i < n_images; i++) {
         size_t dst = pos[index[i]]++;
-        keys[dst] = image_key(grouped[i], &frame->regions[index[i]].result);
+        keys[dst] = image_key(grouped[i], &frame->regions[index[i]]);
         sorted[dst] = grouped[i];
     }
     return frame;
@@ -745,8 +794,8 @@ static bool blend_rows(ASS_Compositor *comp, const RegionPriv *region,
     ASS_RegionRole role = region->result.role;
     for (size_t i = 0; i < region->n_images; i++) {
         const ASS_Image *img = images[i];
-        int x = img->dst_x - region->result.dst_x;
-        int y = img->dst_y - region->result.dst_y;
+        int x = img->dst_x - region->x;
+        int y = img->dst_y - region->y;
         assert(x >= 0 && x + img->w <= region->result.w);
         assert(y >= 0 && y + img->h <= region->result.h);
 
@@ -885,6 +934,20 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
     forget_frame(comp);
 }
 
+int ass_compositor_set_role_size(ASS_Compositor *comp, ASS_RegionRole role, int w, int h)
+{
+    if ((int) role < 0 || (int) role >= N_ROLES || w < 0 || h < 0 || !w != !h ||
+            (w && w > FFMIN(INT_MAX, SIZE_MAX) / h))
+        return -1;
+    ASS_Vector *size = &comp->role_sizes[role];
+    if (size->x != w || size->y != h) {
+        *size = (ASS_Vector) { w, h };
+        // Even the same pixels would be somewhere else
+        forget_frame(comp);
+    }
+    return 0;
+}
+
 /**
  * \brief Find a region of the previous frame with the same pixels.
  * \param keys keys of the images in the region
@@ -959,7 +1022,10 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
 {
     ASS_Renderer *renderer = comp->renderer;
     int change = 2;
+    // The renderer can be used by others too, so only set this temporarily
+    memcpy(renderer->role_sizes, comp->role_sizes, sizeof(comp->role_sizes));
     ASS_Image *images = ass_render_frame(renderer, track, now, NULL);
+    memset(renderer->role_sizes, 0, sizeof(renderer->role_sizes));
     if (comp->render_id != renderer->render_id)
         forget_frame(comp);
 

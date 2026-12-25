@@ -49,6 +49,10 @@ static void ass_reconfigure(ASS_Renderer *priv)
         content_width = content_height = 0;
     frame->content_width = content_width;
     frame->content_height = content_height;
+    frame->exact_width = frame->width;
+    frame->exact_height = frame->height;
+    frame->offset_x = frame->offset_y = 0;
+    frame->scale_x = frame->scale_y = 1;
     frame->fit_width =
         (long long) frame->content_width * frame->height >=
         (long long) frame->content_height * frame->width ?

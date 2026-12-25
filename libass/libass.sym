@@ -52,6 +52,7 @@ ass_compositor_new
 ass_compositor_free
 ass_compositor_set_color_func
 ass_compositor_render
+ass_compositor_set_role_size
 ass_frame_ref
 ass_frame_unref
 ass_track_get_group
