@@ -88,6 +88,7 @@ typedef struct {
     ASS_Hinting hinting;
     ASS_ShapingLevel shaper;
     int selective_style_overrides; // ASS_OVERRIDE_* flags
+    bool hdr_to_sdr;            // always off while ASS_Compositor renders
 
     char *default_font;
     char *default_family;
@@ -358,6 +359,12 @@ typedef struct {
     size_t bitmap_max_size;
     size_t composite_max_size;
 } CacheStore;
+
+static inline bool is_hdr_track(const ASS_Track *track)
+{
+    return track->TransferFunction == ASS_TRANSFER_PQ ||
+           track->TransferFunction == ASS_TRANSFER_HLG;
+}
 
 struct ass_renderer {
     ASS_Library *library;

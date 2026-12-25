@@ -3039,6 +3039,24 @@ static void add_background(RenderContext *state, EventImages *event_images)
 }
 
 /**
+ * \brief Convert the color of an image from the color space of a script for HDR.
+ */
+static void convert_to_sdr(const ASS_Track *track, ASS_ImagePriv *img)
+{
+    float rgb[3];
+    for (int i = 0; i < 3; i++)
+        rgb[i] = img->rgb[i] / 65535.f;
+    ass_track_color_to_sdr(track, rgb);
+
+    uint32_t color = _a(img->result.color);
+    for (int i = 0; i < 3; i++) {
+        img->rgb[i] = lrintf(rgb[i] * 65535);
+        color |= (uint32_t) lrintf(rgb[i] * 255) << (24 - 8 * i);
+    }
+    img->result.color = color;
+}
+
+/**
  * \brief Main ass rendering function, glues everything together
  * \param event event to render
  * \param event_images struct containing resulting images, will also be initialized
@@ -3262,8 +3280,14 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     if (state->border_style == 4)
         add_background(state, event_images);
 
-    for (ASS_Image *img = event_images->imgs; img; img = img->next)
-        ((ASS_ImagePriv *) img)->role = state->role;
+    bool to_sdr = render_priv->settings.hdr_to_sdr && is_hdr_track(render_priv->track) &&
+        state->role == ASS_ROLE_TYPESETTING;
+    for (ASS_Image *img = event_images->imgs; img; img = img->next) {
+        ASS_ImagePriv *priv = (ASS_ImagePriv *) img;
+        priv->role = state->role;
+        if (to_sdr)
+            convert_to_sdr(render_priv->track, priv);
+    }
 
     ass_shaper_cleanup(state->shaper, text_info);
     free_render_context(state);

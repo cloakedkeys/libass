@@ -35,6 +35,12 @@ test_renderers_SOURCES = test/renderers.c
 test_renderers_LDADD = libass/libass.la
 test_renderers_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/hdr_to_sdr
+TESTS += test/hdr_to_sdr$(EXEEXT)
+test_hdr_to_sdr_SOURCES = test/hdr_to_sdr.c
+test_hdr_to_sdr_LDADD = libass/libass.la -lm
+test_hdr_to_sdr_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/role_size
 TESTS += test/role_size$(EXEEXT)
 test_role_size_SOURCES = test/role_size.c

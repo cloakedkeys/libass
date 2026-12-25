@@ -1026,7 +1026,10 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
     int change = 2;
     // The renderer can be used by others too, so only set this temporarily
     memcpy(renderer->role_sizes, comp->role_sizes, sizeof(comp->role_sizes));
+    bool hdr_to_sdr = renderer->settings.hdr_to_sdr;
+    renderer->settings.hdr_to_sdr = false;
     ASS_Image *images = ass_render_frame(renderer, track, now, NULL);
+    renderer->settings.hdr_to_sdr = hdr_to_sdr;
     memset(renderer->role_sizes, 0, sizeof(renderer->role_sizes));
     if (comp->render_id != renderer->render_id)
         forget_frame(comp);
