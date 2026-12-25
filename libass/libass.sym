@@ -56,3 +56,4 @@ ass_frame_ref
 ass_frame_unref
 ass_track_get_group
 ass_track_set_group_hidden
+ass_track_is_event_hidden

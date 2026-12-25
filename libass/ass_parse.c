@@ -1314,11 +1314,12 @@ bool ass_is_group(ASS_StringView group, const char *name)
  * \brief Parse markers like {ts} or {group:Songs} at the start of an event.
  * These are comments for all other renderers. They can have any order, and end
  * with whatever isn't exactly one of them. The first one of each kind wins.
+ * \param text can be NULL
  */
 EventMarkers ass_parse_markers(const char *text)
 {
     EventMarkers markers = {0};
-    while (true) {
+    while (text) {
         ASS_RegionRole role;
         if (!strncmp(text, "{dialogue}", 10)) {
             role = ASS_ROLE_DIALOGUE;
@@ -1343,6 +1344,7 @@ EventMarkers ass_parse_markers(const char *text)
             markers.role = role;
         }
     }
+    return markers;
 }
 
 static const StyleExtra *get_style_extra(const ASS_Track *track, const ASS_Event *event)
