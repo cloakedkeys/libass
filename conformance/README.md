@@ -5,16 +5,16 @@ This directory contains the standalone conformance test vectors, machine-readabl
 ## Contents
 
 - [`manifest.json`](manifest.json) — Machine-readable list of all 14 conformance vectors, mapped to normative specification sections and conformance profiles.
-- [`vectors/`](vectors/) — Standalone `.ass` scripts usable both with the automated C harness (`verify.c`) and directly in video players (such as `mpv`) or legacy renderers to verify graceful fallback.
-- [`verify.c`](verify.c) — Zero-dependency C99 conformance runner testing **Profile A (Parser)** and **Profile B (Compositor & Renderer)** against any `libass` build implementing the specification.
+- [`vectors/`](vectors/) — Standalone `.ass` scripts usable both with the automated C harness (`verify.c`) and directly in video players (such as the `cloakedkeys/mpv` fork, or upstream/legacy renderers to verify graceful fallback).
+- [`verify.c`](verify.c) — Zero-dependency C99 conformance runner testing **Profile A (Parser)** and **Profile B (Compositor & Renderer)** against any `libass` build implementing the specification (currently only the `cloakedkeys/libass` fork, not upstream).
 
 ## Conformance Profiles
 
 | Profile | Target | Vectors Covered |
 |---|---|---|
-| **Profile A — Parser** | Any ASS parser / `libass` library | `01`, `02`, `03`, `05`, `06`, `10` |
-| **Profile B — Compositor & Renderer** | `ASS_Compositor` (`RGBA16`), groups, `\mul`, split-res, HDR→SDR & `ass_render_frame()` fallback | `04`, `07`, `08`, `09`, `11`, `12`, `13`, `14` |
-| **Profile C — Player** | End-to-end HDR/SDR color-managed players (`mpv`, `FFmpeg`, `VLC`) | `09_hdr_player_reference.ass` (visual / pixel check against HDR video) |
+| **Profile A — Parser** | Any ASS parser / `libass` library (`cloakedkeys/libass` fork; not upstream) | `01`, `02`, `03`, `05`, `06`, `10` |
+| **Profile B — Compositor & Renderer** | `ASS_Compositor` (`RGBA16`), groups, `\mul`, split-res, HDR→SDR & `ass_render_frame()` fallback (`cloakedkeys/libass` fork; not upstream) | `04`, `07`, `08`, `09`, `11`, `12`, `13`, `14` |
+| **Profile C — Player** | End-to-end HDR/SDR color-managed players (currently only in the `cloakedkeys/mpv` and `cloakedkeys/FFmpeg` forks, not upstream; the `cloakedkeys/vlc` fork uses SDR-adapted HDR typesetting) | `09_hdr_player_reference.ass` (visual / pixel check against HDR video) |
 
 ## Building & Running the Conformance Runner
 
@@ -36,6 +36,7 @@ cc -std=c99 -O2 -Wall -Wextra -Werror \
 ```sh
 cc -std=c99 -O2 -Wall -Wextra -Werror \
     conformance/verify.c \
+    -I"$(pkg-config --variable=includedir libass)/ass" \
     $(pkg-config --cflags --libs libass) -lm \
     -o conformance_verify
 ./conformance_verify conformance/vectors /path/to/any-font.ttf

@@ -1,7 +1,7 @@
 # ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification
 
 **Version:** 1.2 (Draft)  
-**Status:** Experimental Reference Specification (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`)  
+**Status:** Experimental Reference Specification — currently implemented only in the `cloakedkeys` reference forks (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`), not yet upstream  
 **Date:** 2026-12-25  
 
 ---
@@ -102,7 +102,7 @@ A script is classified as an **HDR script** if and only if its `TransferFunction
 ### 2.6 Interaction with `YCbCr Matrix` & SDR-on-SDR Invariance
 
 1. **SDR-on-SDR invariance:** When both script and video are SDR, players MUST NOT convert script colors due to `Color Primaries`, `Transfer Function`, `Reference White`, or `Peak Luminance` unless `ColorMatch == ASS_COLOR_MATCH_GENERIC`. Otherwise, color-matched SDR typesetting could break due to imprecise container or script tags.
-2. **HDR scripts without `YCbCr Matrix`:** When `TransferFunction` is `ASS_TRANSFER_PQ` or `ASS_TRANSFER_HLG` and `YCbCrMatrix == YCBCR_DEFAULT`, players MUST treat `YCbCr Matrix` as `None` (no legacy VSFilter BT.601 color mangling).
+2. **HDR and `Generic` scripts without `YCbCr Matrix`:** When `TransferFunction` is `ASS_TRANSFER_PQ` or `ASS_TRANSFER_HLG`, or `ColorMatch == ASS_COLOR_MATCH_GENERIC`, and `YCbCrMatrix == YCBCR_DEFAULT`, players MUST treat `YCbCr Matrix` as `None` (no legacy VSFilter BT.601 color mangling).
 
 ### 2.7 Repeatable `[Script Info]` Style Headers (`Style <Property>:`)
 
@@ -290,9 +290,13 @@ color8-exact = [ "&" ("H" / "h") ] 6HEXDIG [ "&" ]
 | **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 with **knee offset `1.0`** ($k_s = \max(2m - 1, 0)$, Section 6.5), source peak `max(PeakLuminance or 1000, ReferenceWhite)`, and output white `ReferenceWhite` (default `203`, floored `>= 1.0` cd/m²). Players MAY apply perceptual gamut mapping (e.g., `libplacebo` IPT/ICtCp) or direct BT.709 clipping (`ass_track_color_to_sdr()`). | Treated as standard SDR dialogue. |
 | **SDR (declared headers)** | **HDR** | Render in declared SDR primaries/transfer anchored to `Reference White` (or player override). | Same as typesetting (SDR). |
 | **SDR (untagged / `Video`)** | **SDR** | **MUST NOT convert** due to color headers (legacy VSFilter / `YCbCr Matrix` behavior unchanged). Match video's effective transfer (including `srgb_input_trc` for sRGB-tagged video). Blend **before color management** whenever a display ICC profile, `--lut`/`--target-lut`, or differing video/output primaries or transfer functions are active. | Same color space; drawn as normal overlays. |
-| **SDR (`Color Match: Generic`)** | **SDR** | Convert from declared script color space to video SDR color space. | Same. |
+| **SDR (`Color Match: Generic`)** | **SDR** | Convert from declared script color space to video SDR color space (or to sRGB for outputs that expect sRGB subtitles). *(Supported in the `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, and `cloakedkeys/vlc` forks — not upstream; `cloakedkeys/vlc` converts to sRGB.)* | Same. |
 
-Players SHOULD default their compositor mode to `auto`: automatically activating `ASS_Compositor` whenever a script declares HDR (`Transfer Function: PQ` or `HLG`), `Color Match: Generic`, or `Reference White`, and — in burn-in pipelines without a separate SDR overlay path (such as FFmpeg) — whenever the video stream itself is HDR, while leaving untagged SDR-on-SDR rendering bit-identical to legacy behavior.
+Outputs that only accept SDR subtitles MAY convert HDR typesetting with `ass_track_color_to_sdr()` instead (as in the `cloakedkeys/vlc` fork's Step 1 integration; not upstream); bright or saturated signs then remain visually accurate without matching HDR video peaks.
+
+**Chromatic adaptation:** When converting between color spaces whose reference white points differ (for example, D65 script primaries onto DCI-P3 / SMPTE 431, BT.470M / Illuminant C, or SMPTE 428 / Illuminant E video), players SHOULD apply chromatic adaptation (RECOMMENDED: Bradford) so that neutral white `(1, 1, 1)` stays neutral in the destination color space.
+
+Players SHOULD default their compositor mode to `auto`: automatically activating `ASS_Compositor` whenever a script declares HDR (`Transfer Function: PQ` or `HLG`), `Color Match: Generic`, or `Reference White`, and — in burn-in pipelines without a separate SDR overlay path (such as the `cloakedkeys/FFmpeg` fork; not upstream) — whenever the video stream itself is HDR, while leaving untagged SDR-on-SDR rendering bit-identical to legacy behavior.
 
 ### 6.3 Exact Multi-Layer Z-Order When Pre-Mapped Typesetting Covers Dialogue
 
@@ -324,7 +328,7 @@ When upscaling video (e.g., 720p/1080p video on a 4K display), rendering adjacen
 
 ### 6.5 Normative HDR-to-SDR Conversion (`ass_track_color_to_sdr()` & `ass_set_hdr_to_sdr()`)
 
-To support players and burn-in filters that do not use `libplacebo` (e.g., FFmpeg, VLC, and legacy `ass_render_frame()` consumers), `LIBASS_VERSION >= 0x01705005` provides a built-in normative HDR→SDR conversion for typesetting colors:
+To support players and burn-in filters that do not use `libplacebo` (e.g., the `cloakedkeys/FFmpeg` and `cloakedkeys/vlc` forks — not yet upstream — and legacy `ass_render_frame()` consumers), `LIBASS_VERSION >= 0x01705005` provides a built-in normative HDR→SDR conversion for typesetting colors:
 
 ```c
 void ass_track_color_to_sdr(const ASS_Track *track, float rgb[3]);
