@@ -132,14 +132,29 @@ Each region has a `role`, and never contains anything with the other one:
 - `ASS_ROLE_DIALOGUE`: everything else, to be displayed like a user interface
 
 By default, events with explicit positions, clips, drawings or scrolling effects are
-typesetting. If it's wrong for an event, its text can start with exactly `{ts}` or `{dialogue}`:
+typesetting. If this is wrong for a whole style, its role can be set in `[Script Info]`:
+
+```
+Style Role: Typesetting=Sign,Sign Small
+Style Role: Dialogue=Top
+```
+
+- The header can be repeated. If a style is listed several times, the last one wins. Spaces
+  around names are ignored, and there is a warning about styles which don't exist.
+- `\r` doesn't matter, only the style of the event itself.
+- Positioned signs using a style for dialogue become dialogue too, unless they are marked
+  as described below.
+
+A single event can start with exactly `{ts}` or `{dialogue}`, which is more important than
+the style:
 
 ```
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}Aligned with the sign below
 Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
 ```
 
-These are comments for all other renderers.
+Other programs ignore all of this. In particular, Aegisub keeps the header, but can't open
+files with additional columns for styles.
 
 The role also decides about selective style overrides: with
 `ass_set_selective_style_override_enabled()`, dialogue gets the style of the user, and
@@ -199,6 +214,8 @@ which is enough for all values of PQ and HLG with 10 or 12 bits:
 - Alpha is still set by `\1a` etc. and the regular columns.
 - Add columns after all others, and set `ScaledBorderAndShadow` explicitly, as its default
   is different in libass if the `Format:` line isn't the standard one.
+- Aegisub can't open files with these columns, as it only accepts the standard ones. The tags
+  aren't a problem.
 - `ass_render_frame()` uses the closest color with 8 bits. `ASS_Style` only has the regular colors:
   if the application changes one of them, it's used instead of the one with 16 bits.
 

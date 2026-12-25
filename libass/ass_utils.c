@@ -296,6 +296,23 @@ bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3])
 }
 
 /**
+ * \brief Get the name of a style as used for looking it up.
+ * \return part of name, or a constant
+ */
+char *ass_normalize_style_name(char *name)
+{
+    // '*' seem to mean literally nothing;
+    // VSFilter removes them as soon as it can
+    while (*name == '*')
+        ++name;
+    // VSFilter then normalizes the case of "Default"
+    // (only in contexts where this function is called)
+    if (ass_strcasecmp(name, "Default") == 0)
+        name = "Default";
+    return name;
+}
+
+/**
  * \brief find style by name the common way (\r matches differently)
  * \param track track
  * \param name style name
@@ -306,14 +323,7 @@ bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3])
 int ass_lookup_style(ASS_Track *track, char *name)
 {
     int i;
-    // '*' seem to mean literally nothing;
-    // VSFilter removes them as soon as it can
-    while (*name == '*')
-        ++name;
-    // VSFilter then normalizes the case of "Default"
-    // (only in contexts where this function is called)
-    if (ass_strcasecmp(name, "Default") == 0)
-        name = "Default";
+    name = ass_normalize_style_name(name);
     for (i = track->n_styles - 1; i >= 0; --i) {
         if (strcmp(track->styles[i].Name, name) == 0)
             return i;

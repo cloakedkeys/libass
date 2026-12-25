@@ -65,7 +65,10 @@
 "YCbCr Matrix"
 "Kerning"
 "Language"
+"Style Role"
 ## Interesting Script Info Header Values
+"Dialogue="
+"Typesetting="
 "v4.00"
 "v4.00+"
 "v4.00++"
@@ -133,6 +136,9 @@
 "Banner;"
 
 # Event Text
+## Markers at the start
+"{dialogue}"
+"{ts}"
 ## In-Text Escapes (with libass extensions"
 "\\h"
 "\\N"

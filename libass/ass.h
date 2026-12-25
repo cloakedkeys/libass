@@ -120,6 +120,8 @@ typedef enum {
  * What a part of a frame is used for. The first of these which applies is used:
  *  - The text of the event starts with exactly "{dialogue}" or "{ts}", which
  *    are comments for all other renderers.
+ *  - The style of the event has a role, because it's listed in a header of
+ *    [Script Info] like "Style Role: Typesetting=Sign,Sign Small".
  *  - Events with explicit positions, clips, drawings or scrolling effects are
  *    typesetting, and all others are dialogue.
  * Selective style overrides also depend on the role, but the layout doesn't.
@@ -691,7 +693,7 @@ void ass_set_fonts(ASS_Renderer *priv, const char *default_font,
  * normal subtitles, without affecting typesetting. If an event is dialogue
  * (see ASS_RegionRole), parts of the font style are copied from the user style
  * set with ass_set_selective_style_override().
- * Warning: unless the script declares the role of events, the
+ * Warning: unless the script declares the role of events or styles, the
  *          heuristic used for deciding when to override the style is rather
  *          rough, and enabling this option can lead to incorrectly rendered
  *          subtitles. Since the ASS format doesn't have any support for

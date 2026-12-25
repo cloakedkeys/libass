@@ -61,6 +61,20 @@ typedef struct {
     uint32_t color[4];  // fallback of the style, to detect if it was changed
 } StyleColors16;
 
+// Everything about a style which isn't in ASS_Style, as that can't be extended
+typedef struct {
+    StyleColors16 colors;
+    bool has_role;
+    ASS_RegionRole role;    // only valid if has_role is set
+} StyleExtra;
+
+// A style listed in a header like "Style Role", which usually is defined later
+typedef struct {
+    char *style;
+    ASS_RegionRole role;
+    bool found;             // whether there is any style with this name
+} StyleHeader;
+
 struct parser_priv {
     ParserState state;
     char *fontname;
@@ -78,9 +92,16 @@ struct parser_priv {
 
     uint32_t feature_flags;
 
-    // for the first n_style_colors styles, only allocated if any of them uses it
-    StyleColors16 *style_colors;
-    int n_style_colors;
+    // for the first n_style_extras styles, only allocated if any of them uses it
+    StyleExtra *style_extras;
+    int n_style_extras;
+
+    // in the order of the script, later ones replace earlier ones
+    StyleHeader *style_headers;
+    size_t n_style_headers;     // amount used
+    size_t max_style_headers;   // amount allocated
+    size_t n_checked_style_headers; // how many have been checked for typos
+
     bool warned_color_tag;  // report invalid tags only once, not for each frame
 
     long long prune_delay;

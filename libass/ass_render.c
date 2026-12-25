@@ -1017,8 +1017,8 @@ static void get_style_colors16(const ASS_Track *track, ASS_Style *style,
     };
     const ASS_ParserPriv *priv = track->parser_priv;
     const StyleColors16 *deep = NULL;
-    if (original && original - track->styles < priv->n_style_colors)
-        deep = priv->style_colors + (original - track->styles);
+    if (original && original - track->styles < priv->n_style_extras)
+        deep = &priv->style_extras[original - track->styles].colors;
     for (int i = 0; i < 4; i++) {
         // The application can change styles without us noticing
         if (deep && deep->set[i] && !((deep->color[i] ^ *colors[i]) >> 8)) {
@@ -1264,6 +1264,12 @@ static ASS_RegionRole get_role(const RenderContext *state)
         return ASS_ROLE_DIALOGUE;
     if (!strncmp(text, "{ts}", 4))
         return ASS_ROLE_TYPESETTING;
+
+    const ASS_ParserPriv *priv = state->renderer->track->parser_priv;
+    int sid = state->event->Style;
+    if (sid >= 0 && sid < priv->n_style_extras && priv->style_extras[sid].has_role)
+        return priv->style_extras[sid].role;
+
     return state->explicit ? ASS_ROLE_TYPESETTING : ASS_ROLE_DIALOGUE;
 }
 
