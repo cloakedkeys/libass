@@ -1246,6 +1246,31 @@ static void test_box_type(ASS_Library *lib, ASS_Renderer *renderer)
     ass_free_track(track);
 }
 
+/**
+ * \brief Test drawings without any points, which must not affect other text.
+ * Their size can't be calculated, which is only noticed by sanitizers.
+ */
+static void test_empty_drawings(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    static const char *const drawings[] = { "m", "x", "l 5", "m 3", "b 1 2 3", "p c", "0 0" };
+    ASS_Renderer *other = create_renderer(lib, ASS_SHAPING_COMPLEX);
+    ASS_Track *plain = create_track(lib, ROLE_EVENT("00", "01", "{\\an7}AB"));
+    const ASS_Image *expected = ass_render_frame(other, plain, 0, NULL);
+    CHECK(expected);
+    for (size_t i = 0; i < sizeof(drawings) / sizeof(drawings[0]); i++) {
+        char event[128];
+        snprintf(event, sizeof(event), ROLE_EVENT("00", "01", "{\\an7\\p1}%s{\\p0}AB"), drawings[i]);
+        ASS_Track *track = create_track(lib, event);
+        if (!equal_images(ass_render_frame(renderer, track, 0, NULL), expected)) {
+            printf("wrong images with the drawing '%s'\n", drawings[i]);
+            failures++;
+        }
+        ass_free_track(track);
+    }
+    ass_free_track(plain);
+    ass_renderer_done(other);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1287,6 +1312,7 @@ int main(int argc, char *argv[])
 
     test_missing_glyphs(dir);
     test_box_type(lib, renderer);
+    test_empty_drawings(lib, renderer);
     test_pixels(lib, renderer);
     test_regions(lib, renderer);
     test_role_tags(lib, renderer);

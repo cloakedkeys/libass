@@ -388,6 +388,11 @@ bool ass_drawing_parse(ASS_Outline *outline, ASS_Rect *cbox,
         ass_outline_close_contour(outline);
     }
 
+    // Calculating the size of the box would overflow without any points. This
+    // resulted in 1, so keep that for the same output as before.
+    if (cbox->x_min > cbox->x_max)
+        *cbox = (ASS_Rect) { 0, 0, 1, 1 };
+
     if (lib)
         ass_msg(lib, MSGL_V,
                 "Parsed drawing with %zu points and %zu segments",
