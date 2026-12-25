@@ -255,49 +255,49 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
 /**
  * \brief Mapping between script and screen coordinates
  */
-static double x2scr_pos(ASS_Renderer *render_priv, double x)
+static double x2scr_pos(const RenderContext *state, double x)
 {
-    return x * render_priv->frame_content_width / render_priv->par_scale_x / render_priv->track->PlayResX +
-        render_priv->settings.left_margin;
+    return x * state->frame->content_width / state->frame->par_scale_x / state->renderer->track->PlayResX +
+        state->frame->left_margin;
 }
 static double x2scr_left(RenderContext *state, double x)
 {
     ASS_Renderer *render_priv = state->renderer;
     if (state->explicit || !render_priv->settings.use_margins)
-        return x2scr_pos(render_priv, x);
-    return x * render_priv->fit_width / render_priv->par_scale_x /
+        return x2scr_pos(state, x);
+    return x * state->frame->fit_width / state->frame->par_scale_x /
         render_priv->track->PlayResX;
 }
 static double x2scr_right(RenderContext *state, double x)
 {
     ASS_Renderer *render_priv = state->renderer;
     if (state->explicit || !render_priv->settings.use_margins)
-        return x2scr_pos(render_priv, x);
-    return x * render_priv->fit_width / render_priv->par_scale_x /
+        return x2scr_pos(state, x);
+    return x * state->frame->fit_width / state->frame->par_scale_x /
         render_priv->track->PlayResX +
-        (render_priv->width - render_priv->fit_width);
+        (state->frame->width - state->frame->fit_width);
 }
-static double x2scr_pos_scaled(ASS_Renderer *render_priv, double x)
+static double x2scr_pos_scaled(const RenderContext *state, double x)
 {
-    return x * render_priv->frame_content_width / render_priv->track->PlayResX +
-        render_priv->settings.left_margin;
+    return x * state->frame->content_width / state->renderer->track->PlayResX +
+        state->frame->left_margin;
 }
 /**
  * \brief Mapping between script and screen coordinates
  */
-static double y2scr_pos(ASS_Renderer *render_priv, double y)
+static double y2scr_pos(const RenderContext *state, double y)
 {
-    return y * render_priv->frame_content_height / render_priv->track->PlayResY +
-        render_priv->settings.top_margin;
+    return y * state->frame->content_height / state->renderer->track->PlayResY +
+        state->frame->top_margin;
 }
 static double y2scr(RenderContext *state, double y)
 {
     ASS_Renderer *render_priv = state->renderer;
     if (state->explicit || !render_priv->settings.use_margins)
-        return y2scr_pos(render_priv, y);
-    return y * render_priv->fit_height /
+        return y2scr_pos(state, y);
+    return y * state->frame->fit_height /
         render_priv->track->PlayResY +
-        (render_priv->height - render_priv->fit_height) * 0.5;
+        (state->frame->height - state->frame->fit_height) * 0.5;
 }
 
 // the same for toptitles
@@ -305,8 +305,8 @@ static double y2scr_top(RenderContext *state, double y)
 {
     ASS_Renderer *render_priv = state->renderer;
     if (state->explicit || !render_priv->settings.use_margins)
-        return y2scr_pos(render_priv, y);
-    return y * render_priv->fit_height /
+        return y2scr_pos(state, y);
+    return y * state->frame->fit_height /
         render_priv->track->PlayResY;
 }
 // the same for subtitles
@@ -314,10 +314,10 @@ static double y2scr_sub(RenderContext *state, double y)
 {
     ASS_Renderer *render_priv = state->renderer;
     if (state->explicit || !render_priv->settings.use_margins)
-        return y2scr_pos(render_priv, y);
-    return y * render_priv->fit_height /
+        return y2scr_pos(state, y);
+    return y * state->frame->fit_height /
         render_priv->track->PlayResY +
-        (render_priv->height - render_priv->fit_height);
+        (state->frame->height - state->frame->fit_height);
 }
 
 /*
@@ -350,10 +350,10 @@ static ASS_Image **render_glyph_i(RenderContext *state,
     brk -= dst_x;
 
     // we still need to clip against screen boundaries
-    zx = x2scr_pos_scaled(render_priv, 0);
-    zy = y2scr_pos(render_priv, 0);
-    sx = x2scr_pos_scaled(render_priv, render_priv->track->PlayResX);
-    sy = y2scr_pos(render_priv, render_priv->track->PlayResY);
+    zx = x2scr_pos_scaled(state, 0);
+    zy = y2scr_pos(state, 0);
+    sx = x2scr_pos_scaled(state, render_priv->track->PlayResX);
+    sy = y2scr_pos(state, render_priv->track->PlayResY);
 
     x0 = 0;
     y0 = 0;
@@ -461,17 +461,16 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     int clip_x0, clip_y0, clip_x1, clip_y1;
     int tmp;
     ASS_Image *img;
-    ASS_Renderer *render_priv = state->renderer;
 
     dst_x += bm->left;
     dst_y += bm->top;
     brk -= dst_x;
 
     // clipping
-    clip_x0 = FFMINMAX(state->clip_x0, 0, render_priv->width);
-    clip_y0 = FFMINMAX(state->clip_y0, 0, render_priv->height);
-    clip_x1 = FFMINMAX(state->clip_x1, 0, render_priv->width);
-    clip_y1 = FFMINMAX(state->clip_y1, 0, render_priv->height);
+    clip_x0 = FFMINMAX(state->clip_x0, 0, state->frame->width);
+    clip_y0 = FFMINMAX(state->clip_y0, 0, state->frame->height);
+    clip_x1 = FFMINMAX(state->clip_x1, 0, state->frame->width);
+    clip_y1 = FFMINMAX(state->clip_y1, 0, state->frame->height);
     b_x0 = 0;
     b_y0 = 0;
     b_x1 = bm->w;
@@ -723,7 +722,7 @@ static double restore_blur(int qblur)
  * \param pos position of the bitmap within the frame
  * \param filter applied later, needs more than just the visible part
  */
-static void get_visible_part(const ASS_Renderer *render_priv, ASS_Vector pos,
+static void get_visible_part(const FrameGeometry *frame, ASS_Vector pos,
                              const FilterDesc *filter, ASS_Vector *min, ASS_Vector *max)
 {
     // Gaussian blur is negligible beyond 4 standard deviations. Each step of
@@ -734,8 +733,8 @@ static void get_visible_part(const ASS_Renderer *render_priv, ASS_Vector pos,
     int shadow_x = filter->shadow.x >> 6, shadow_y = filter->shadow.y >> 6;
     int x_min = -margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
     int y_min = -margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
-    int x_max = render_priv->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
-    int y_max = render_priv->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
+    int x_max = frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
+    int y_max = frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
 
     // Use steps such that moving glyphs aren't drawn again for each frame
     const int mask = 255;
@@ -743,9 +742,9 @@ static void get_visible_part(const ASS_Renderer *render_priv, ASS_Vector pos,
     *max = (ASS_Vector) { (x_max + mask) & ~mask, (y_max + mask) & ~mask };
 }
 
-static inline bool is_larger_than_frame(const ASS_Renderer *render_priv, double w, double h)
+static inline bool is_larger_than_frame(const FrameGeometry *frame, double w, double h)
 {
-    return w * h > (double) render_priv->width * render_priv->height;
+    return w * h > (double) frame->width * frame->height;
 }
 
 /**
@@ -753,7 +752,7 @@ static inline bool is_larger_than_frame(const ASS_Renderer *render_priv, double 
  * larger than the frame, as unlike rasterizing outlines this is slow.
  * This happens in particular if it gets close to the camera.
  */
-static void clip_color_glyph(const ASS_Renderer *render_priv, BitmapHashKey *key,
+static void clip_color_glyph(const FrameGeometry *frame, BitmapHashKey *key,
                              ASS_Vector pos, const FilterDesc *filter)
 {
     if (!key->outline->color.present)
@@ -773,8 +772,8 @@ static void clip_color_glyph(const ASS_Renderer *render_priv, BitmapHashKey *key
             max[j] = FFMAX(max[j], val);
         }
     }
-    if (is_larger_than_frame(render_priv, max[0] - min[0], max[1] - min[1]))
-        get_visible_part(render_priv, pos, filter, &key->clip_min, &key->clip_max);
+    if (is_larger_than_frame(frame, max[0] - min[0], max[1] - min[1]))
+        get_visible_part(frame, pos, filter, &key->clip_min, &key->clip_max);
 }
 
 // Calculate bitmap memory footprint
@@ -806,8 +805,8 @@ static void blend_vector_clip(RenderContext *state, ASS_Image *head)
     m[1][1] = state->screen_scale_y * w;
     m[2][2] = 1;
 
-    m[0][2] = int_to_d6(render_priv->settings.left_margin);
-    m[1][2] = int_to_d6(render_priv->settings.top_margin);
+    m[0][2] = int_to_d6(state->frame->left_margin);
+    m[1][2] = int_to_d6(state->frame->top_margin);
 
     ASS_Vector pos;
     BitmapHashKey key;
@@ -1162,19 +1161,19 @@ ASS_Vector ass_layout_res(ASS_Renderer *render_priv)
         return (ASS_Vector) { settings->storage_width, settings->storage_height };
 
     if (settings->par <= 0 || settings->par == 1 ||
-            !render_priv->frame_content_width || !render_priv->frame_content_height)
+            !render_priv->frame.content_width || !render_priv->frame.content_height)
         return (ASS_Vector) { track->PlayResX, track->PlayResY };
     if (settings->par > 1)
         return (ASS_Vector) {
-            FFMAX(1, lround(track->PlayResY * render_priv->frame_content_width
-                    / render_priv->frame_content_height / settings->par)),
+            FFMAX(1, lround(track->PlayResY * render_priv->frame.content_width
+                    / render_priv->frame.content_height / settings->par)),
             track->PlayResY
         };
     else
         return (ASS_Vector) {
             track->PlayResX,
-            FFMAX(1, lround(track->PlayResX * render_priv->frame_content_height
-                    / render_priv->frame_content_width * settings->par))
+            FFMAX(1, lround(track->PlayResX * render_priv->frame.content_height
+                    / render_priv->frame.content_width * settings->par))
         };
 }
 
@@ -1183,11 +1182,11 @@ static void init_font_scale(RenderContext *state)
     ASS_Renderer *render_priv = state->renderer;
     ASS_Settings *settings_priv = &render_priv->settings;
 
-    double font_scr_w = render_priv->frame_content_width;
-    double font_scr_h = render_priv->frame_content_height;
+    double font_scr_w = state->frame->content_width;
+    double font_scr_h = state->frame->content_height;
     if (!state->explicit && render_priv->settings.use_margins) {
-        font_scr_w = render_priv->fit_width;
-        font_scr_h = render_priv->fit_height;
+        font_scr_w = state->frame->fit_width;
+        font_scr_h = state->frame->fit_height;
     }
 
     state->screen_scale_x = font_scr_w / render_priv->track->PlayResX;
@@ -1268,6 +1267,7 @@ init_render_context(RenderContext *state, ASS_Event *event)
     ASS_Renderer *render_priv = state->renderer;
 
     state->event = event;
+    state->frame = &render_priv->frame;
     state->parsed_tags = 0;
     state->evt_type = EVENT_NORMAL;
 
@@ -1336,7 +1336,7 @@ get_outline_glyph(RenderContext *state, GlyphInfo *info)
 
         int32_t scale_base = lshiftwrapi(1, info->drawing_scale - 1);
         double w = scale_base > 0 ? (1.0 / scale_base) : 0;
-        scale.x = info->scale_x * w * state->screen_scale_x / priv->par_scale_x;
+        scale.x = info->scale_x * w * state->screen_scale_x / state->frame->par_scale_x;
         scale.y = info->scale_y * w * state->screen_scale_y;
         desc = 64 * info->drawing_pbo;
         asc = val->asc - desc;
@@ -1491,8 +1491,6 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
 static void calc_transform_matrix(RenderContext *state,
                                   GlyphInfo *info, double m[3][3])
 {
-    ASS_Renderer *render_priv = state->renderer;
-
     double frx = ASS_PI / 180 * info->frx;
     double fry = ASS_PI / 180 * info->fry;
     double frz = ASS_PI / 180 * info->frz;
@@ -1527,8 +1525,8 @@ static void calc_transform_matrix(RenderContext *state,
     double dist = 20000 * state->blur_scale_y;
     z4[2] += dist;
 
-    double scale_x = dist * render_priv->par_scale_x;
-    double offs_x = info->pos.x - info->shift.x * render_priv->par_scale_x;
+    double scale_x = dist * state->frame->par_scale_x;
+    double offs_x = info->pos.x - info->shift.x * state->frame->par_scale_x;
     double offs_y = info->pos.y - info->shift.y;
     for (int i = 0; i < 3; i++) {
         m[0][i] = z4[i] * offs_x + x4[i] * scale_x;
@@ -1596,7 +1594,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
     key.outline = info->outline;
     if (!quantize_transform(m, pos, offset, first, &key))
         return;
-    clip_color_glyph(render_priv, &key, *pos, filter);
+    clip_color_glyph(state->frame, &key, *pos, filter);
     if (info->outline->color.needs_text_color)
         key.text_color = text_color;
 
@@ -1615,7 +1613,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
 
         ASS_DVector bord = {
             64 * info->border_x * state->border_scale_x /
-                render_priv->par_scale_x,
+                state->frame->par_scale_x,
             64 * info->border_y * state->border_scale_y,
         };
         double width = info->hspacing_scaled + info->advance.x;
@@ -1656,7 +1654,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
 
         double bord_x =
             64 * state->border_scale_x * info->border_x / tr->scale.x /
-                render_priv->par_scale_x;
+                state->frame->par_scale_x;
         double bord_y =
             64 * state->border_scale_y * info->border_y / tr->scale.y;
 
@@ -1723,7 +1721,7 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
     if (!key.outline || !key.outline->valid ||
             !quantize_transform(m, pos_o, offset, false, &key))
         return;
-    clip_color_glyph(render_priv, &key, *pos_o, filter);
+    clip_color_glyph(state->frame, &key, *pos_o, filter);
 
     info->bm_o = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
     if (!info->bm_o || !info->bm_o->buffer) {
@@ -2364,7 +2362,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
 
         if (!drawing_text.str) {
             info->hspacing_scaled = double_to_d6(info->hspacing *
-                    state->screen_scale_x / render_priv->par_scale_x *
+                    state->screen_scale_x / state->frame->par_scale_x *
                     info->scale_x);
             fix_glyph_scaling(render_priv, info);
         }
@@ -2576,11 +2574,10 @@ static void align_lines(RenderContext *state, double max_text_width)
 static void calculate_rotation_params(RenderContext *state, ASS_DRect *bbox,
                                       double device_x, double device_y)
 {
-    ASS_Renderer *render_priv = state->renderer;
     ASS_DVector center;
     if (state->have_origin) {
-        center.x = x2scr_pos(render_priv, state->org_x);
-        center.y = y2scr_pos(render_priv, state->org_y);
+        center.x = x2scr_pos(state, state->org_x);
+        center.y = y2scr_pos(state, state->org_y);
     } else {
         double bx = 0., by = 0.;
         get_base_point(bbox, state->alignment, &bx, &by);
@@ -2594,7 +2591,7 @@ static void calculate_rotation_params(RenderContext *state, ASS_DRect *bbox,
         while (info) {
             info->shift.x = info->pos.x + double_to_d6(device_x - center.x +
                     info->shadow_x * state->border_scale_x /
-                    render_priv->par_scale_x);
+                    state->frame->par_scale_x);
             info->shift.y = info->pos.y + double_to_d6(device_y - center.y +
                     info->shadow_y * state->border_scale_y);
             info = info->next;
@@ -2655,7 +2652,7 @@ static inline void rectangle_combine(ASS_Rect *rect, const Bitmap *bm, ASS_Vecto
  * \brief Like clip_color_glyph, but for a whole run. It can also contain
  * text, which isn't clipped before.
  */
-static void clip_color_run(const ASS_Renderer *render_priv, CompositeHashKey *key, ASS_Vector pos)
+static void clip_color_run(const FrameGeometry *frame, CompositeHashKey *key, ASS_Vector pos)
 {
     bool has_color = false;
     ASS_Rect rect;
@@ -2668,9 +2665,9 @@ static void clip_color_run(const ASS_Renderer *render_priv, CompositeHashKey *ke
         if (ref->bm_o)
             rectangle_combine(&rect, ref->bm_o, ref->pos_o);
     }
-    if (has_color && is_larger_than_frame(render_priv, (double) rect.x_max - rect.x_min,
+    if (has_color && is_larger_than_frame(frame, (double) rect.x_max - rect.x_min,
                                           (double) rect.y_max - rect.y_min))
-        get_visible_part(render_priv, pos, &key->filter,
+        get_visible_part(frame, pos, &key->filter,
                          &key->filter.clip_min, &key->filter.clip_max);
 }
 
@@ -2680,8 +2677,8 @@ static void render_and_combine_glyphs(RenderContext *state,
 {
     ASS_Renderer *render_priv = state->renderer;
     TextInfo *text_info = &state->text_info;
-    int left = render_priv->settings.left_margin;
-    device_x = (device_x - left) * render_priv->par_scale_x + left;
+    int left = state->frame->left_margin;
+    device_x = (device_x - left) * state->frame->par_scale_x + left;
     unsigned nb_bitmaps = 0;
     size_t used_refs = 0;
     bool new_run = true;
@@ -2773,7 +2770,7 @@ static void render_and_combine_glyphs(RenderContext *state,
             assert(current_info);
 
             ASS_Vector pos, pos_o;
-            info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * render_priv->par_scale_x);
+            info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * state->frame->par_scale_x);
             info->pos.y = double_to_d6(device_y) + info->pos.y;
             get_bitmap_glyph(state, info, &current_info->leftmost_x, &pos, &pos_o,
                              &offset, !current_info->bitmap_count, flags,
@@ -2808,7 +2805,7 @@ static void render_and_combine_glyphs(RenderContext *state,
 
         if (info->effect_type == EF_KARAOKE_KF)
             info->effect_timing = lround(d6_to_double(info->leftmost_x) +
-                d6_to_double(info->effect_timing) * render_priv->par_scale_x);
+                d6_to_double(info->effect_timing) * state->frame->par_scale_x);
 
         CompositeHashKey key;
         key.filter = info->filter;
@@ -2821,7 +2818,7 @@ static void render_and_combine_glyphs(RenderContext *state,
             key.bitmaps[j].pos_o.y -= info->y;
         }
 
-        clip_color_run(render_priv, &key, (ASS_Vector) { info->x, info->y });
+        clip_color_run(state->frame, &key, (ASS_Vector) { info->x, info->y });
 
         CompositeHashValue *val = ass_cache_get(render_priv->cache.composite_cache, &key, state);
         if (!val)
@@ -3009,7 +3006,6 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
 
 static void add_background(RenderContext *state, EventImages *event_images)
 {
-    ASS_Renderer *render_priv = state->renderer;
     int size_x = state->shadow_x > 0 ?
         lround(state->shadow_x * state->border_scale_x) : 0;
     int size_y = state->shadow_y > 0 ?
@@ -3018,10 +3014,10 @@ static void add_background(RenderContext *state, EventImages *event_images)
     int top     = event_images->top  - size_y;
     int right   = event_images->left + event_images->width  + size_x;
     int bottom  = event_images->top  + event_images->height + size_y;
-    left        = FFMINMAX(left,   0, render_priv->width);
-    top         = FFMINMAX(top,    0, render_priv->height);
-    right       = FFMINMAX(right,  0, render_priv->width);
-    bottom      = FFMINMAX(bottom, 0, render_priv->height);
+    left        = FFMINMAX(left,   0, state->frame->width);
+    top         = FFMINMAX(top,    0, state->frame->height);
+    right       = FFMINMAX(right,  0, state->frame->width);
+    bottom      = FFMINMAX(bottom, 0, state->frame->height);
     int w = right - left;
     int h = bottom - top;
     if (w < 1 || h < 1)
@@ -3135,21 +3131,21 @@ ass_render_event(RenderContext *state, ASS_Event *event,
         double base_y = 0;
         get_base_point(&bbox, state->alignment, &base_x, &base_y);
         device_x =
-            x2scr_pos(render_priv, state->pos_x) - base_x;
+            x2scr_pos(state, state->pos_x) - base_x;
         device_y =
-            y2scr_pos(render_priv, state->pos_y) - base_y;
+            y2scr_pos(state, state->pos_y) - base_y;
     }
 
     // x coordinate
     if (state->evt_type & EVENT_HSCROLL) {
         if (state->scroll_direction == SCROLL_RL)
             device_x =
-                x2scr_pos(render_priv,
+                x2scr_pos(state,
                       render_priv->track->PlayResX -
                       state->scroll_shift);
         else if (state->scroll_direction == SCROLL_LR)
             device_x =
-                x2scr_pos(render_priv, state->scroll_shift) -
+                x2scr_pos(state, state->scroll_shift) -
                 (bbox.x_max - bbox.x_min);
     } else if (!(state->evt_type & EVENT_POSITIONED)) {
         device_x = x2scr_left(state, MarginL);
@@ -3205,20 +3201,20 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     // fix clip coordinates
     if (state->explicit || !render_priv->settings.use_margins) {
         state->clip_x0 =
-            lround(x2scr_pos_scaled(render_priv, state->clip_x0));
+            lround(x2scr_pos_scaled(state, state->clip_x0));
         state->clip_x1 =
-            lround(x2scr_pos_scaled(render_priv, state->clip_x1));
+            lround(x2scr_pos_scaled(state, state->clip_x1));
         state->clip_y0 =
-            lround(y2scr_pos(render_priv, state->clip_y0));
+            lround(y2scr_pos(state, state->clip_y0));
         state->clip_y1 =
-            lround(y2scr_pos(render_priv, state->clip_y1));
+            lround(y2scr_pos(state, state->clip_y1));
 
         if (state->explicit) {
             // we still need to clip against screen boundaries
-            int zx = render_priv->settings.left_margin;
-            int zy = render_priv->settings.top_margin;
-            int sx = zx + render_priv->frame_content_width;
-            int sy = zy + render_priv->frame_content_height;
+            int zx = state->frame->left_margin;
+            int zy = state->frame->top_margin;
+            int sx = zx + state->frame->content_width;
+            int sy = zy + state->frame->content_height;
 
             state->clip_x0 = FFMAX(state->clip_x0, zx);
             state->clip_y0 = FFMAX(state->clip_y0, zy);
@@ -3229,13 +3225,13 @@ ass_render_event(RenderContext *state, ASS_Event *event,
         // no \clip (explicit==0) and use_margins => only clip to screen with margins
         state->clip_x0 = 0;
         state->clip_y0 = 0;
-        state->clip_x1 = render_priv->settings.frame_width;
-        state->clip_y1 = render_priv->settings.frame_height;
+        state->clip_x1 = state->frame->width;
+        state->clip_y1 = state->frame->height;
     }
 
     if (state->evt_type & EVENT_VSCROLL) {
-        int y0 = lround(y2scr_pos(render_priv, state->scroll_y0));
-        int y1 = lround(y2scr_pos(render_priv, state->scroll_y1));
+        int y0 = lround(y2scr_pos(state, state->scroll_y0));
+        int y1 = lround(y2scr_pos(state, state->scroll_y1));
 
         state->clip_y0 = FFMAX(state->clip_y0, y0);
         state->clip_y1 = FFMIN(state->clip_y1, y1);
@@ -3252,9 +3248,9 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     event_images->height =
         text_info->height + text_info->border_bottom + text_info->border_top;
     event_images->left =
-        (device_x + bbox.x_min) * render_priv->par_scale_x - text_info->border_x + 0.5;
+        (device_x + bbox.x_min) * state->frame->par_scale_x - text_info->border_x + 0.5;
     event_images->width =
-        (bbox.x_max - bbox.x_min) * render_priv->par_scale_x
+        (bbox.x_max - bbox.x_min) * state->frame->par_scale_x
         + 2 * text_info->border_x + 0.5;
     event_images->detect_collisions = state->detect_collisions;
     event_images->shift_direction = (valign == VALIGN_SUB) ? -1 : 1;
@@ -3311,7 +3307,7 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
         && !render_priv->settings.frame_height)
         return false;               // library not initialized
 
-    if (!render_priv->frame_content_width || !render_priv->frame_content_height)
+    if (!render_priv->frame.content_width || !render_priv->frame.content_height)
         return false;               // invalid video rectangle
 
     if (!render_priv->fontselect)
@@ -3340,17 +3336,17 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
     double par = render_priv->settings.par;
     bool lr_track = track->LayoutResX > 0 && track->LayoutResY > 0;
     if (par == 0. || lr_track) {
-        if (render_priv->frame_content_width && render_priv->frame_content_height && (lr_track ||
+        if (render_priv->frame.content_width && render_priv->frame.content_height && (lr_track ||
                 (render_priv->settings.storage_width && render_priv->settings.storage_height))) {
-            double dar = ((double) render_priv->frame_content_width) /
-                         render_priv->frame_content_height;
+            double dar = ((double) render_priv->frame.content_width) /
+                         render_priv->frame.content_height;
             ASS_Vector layout_res = ass_layout_res(render_priv);
             double sar = ((double) layout_res.x) / layout_res.y;
             par = dar / sar;
         } else
             par = 1.0;
     }
-    render_priv->par_scale_x = par;
+    render_priv->frame.par_scale_x = par;
 
     render_priv->prev_images_root = render_priv->images_root;
     render_priv->images_root = NULL;
@@ -3417,8 +3413,8 @@ shift_event(ASS_Renderer *render_priv, EventImages *ei, int shift)
             cur->bitmap += clip * cur->stride;
             cur->dst_y = 0;
         }
-        if (cur->dst_y + cur->h >= render_priv->height) {
-            int clip = cur->dst_y + cur->h - render_priv->height;
+        if (cur->dst_y + cur->h >= render_priv->frame.height) {
+            int clip = cur->dst_y + cur->h - render_priv->frame.height;
             cur->h -= clip;
         }
         if (cur->h <= 0) {
