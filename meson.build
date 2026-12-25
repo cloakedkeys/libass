@@ -31,6 +31,12 @@ elif cc.get_id() != 'msvc'
     cc_features += ['-D_GNU_SOURCE', '-D_XPLATFORM_SOURCE', '-fno-math-errno']
 endif
 
+# Positions and sizes can overflow with absurd values in scripts. The result
+# doesn't matter, but this must not be undefined. Sanitizers still report it.
+if cc.get_id() != 'msvc' and not '@0@'.format(get_option('b_sanitize')).contains('undefined')
+    cc_features += cc.get_id() == 'clang-cl' ? '/clang:-fwrapv' : '-fwrapv'
+endif
+
 if cc.get_argument_syntax() == 'gcc'
     cc_warnings += [
         '-Wno-sign-compare',
