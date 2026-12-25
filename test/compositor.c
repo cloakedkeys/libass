@@ -1147,6 +1147,105 @@ static void test_text_blending(ASS_Library *lib, ASS_Renderer *renderer)
     }
 }
 
+static uint32_t hash_images(const ASS_Image *img)
+{
+    uint32_t hash = 0;
+    for (; img; img = img->next)
+        for (int y = 0; y < img->h; y++)
+            for (int x = 0; x < img->w; x++)
+                hash = 31 * hash + img->bitmap[(ptrdiff_t) y * img->stride + x];
+    return hash;
+}
+
+#define TEXT(start, end, text) \
+    "Dialogue: 0,0:00:" start ".00,0:00:" end ".00,Default,,0,0,0,,{\\an7\\pos(20,20)}" text "\n"
+
+static ASS_Renderer *create_renderer(ASS_Library *lib, ASS_ShapingLevel shaper)
+{
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ass_set_shaper(renderer, shaper);
+    ass_set_fonts(renderer, font_path, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ass_set_storage_size(renderer, WIDTH, HEIGHT);
+    ass_set_frame_size(renderer, WIDTH, HEIGHT);
+    return renderer;
+}
+
+/**
+ * \brief Check that missing glyphs don't affect the ones of other characters,
+ * no matter which of them is needed first.
+ * The default font only has a glyph for U+0092 in a charmap which isn't Unicode,
+ * and for which U+00E9 is a different glyph.
+ * \param font name of the font in the script, which has neither of them
+ */
+static void check_missing_glyphs(ASS_Library *lib, ASS_ShapingLevel shaper, const char *font)
+{
+    enum { ACUTE, CONTROL, NONE, BOTH, AFTER_CONTROL, N_EVENTS };
+    static const char events[] =
+        TEXT("00", "01", "\xC3\xA9")                // U+00E9
+        TEXT("01", "02", "\xC2\x92")                // U+0092
+        TEXT("02", "03", "\xEE\x80\x80")            // U+E000, not in any charmap
+        TEXT("03", "04", "\xC2\x92\xC3\xA9")
+        TEXT("04", "05", "{\\1a&HFF&}\xC2\x92{\\1a&H00&}\xC3\xA9");
+    ASS_Track *track = create_track(lib, events);
+    ASS_Style *style = track->styles + track->n_styles - 1;
+    free(style->FontName);
+    style->FontName = check_alloc(malloc(strlen(font) + 1));
+    strcpy(style->FontName, font);
+
+    uint32_t expected[N_EVENTS];
+    for (int i = 0; i < N_EVENTS; i++) {
+        ASS_Renderer *renderer = create_renderer(lib, shaper);
+        expected[i] = hash_images(ass_render_frame(renderer, track, 1000 * i, NULL));
+        CHECK(expected[i]);
+        ass_renderer_done(renderer);
+    }
+    CHECK(expected[CONTROL] != expected[ACUTE]);
+    CHECK(expected[CONTROL] != expected[NONE]);     // not just a box
+    // The width of the first glyph is a whole number of pixels
+    CHECK(expected[AFTER_CONTROL] == expected[ACUTE]);
+
+    for (int first = 0; first < N_EVENTS; first++) {
+        ASS_Renderer *renderer = create_renderer(lib, shaper);
+        for (int i = 0; i < 2 * N_EVENTS; i++) {
+            int event = (first + i) % N_EVENTS;
+            if (hash_images(ass_render_frame(renderer, track, 1000 * event, NULL)) != expected[event]) {
+                printf("font '%s', shaper %d: event %d is wrong if %d is first\n",
+                       font, (int) shaper, event, first);
+                failures++;
+            }
+            // Fonts must not be loaded again
+            int change = -1;
+            ass_render_frame(renderer, track, 1000 * event + 500, &change);
+            CHECK(!change);
+        }
+        ass_renderer_done(renderer);
+    }
+    ass_free_track(track);
+}
+
+static void test_missing_glyphs(const char *dir)
+{
+    // Don't use additional fonts for other tests
+    ASS_Library *lib = check_alloc(ass_library_init());
+    ass_set_message_cb(lib, msg_callback, NULL);
+    CHECK(add_font(lib, dir, "color/text.ttf"));
+    check_missing_glyphs(lib, ASS_SHAPING_SIMPLE, "Unavailable");
+    check_missing_glyphs(lib, ASS_SHAPING_COMPLEX, "Unavailable");
+    check_missing_glyphs(lib, ASS_SHAPING_SIMPLE, "Test Text");
+    check_missing_glyphs(lib, ASS_SHAPING_COMPLEX, "Test Text");
+    ass_library_done(lib);
+}
+
+static void test_box_type(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    ASS_Track *track = create_track(lib, TEXT("00", "01", "A"));
+    track->styles[track->n_styles - 1].BorderStyle = 4;
+    const ASS_Image *img = ass_render_frame(renderer, track, 0, NULL);
+    CHECK(img && img->type == IMAGE_TYPE_SHADOW);
+    CHECK(img && img->next && img->next->type == IMAGE_TYPE_CHARACTER);
+    ass_free_track(track);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1186,6 +1285,8 @@ int main(int argc, char *argv[])
     ass_set_frame_size(renderer, WIDTH, HEIGHT);
     CHECK(!ass_compositor_new(renderer, (ASS_PixelFormat) 99));
 
+    test_missing_glyphs(dir);
+    test_box_type(lib, renderer);
     test_pixels(lib, renderer);
     test_regions(lib, renderer);
     test_role_tags(lib, renderer);
