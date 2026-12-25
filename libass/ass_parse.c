@@ -27,6 +27,7 @@
 #include "ass_library.h"
 #include "ass_render.h"
 #include "ass_parse.h"
+#include "ass_string.h"
 #include "ass_priv.h"
 
 #define MAX_VALID_NARGS 7
@@ -1236,4 +1237,62 @@ int ass_event_has_hard_overrides(char *str)
         }
     }
     return 0;
+}
+
+/**
+ * \brief Remove spaces around the name of a group, and check if it's valid.
+ */
+bool ass_parse_group_name(const char *str, const char *end, ASS_StringView *name)
+{
+    while (str < end && (*str == ' ' || *str == '\t'))
+        str++;
+    while (str < end && (end[-1] == ' ' || end[-1] == '\t'))
+        end--;
+    if (str == end)
+        return false;
+    for (const char *p = str; p < end; p++)
+        if (*p == '=' || *p == '\\' || *p == '}')
+            return false;
+    *name = (ASS_StringView) { str, end - str };
+    return true;
+}
+
+bool ass_is_group(ASS_StringView group, const char *name)
+{
+    return strlen(name) == group.len && !ass_strncasecmp(group.str, name, group.len);
+}
+
+/**
+ * \brief Parse markers like {ts} or {group:Songs} at the start of an event.
+ * These are comments for all other renderers. They can have any order, and end
+ * with whatever isn't exactly one of them. The first one of each kind wins.
+ */
+EventMarkers ass_parse_markers(const char *text)
+{
+    EventMarkers markers = {0};
+    while (true) {
+        ASS_RegionRole role;
+        if (!strncmp(text, "{dialogue}", 10)) {
+            role = ASS_ROLE_DIALOGUE;
+            text += 10;
+        } else if (!strncmp(text, "{ts}", 4)) {
+            role = ASS_ROLE_TYPESETTING;
+            text += 4;
+        } else if (!strncmp(text, "{group:", 7)) {
+            const char *end = strchr(text, '}');
+            ASS_StringView name;
+            if (!end || !ass_parse_group_name(text + 7, end, &name))
+                return markers;
+            if (!markers.group.len)
+                markers.group = name;
+            text = end + 1;
+            continue;
+        } else {
+            return markers;
+        }
+        if (!markers.has_role) {
+            markers.has_role = true;
+            markers.role = role;
+        }
+    }
 }

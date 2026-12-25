@@ -34,6 +34,7 @@
 #endif
 
 #include "ass.h"
+#include "ass_parse.h"
 #include "ass_utils.h"
 #include "ass_library.h"
 #include "ass_priv.h"
@@ -80,6 +81,12 @@ void ass_free_track(ASS_Track *track)
         for (size_t j = 0; j < track->parser_priv->n_style_headers; j++)
             free(track->parser_priv->style_headers[j].style);
         free(track->parser_priv->style_headers);
+        for (int j = 0; j < track->parser_priv->n_groups; j++)
+            free(track->parser_priv->groups[j]);
+        free(track->parser_priv->groups);
+        for (size_t j = 0; j < track->parser_priv->n_hidden_groups; j++)
+            free(track->parser_priv->hidden_groups[j]);
+        free(track->parser_priv->hidden_groups);
         free(track->parser_priv);
         track->parser_priv = NULL;
     }
@@ -640,6 +647,77 @@ static char *next_token(char **str, bool rtrim)
     return start;
 }
 
+// More would only be useful for attacks
+#define MAX_GROUPS 256
+
+const char *ass_track_get_group(ASS_Track *track, int index)
+{
+    // In the order of ASS_RegionRole, whose values are used as index
+    static const char *const defaults[] = { "Dialogue", "Signs" };
+    const int n_defaults = sizeof(defaults) / sizeof(defaults[0]);
+    if (index < 0)
+        return NULL;
+    if (index < n_defaults)
+        return defaults[index];
+    index -= n_defaults;
+    return index < track->parser_priv->n_groups ? track->parser_priv->groups[index] : NULL;
+}
+
+/**
+ * \brief Add a group to the list of the track, unless it's already there.
+ * \return name in the list, or NULL if it can't be added
+ */
+static const char *add_group(ASS_Track *track, ASS_StringView group)
+{
+    const char *name;
+    for (int i = 0; (name = ass_track_get_group(track, i)); i++)
+        if (ass_is_group(group, name))
+            return name;
+
+    ASS_ParserPriv *priv = track->parser_priv;
+    if (priv->n_groups >= MAX_GROUPS ||
+            !ASS_REALLOC_ARRAY(priv->groups, priv->n_groups + 1))
+        return NULL;
+    char *copy = ass_copy_string(group);
+    if (copy)
+        priv->groups[priv->n_groups++] = copy;
+    return copy;
+}
+
+int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden)
+{
+    ASS_ParserPriv *priv = track->parser_priv;
+    ASS_StringView group;
+    if (!name || !ass_parse_group_name(name, name + strlen(name), &group))
+        return -1;
+
+    size_t i = 0;
+    while (i < priv->n_hidden_groups && !ass_is_group(group, priv->hidden_groups[i]))
+        i++;
+    bool was_hidden = i < priv->n_hidden_groups;
+    if (was_hidden == !!hidden)
+        return 0;
+
+    if (hidden) {
+        if (!ASS_REALLOC_ARRAY(priv->hidden_groups, priv->n_hidden_groups + 1))
+            return -1;
+        priv->hidden_groups[i] = ass_copy_string(group);
+        if (!priv->hidden_groups[i])
+            return -1;
+        priv->n_hidden_groups++;
+    } else {
+        free(priv->hidden_groups[i]);
+        priv->hidden_groups[i] = priv->hidden_groups[--priv->n_hidden_groups];
+    }
+
+    // Events keep the position they got because of others, which might be hidden now
+    for (int eid = 0; eid < track->n_events; eid++) {
+        free(track->events[eid].render_priv);
+        track->events[eid].render_priv = NULL;
+    }
+    return 0;
+}
+
 /**
  * \brief Parse the tail of Dialogue line
  * \param track track
@@ -677,7 +755,12 @@ static int process_event_tail(ASS_Track *track, ASS_Event *event,
             }
             event->Duration -= event->Start;
             free(format);
-            return event->Text ? 0 : -1;           // "Text" is always the last
+            if (!event->Text)
+                return -1;
+            ASS_StringView group = ass_parse_markers(event->Text).group;
+            if (group.len)
+                add_group(track, group);
+            return 0;           // "Text" is always the last
         }
         NEXTVAL(p, token);
 
@@ -720,6 +803,28 @@ static void set_style_role(ASS_Track *track, int sid, int role)
     extra->has_role = role >= 0;
     if (extra->has_role)
         extra->role = role;
+}
+
+/**
+ * \param group returned by add_group, or NULL to only use the one of events
+ */
+static void set_style_group(ASS_Track *track, int sid, const char *group)
+{
+    StyleExtra *extra = get_style_extra(track, sid);
+    if (extra)
+        extra->group = group;
+}
+
+/**
+ * \brief Parse the group of a style, and add it to the list of the track.
+ * \return name in the list, or NULL if it's invalid
+ */
+static const char *parse_group(ASS_Track *track, const char *str)
+{
+    ASS_StringView group;
+    if (!ass_parse_group_name(str, str + strlen(str), &group))
+        return NULL;
+    return add_group(track, group);
 }
 
 /**
@@ -786,6 +891,15 @@ void ass_process_force_style(ASS_Track *track)
             ass_msg(track->library, MSGL_WARN, "Ignoring invalid role '%s'", token);
             is_role = false;
         }
+        bool is_group = !ass_strcasecmp(tname, "Group");
+        const char *group = NULL;
+        if (is_group) {
+            skip_spaces(&token);
+            if (*token && !(group = parse_group(track, token))) {
+                ass_msg(track->library, MSGL_WARN, "Ignoring invalid group '%s'", token);
+                is_group = false;
+            }
+        }
         for (sid = 0; sid < track->n_styles; ++sid) {
             if (style == NULL
                 || ass_strcasecmp(track->styles[sid].Name, style) == 0) {
@@ -796,6 +910,8 @@ void ass_process_force_style(ASS_Track *track)
                     set_style_color16(track, sid, color16, rgb);
                 if (is_role)
                     set_style_role(track, sid, role);
+                if (is_group)
+                    set_style_group(track, sid, group);
                 StyleColors16 *colors16 = sid < track->parser_priv->n_style_extras ?
                     &track->parser_priv->style_extras[sid].colors : NULL;
                 PARSE_START
@@ -850,27 +966,21 @@ static void apply_style_header(ASS_Track *track, int sid, StyleHeader *header)
     if (!name || strcmp(name, header->style))
         return;
     header->found = true;
-    set_style_role(track, sid, header->role);
+    if (header->group)
+        set_style_group(track, sid, header->group);
+    else
+        set_style_role(track, sid, header->role);
 }
 
 /**
- * \brief Parse the "Style Role" header, e.g. " Typesetting=Sign,Sign Small".
- * It can be repeated. Styles usually are defined afterwards, so remember the
- * names. Unlike a column of the styles, this doesn't affect other programs.
+ * \brief Parse the list of styles in a header like "Style Role".
+ * Styles usually are defined afterwards, so remember their names. Unlike a
+ * column of the styles, this doesn't affect other programs.
+ * \param value what to set for all of these styles
  */
-static void process_style_role(ASS_Track *track, char *str)
+static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *value)
 {
     ASS_ParserPriv *priv = track->parser_priv;
-    // Names of styles can contain this too, but roles can't
-    char *list = strchr(str, '=');
-    if (list)
-        *list++ = '\0';
-    int role = parse_role(str);
-    if (!list || role < 0) {
-        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style Role:%s'", str);
-        return;
-    }
-
     char *name;
     while ((name = next_token(&list, true))) {
         name = ass_normalize_style_name(name);
@@ -883,16 +993,57 @@ static void process_style_role(ASS_Track *track, char *str)
             priv->max_style_headers = new_max;
         }
         StyleHeader *header = priv->style_headers + priv->n_style_headers;
+        *header = *value;
         header->style = strdup(name);
         if (!header->style)
             return;
-        header->role = role;
-        header->found = false;
         priv->n_style_headers++;
         // At least there is the default style, which scripts don't have to define
         for (int sid = 0; sid < track->n_styles; sid++)
             apply_style_header(track, sid, header);
     }
+}
+
+/**
+ * \brief Split a header like "Style Role" into the value and the list of styles.
+ * \param str will only contain the value afterwards
+ * \return list, or NULL if there is none
+ */
+static char *split_style_header(char *str)
+{
+    // Names of styles can contain this too, but values can't
+    char *list = strchr(str, '=');
+    if (list)
+        *list++ = '\0';
+    return list;
+}
+
+/**
+ * \brief Parse the "Style Role" header, e.g. " Typesetting=Sign,Sign Small".
+ * It can be repeated.
+ */
+static void process_style_role(ASS_Track *track, char *str)
+{
+    char *list = split_style_header(str);
+    int role = parse_role(str);
+    if (list && role >= 0)
+        add_style_headers(track, list, &(StyleHeader) { .role = role });
+    else
+        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style Role:%s'", str);
+}
+
+/**
+ * \brief Parse the "Style Group" header, e.g. " Songs=Opening,Ending".
+ * It can be repeated.
+ */
+static void process_style_group(ASS_Track *track, char *str)
+{
+    char *list = split_style_header(str);
+    const char *group = list ? parse_group(track, str) : NULL;
+    if (group)
+        add_style_headers(track, list, &(StyleHeader) { .group = group });
+    else
+        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style Group:%s'", str);
 }
 
 /**
@@ -906,7 +1057,8 @@ static void check_style_headers(ASS_Track *track)
         const StyleHeader *header = priv->style_headers + priv->n_checked_style_headers;
         if (!header->found)
             ass_msg(track->library, MSGL_WARN,
-                    "Header 'Style Role': no style named '%s' found", header->style);
+                    "Header 'Style %s': no style named '%s' found",
+                    header->group ? "Group" : "Role", header->style);
     }
 }
 
@@ -1214,6 +1366,8 @@ static int process_info_line(ASS_Track *track, char *str)
         track->ReferenceWhite = parse_reference_white(str + 16);
     } else if (!strncmp(str, "Style Role:", 11)) {
         process_style_role(track, str + 11);
+    } else if (!strncmp(str, "Style Group:", 12)) {
+        process_style_group(track, str + 12);
     } else if (!strncmp(str, "Language:", 9)) {
         check_duplicate_info_line(track, SINFO_LANGUAGE, "Language");
         char *p = str + 9;

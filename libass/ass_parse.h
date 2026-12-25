@@ -35,6 +35,17 @@ unsigned ass_get_next_char(RenderContext *state, char **str);
 char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
                      bool nested);
 int ass_event_has_hard_overrides(char *str);
+
+// See ass_parse_markers
+typedef struct {
+    bool has_role;
+    ASS_RegionRole role;    // only valid if has_role is set
+    ASS_StringView group;   // empty if there is none
+} EventMarkers;
+
+EventMarkers ass_parse_markers(const char *text);
+bool ass_parse_group_name(const char *str, const char *end, ASS_StringView *name);
+bool ass_is_group(ASS_StringView group, const char *name);
 void ass_apply_fade(uint32_t *clr, int fade);
 
 
