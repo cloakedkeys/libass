@@ -67,6 +67,7 @@ typedef struct {
 
     ASS_RegionRole role;
     uint16_t rgb[3];            // more precise version of the one in result.color
+    uint16_t mul[3];            // factor for inherent colors of glyphs, 0xFFFF is 1
 } ASS_ImagePriv;
 
 typedef struct {
@@ -113,6 +114,7 @@ typedef struct {
     FilterDesc filter;
     uint32_t c[4];              // colors (with fade applied)
     uint16_t c16[4][3];         // RGB of the same colors with 16 bits
+    uint16_t mul[3];            // factor for inherent colors
     Effect effect_type;
 
     // during render_and_combine_glyphs: distance in subpixels from the karaoke origin.
@@ -157,6 +159,7 @@ typedef struct glyph_info {
     bool starts_new_run;
     uint32_t c[4];              // colors
     uint16_t c16[4][3];         // RGB of the same colors with 16 bits
+    uint16_t mul[3];            // factor for inherent colors
     ASS_Vector advance;         // 26.6
     ASS_Vector cluster_advance;
     Effect effect_type;
@@ -258,6 +261,8 @@ struct render_context {
     uint16_t style_c16[4][3];   // colors of style, whose RGB are the closest 8-bit ones
     uint16_t replaced_c16[4][3];    // c16 before the last tag, if it was \1c etc.
     bool replaceable[4];        // whether \1hc etc. replaces that tag
+    uint16_t mul[3];            // factor for inherent colors, always 0xFFFF unless
+                                // ASS_FEATURE_COLOR_GLYPHS is enabled
     int clip_x0, clip_y0, clip_x1, clip_y1;
     char have_origin;           // origin is explicitly defined; if 0, get_base_point() is used
     char clip_mode;             // 1 = iclip
