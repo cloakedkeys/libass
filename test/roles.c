@@ -17,9 +17,11 @@
  */
 
 /*
- * Tests how the role of events is found, and that style overrides depend on it.
+ * Tests how the role and group of events are found, that style overrides depend
+ * on roles, and hiding groups.
  */
 
+#include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -64,7 +66,7 @@ static void msg_callback(int level, const char *fmt, va_list va, void *data)
         return;
     if (strstr(fmt, "Ignoring invalid"))
         n_invalid++;
-    if (strstr(fmt, "no style named"))
+    if (strstr(fmt, "no style named"))  // also contained in messages about headers
         n_missing++;
 }
 
@@ -597,6 +599,410 @@ static void test_defaults(const char *font_path)
     ass_renderer_done(a);
 }
 
+static bool is_drawn(ASS_Renderer *renderer, ASS_Track *track)
+{
+    return ass_render_frame(renderer, track, 0, NULL);
+}
+
+/**
+ * \brief Check that only hiding the expected group has an effect on a track.
+ */
+static bool check_group(ASS_Renderer *renderer, ASS_Track *track, const char *expected)
+{
+    static const char *const others[] = { "Dialogue", "Signs", "Songs", "Logos", "Other" };
+    bool ok = is_drawn(renderer, track);
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        if (!strcmp(others[i], expected))
+            continue;
+        ok &= !ass_track_set_group_hidden(track, others[i], 1);
+        ok &= is_drawn(renderer, track);
+    }
+    ok &= !ass_track_set_group_hidden(track, expected, 1);
+    ok &= !is_drawn(renderer, track);
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        if (!strcmp(others[i], expected))
+            continue;
+        ok &= !ass_track_set_group_hidden(track, others[i], 0);
+        ok &= !is_drawn(renderer, track);
+    }
+    ok &= !ass_track_set_group_hidden(track, expected, 0);
+    ok &= is_drawn(renderer, track);
+    return ok;
+}
+
+/**
+ * \brief Check the list of groups, given as "First/Second" without the default ones.
+ */
+static bool check_list(ASS_Track *track, const char *expected)
+{
+    char list[256] = "";
+    const char *name;
+    for (int i = 2; (name = ass_track_get_group(track, i)); i++)
+        snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%s", i > 2 ? "/" : "", name);
+    return !strcmp(ass_track_get_group(track, 0), "Dialogue") &&
+           !strcmp(ass_track_get_group(track, 1), "Signs") && !strcmp(list, expected);
+}
+
+static void test_groups(ASS_Renderer *renderer, ASS_Compositor *comp)
+{
+    static const struct {
+        const char *info, *style, *text;
+        const char *group, *list;
+        int role, n_invalid, n_missing;
+    } tests[] = {
+        // Default ones
+        { "", "Sign", "Text", "Dialogue", "", D },
+        { "", "Sign", POS "Text", "Signs", "", T },
+        { "", "Sign", "{ts}Text", "Signs", "", T },
+        { "", "Sign", "{dialogue}" POS "Text", "Dialogue", "", D },
+        { "Style Role: Typesetting=Sign", "Sign", "Text", "Signs", "", T },
+        // Those of events, which don't affect the role
+        { "", "Sign", "{group:Songs}Text", "Songs", "Songs", D },
+        { "", "Sign", "{group:Songs}" POS "Text", "Songs", "Songs", T },
+        { "", "Sign", "{group:Songs}{ts}Text", "Songs", "Songs", T },
+        { "", "Sign", "{ts}{group:Songs}Text", "Songs", "Songs", T },
+        { "", "Sign", "{dialogue}{group:Songs}" POS "Text", "Songs", "Songs", D },
+        { "", "Sign", "{group:Songs}{dialogue}" POS "Text", "Songs", "Songs", D },
+        { "", "Sign", "{group:Songs}{group:Logos}{ts}{dialogue}Text", "Songs", "Songs", T },
+        { "", "Sign", "{group: \t Songs\t }Text", "Songs", "Songs", D },
+        { "", "Sign", "{group:sONGS}Text", "Songs", "sONGS", D },
+        { "", "Sign", "{group:signs}Text", "Signs", "", D },
+        { "", "Sign", "{group:Dialogue}" POS "Text", "Dialogue", "", T },
+        { "", "Sign", "{group:Song}Text", "Song", "Song", D },
+        { "", "Sign", "{group:Songs 2}Text", "Songs 2", "Songs 2", D },
+        { "", "Sign", "{group:\xC3\x9C, {group:x}Text", "\xC3\x9C, {group:x", "\xC3\x9C, {group:x", D },
+        // Just comments, also everything afterwards
+        { "", "Sign", "{group:}{ts}Text", "Dialogue", "", D },
+        { "", "Sign", "{group: }{ts}Text", "Dialogue", "", D },
+        { "", "Sign", "{group:a=b}{ts}Text", "Dialogue", "", D },
+        { "", "Sign", "{group:a\\b1}{ts}Text", "Dialogue", "", D },
+        { "", "Sign", "{group:\\pos(50,50)}Text", "Signs", "", T },
+        { "", "Sign", "{group}{ts}Text", "Dialogue", "", D },
+        { "", "Sign", "{groups:Songs}Text", "Dialogue", "", D },
+        { "", "Sign", "{Group:Songs}Text", "Dialogue", "", D },
+        { "", "Sign", "{group :Songs}Text", "Dialogue", "", D },
+        { "", "Sign", "{ group:Songs}Text", "Dialogue", "", D },
+        { "", "Sign", "{x}{group:Songs}Text", "Dialogue", "", D },
+        { "", "Sign", "{\\b1}{group:Songs}Text", "Dialogue", "", D },
+        { "", "Sign", "Te{group:Songs}xt", "Dialogue", "", D },
+        // Those of styles
+        { "Style Group: Songs=Sign", "Sign", "Text", "Songs", "Songs", D },
+        { "Style Group: Songs=Sign", "Sign", POS "Text", "Songs", "Songs", T },
+        { "Style Group: Songs=Sign", "Sign", "{ts}Text", "Songs", "Songs", T },
+        { "Style Group: Songs=Sign", "Default", "Text", "Dialogue", "Songs", D },
+        { "Style Group: Songs=Sign", "Default", "{\\rSign}Text", "Dialogue", "Songs", D },
+        { "Style Group: Songs=Sign", "Sign", "{group:Logos}Text", "Logos", "Songs/Logos", D },
+        { "Style Group: Songs=Sign", "Sign", "{group:Dialogue}Text", "Dialogue", "Songs", D },
+        { "Style Group:\t Songs \t=\t Default \t,\t Sign \t", "Sign", "Text", "Songs", "Songs", D },
+        { "Style Group: Songs=Sign Small,,Sign", "Sign", "Text", "Songs", "Songs", D },
+        { "Style Group: Dialogue=Sign", "Sign", POS "Text", "Dialogue", "", T },
+        { "Style Group: Songs=A=B", "A=B", "Text", "Songs", "Songs", D },
+        { "Style Group: Songs=Sign\nStyle Group: Logos=Sign", "Sign", "Text", "Logos", "Songs/Logos", D },
+        { "Style Group: Songs=Default\nStyle Group: songs=Sign", "Sign", "Text", "Songs", "Songs", D },
+        { "Style Group: Songs=Sign\nStyle Role: Typesetting=Sign", "Sign", "Text", "Songs", "Songs", T },
+        { "Style Role: Typesetting=Sign\nStyle Group: Songs=Sign", "Sign", "Text", "Songs", "Songs", T },
+        { "Style Group: Songs=Default,Sig", "Sign", "Text", "Dialogue", "Songs", D, 0, 1 },
+        { "Style Group: Songs=", "Sign", "Text", "Dialogue", "Songs", D },
+        // Invalid
+        { "Style Group: Songs=Sign\nStyle Group: =Sign", "Sign", "Text", "Songs", "Songs", D, 1 },
+        { "Style Group: Songs=Sign\nStyle Group: Logos", "Sign", "Text", "Songs", "Songs", D, 1 },
+        { "Style Group: Songs=Sign\nStyle Group: a\\b=Sign", "Sign", "Text", "Songs", "Songs", D, 1 },
+        { "Style Group: Songs=Sign\nStyle Group: a}=Sign", "Sign", "Text", "Songs", "Songs", D, 1 },
+        { "Style Group:", "Sign", "Text", "Dialogue", "", D, 1 },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        n_invalid = n_missing = 0;
+        ASS_Track *track = read_track(
+            INFO "%s\n[V4+ Styles]\n" STYLE_FORMAT
+            STYLE("Default") STYLE("Sign") STYLE("Sign Small") STYLE("A=B")
+            "[Events]\n" EVENT_FORMAT EVENT("%s", "", "%s"),
+            tests[i].info, tests[i].style, tests[i].text);
+        if (get_role(comp, track) != tests[i].role || n_invalid != tests[i].n_invalid ||
+                n_missing != tests[i].n_missing) {
+            printf("wrong role or warnings: '%s', %s\n", tests[i].info, tests[i].text);
+            failures++;
+        }
+        if (!check_list(track, tests[i].list)) {
+            printf("wrong list of groups: '%s', %s\n", tests[i].info, tests[i].text);
+            failures++;
+        }
+        if (!check_group(renderer, track, tests[i].group)) {
+            printf("wrong group: '%s', %s\n", tests[i].info, tests[i].text);
+            failures++;
+        }
+        // Hiding doesn't add groups
+        CHECK(check_list(track, tests[i].list));
+        ass_free_track(track);
+    }
+
+    // Overrides of the user
+    static const struct {
+        const char *override, *style, *group, *list;
+        int n_invalid;
+    } overrides[] = {
+        { "Sign.Group=Songs", "Sign", "Songs", "Logos/Songs" },
+        { "Sign.Group=Songs", "Default", "Dialogue", "Logos/Songs" },
+        { "group= songs ", "Default", "Songs", "Logos/songs" },
+        { "Top.Group=Songs", "Top", "Songs", "Logos/Songs" },
+        { "Top.Group=", "Top", "Dialogue", "Logos" },
+        { "Top.Group= ", "Top", "Dialogue", "Logos" },
+        { "Top.Group=a\\b", "Top", "Logos", "Logos", 1 },
+        { "Top.Role=Typesetting", "Top", "Logos", "Logos" },
+    };
+    for (size_t i = 0; i < sizeof(overrides) / sizeof(overrides[0]); i++) {
+        char override[64];
+        snprintf(override, sizeof(override), "%s", overrides[i].override);
+        char *list[] = { override, NULL };
+        ass_set_style_overrides(lib, list);
+        n_invalid = 0;
+        ASS_Track *track = read_track(
+            INFO "Style Group: Logos=Top\n"
+            "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") STYLE("Sign") STYLE("Top")
+            "[Events]\n" EVENT_FORMAT EVENT("%s", "", "Text"), overrides[i].style);
+        if (!check_list(track, overrides[i].list) || n_invalid != overrides[i].n_invalid ||
+                !check_group(renderer, track, overrides[i].group)) {
+            printf("wrong group: '%s', %s\n", overrides[i].override, overrides[i].style);
+            failures++;
+        }
+        ass_free_track(track);
+    }
+    ass_set_style_overrides(lib, NULL);
+}
+
+static void test_group_api(ASS_Renderer *renderer)
+{
+    ASS_Track *track = check_alloc(ass_new_track(lib));
+    CHECK(check_list(track, ""));
+    CHECK(!ass_track_get_group(track, -1));
+    CHECK(!ass_track_get_group(track, INT_MIN));
+    CHECK(!ass_track_get_group(track, INT_MAX));
+
+    // Not in the script yet
+    CHECK(!ass_track_set_group_hidden(track, " songs\t", 1));
+    CHECK(!ass_track_set_group_hidden(track, "G299", 1));
+    CHECK(check_list(track, ""));
+
+    static const char private[] =
+        INFO "Style Group: Songs=Sign,Missing\n"
+        "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") STYLE("Sign")
+        "[Events]\n" EVENT_FORMAT;
+    n_missing = 0;
+    ass_process_codec_private(track, private, sizeof(private) - 1);
+    CHECK(check_list(track, "Songs"));
+
+    // Names stay the same while more are added, but there is a limit
+    const char *names[2 + 256];
+    int n_names = 0;
+    for (int i = 0; i < 300; i++) {
+        char chunk[64];
+        snprintf(chunk, sizeof(chunk), "%d,0,Default,,0,0,0,,{group:G%d}Text", i, i);
+        ass_process_chunk(track, chunk, (int) strlen(chunk), 1000 * i, 1000);
+        const char *name;
+        for (int j = 0; (name = ass_track_get_group(track, j)); j++) {
+            if (j == n_names && n_names < 2 + 256)
+                names[n_names++] = name;
+            CHECK(j < n_names && name == names[j]);
+            if (j >= n_names)
+                break;
+        }
+        CHECK(n_names == (i < 255 ? i + 4 : 2 + 256));
+        // This works for all of them
+        CHECK(!ass_render_frame(renderer, track, 1000 * i, NULL) == (i == 299));
+    }
+    CHECK(n_missing == 1);
+    CHECK(!strcmp(names[2], "Songs") && !strcmp(names[3], "G0") && !strcmp(names[257], "G254"));
+
+    // Neither groups nor what is hidden depends on events
+    ass_flush_events(track);
+    CHECK(ass_track_get_group(track, 257) == names[257]);
+    static const char song[] = "300,0,Sign,,0,0,0,,Text";
+    ass_process_chunk(track, song, sizeof(song) - 1, 0, 1000);
+    CHECK(!is_drawn(renderer, track));
+
+    // Invalid names don't change anything
+    static const char *const invalid[] = { NULL, "", " \t", "Songs=", "So\\ngs", "Songs}" };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        CHECK(ass_track_set_group_hidden(track, invalid[i], 0) < 0);
+        CHECK(ass_track_set_group_hidden(track, invalid[i], 1) < 0);
+        CHECK(!is_drawn(renderer, track));
+    }
+    // Repeating it doesn't matter
+    CHECK(!ass_track_set_group_hidden(track, "Songs", 1));
+    CHECK(!ass_track_set_group_hidden(track, "Songs", 7));
+    CHECK(!is_drawn(renderer, track));
+    CHECK(!ass_track_set_group_hidden(track, "SONGS", 0));
+    CHECK(is_drawn(renderer, track));
+    CHECK(!ass_track_set_group_hidden(track, "Songs", 0));
+    CHECK(is_drawn(renderer, track));
+
+    // Events added by the application aren't in the list, but can be hidden
+    ass_flush_events(track);
+    int eid = ass_alloc_event(track);
+    CHECK(eid == 0);
+    static const char text[] = "{group:Manual}Text";
+    track->events[eid].Text = strcpy(check_alloc(ass_malloc(sizeof(text))), text);
+    track->events[eid].Duration = 1000;
+    CHECK(is_drawn(renderer, track));
+    CHECK(!ass_track_set_group_hidden(track, "Manual", 1));
+    CHECK(!is_drawn(renderer, track));
+    ass_free_track(track);
+}
+
+static uint32_t next_random(uint32_t *state)
+{
+    *state = *state * 1103515245 + 12345;
+    return *state >> 16;
+}
+
+/**
+ * \brief Compare hidden groups with scripts not containing these events.
+ */
+static void test_hidden_events(ASS_Renderer *renderer, ASS_Renderer *other)
+{
+    static const char *const groups[] = { "Dialogue", "Signs", "Songs", "Logos" };
+    static const struct {
+        const char *style, *text;
+        int group;
+    } events[] = {
+        { "Default", "Hello", 0 },
+        { "Default", "Two\\Nlines", 0 },
+        { "Default", "{\\an8}Top", 0 },
+        { "Default", "{dialogue}{\\clip(0,0,500,280)}Clip", 0 },
+        { "Default", "{ts}Aligned", 1 },
+        { "Default", "{\\pos(200,250)}Sign", 1 },
+        { "Song", "Song", 2 },
+        { "Song", "{\\an8\\k20}So{\\k20}ng", 2 },
+        { "Default", "{group:songs}More", 2 },
+        { "Song", "{group:Logos}Logo", 3 },
+        { "Default", "{\\move(0,0,300,200)}", 1 },
+    };
+    uint32_t state = 1;
+    int n_moved = 0;
+    for (int run = 0; run < 48; run++) {
+        const int hidden = run % 16;    // one bit for each group
+        char all[2048] = "", visible[2048] = "";
+        for (int i = 0; i < 9; i++) {
+            const int e = next_random(&state) % (sizeof(events) / sizeof(events[0]));
+            const int start = next_random(&state) % 8, end = start + 1 + next_random(&state) % 5;
+            char line[160];
+            snprintf(line, sizeof(line), "Dialogue: %d,0:00:%02d.00,0:00:%02d.00,%s,,0,0,0,,%s\n",
+                     (int) (next_random(&state) % 4 / 3), start, end, events[e].style, events[e].text);
+            strncat(all, line, sizeof(all) - strlen(all) - 1);
+            if (!(hidden >> events[e].group & 1))
+                strncat(visible, line, sizeof(visible) - strlen(visible) - 1);
+        }
+        const char *const header = INFO "Style Group: Songs=Song\n"
+            "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") STYLE("Song") "[Events]\n" EVENT_FORMAT;
+        ASS_Track *track = read_track("%s%s", header, all);
+        ASS_Track *expected = read_track("%s%s", header, visible);
+        ASS_Track *complete = read_track("%s%s", header, all);
+
+        // During playback, as positions depend on earlier frames
+        for (int g = 0; g < 4; g++)
+            CHECK(!ass_track_set_group_hidden(track, groups[g], hidden >> g & 1));
+        for (long long now = 0; now < 13000; now += 500) {
+            if (!equal_images(ass_render_frame(renderer, track, now, NULL),
+                              ass_render_frame(other, expected, now, NULL))) {
+                printf("wrong images: run %d, time %lld\n", run, now);
+                failures++;
+                break;
+            }
+        }
+
+        // Show everything again within a frame. Now, positions are like after seeking.
+        const long long now = 1000 * (3 + run % 5);
+        for (int step = 0; step < 2; step++) {
+            for (int g = 0; g < 4; g++)
+                CHECK(!ass_track_set_group_hidden(track, groups[g], step && (hidden >> g & 1)));
+            ASS_Track *reference = step ? expected : complete;
+            // Nothing is known about earlier frames after this
+            ass_set_line_position(other, 1);
+            ass_set_line_position(other, 0);
+            const ASS_Image *a = ass_render_frame(renderer, track, now, NULL);
+            const ASS_Image *b = ass_render_frame(other, reference, now, NULL);
+            if (!equal_images(a, b)) {
+                printf("wrong images after changing groups: run %d, step %d\n", run, step);
+                failures++;
+            }
+            for (; !step && a; a = a->next)
+                n_moved += a->dst_y < 200;
+        }
+        ass_free_track(complete);
+        ass_free_track(expected);
+        ass_free_track(track);
+    }
+    CHECK(n_moved > 50);
+}
+
+/**
+ * \brief Test what is reported if groups are changed while playback is paused.
+ */
+static void test_group_changes(ASS_Renderer *renderer, ASS_Compositor *comp)
+{
+    ASS_Track *track = read_track(
+        INFO "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") "[Events]\n" EVENT_FORMAT
+        EVENT("Default", "", "{group:Songs}Song") EVENT("Default", "", "Hello")
+        EVENT("Default", "", "{\\pos(100,60)}Sign"));
+    static const struct {
+        const char *group;
+        int hidden, change, n_images;
+    } steps[] = {
+        { "Logos", 0, 2, 3 },   // first frame
+        { "Logos", 0, 0, 3 },
+        { "Logos", 1, 0, 3 },   // nothing visible
+        { "Songs", 1, 2, 2 },
+        { "Songs", 1, 0, 2 },
+        { "Dialogue", 1, 2, 1 },
+        { "Dialogue", 0, 2, 2 },
+        { "Songs", 0, 2, 3 },
+        { "Signs", 1, 2, 2 },
+        { "Signs", 0, 2, 3 },
+    };
+    int song_y = 0, hello_y = 0;
+    uint64_t last_id = 0;
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        CHECK(!ass_track_set_group_hidden(track, steps[i].group, steps[i].hidden));
+        int change = -1;
+        const ASS_Frame *frame =
+            check_alloc((void *) ass_compositor_render(comp, track, 5000, &change));
+        uint64_t max_id = 0;
+        for (const ASS_Region *r = frame->regions; r; r = r->next)
+            max_id = r->id > max_id ? r->id : max_id;
+        // Hidden regions are gone, so everything shown again is new
+        CHECK(change == steps[i].change);
+        CHECK(steps[i].hidden || !change || max_id > last_id);
+        last_id = max_id > last_id ? max_id : last_id;
+        ass_frame_unref(frame);
+
+        // The compositor has already used this renderer, so nothing has changed
+        const ASS_Image *img = ass_render_frame(renderer, track, 5000, &change);
+        CHECK(change == 0);
+        int n = 0, bottom = 0;
+        for (; img; img = img->next) {
+            n += img->type == IMAGE_TYPE_CHARACTER;
+            bottom = img->dst_y > bottom ? img->dst_y : bottom;
+        }
+        CHECK(n == steps[i].n_images);
+        if (i == 0)
+            song_y = bottom;
+        if (i == 3)
+            hello_y = bottom;
+    }
+    // Hello took the place of the song. Both have letters of the same height.
+    CHECK(song_y && song_y == hello_y);
+
+    // Without compositor
+    int change = -1;
+    for (int hidden = 0; hidden < 4; hidden++) {
+        CHECK(!ass_track_set_group_hidden(track, "Songs", hidden & 1));
+        ass_render_frame(renderer, track, 5000, &change);
+        CHECK(change == (hidden ? 2 : 0));
+        ass_render_frame(renderer, track, 5000, &change);
+        CHECK(change == 0);
+    }
+    ass_free_track(track);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -628,6 +1034,14 @@ int main(int argc, char *argv[])
     test_defaults(font_path);
     test_overrides(renderer, font_path);
     test_clip(renderer);
+    ass_set_selective_style_override_enabled(renderer, ASS_OVERRIDE_DEFAULT);
+
+    ASS_Renderer *other = create_renderer(font_path);
+    test_groups(renderer, comp);
+    test_group_api(renderer);
+    test_hidden_events(renderer, other);
+    test_group_changes(renderer, comp);
+    ass_renderer_done(other);
 
     ass_compositor_free(comp);
     ass_renderer_done(renderer);
