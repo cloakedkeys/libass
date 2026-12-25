@@ -39,6 +39,8 @@ static int failures = 0;
 // Existing fields must not move, so new ones have to be after all of them
 typedef char check_track[offsetof(ASS_Track, ColorPrimaries) >
                          offsetof(ASS_Track, LayoutResY) ? 1 : -1];
+typedef char check_peak[offsetof(ASS_Track, PeakLuminance) >
+                        offsetof(ASS_Track, ReferenceWhite) ? 1 : -1];
 typedef char check_region[offsetof(ASS_Region, role) >
                           offsetof(ASS_Region, next) ? 1 : -1];
 
@@ -64,15 +66,17 @@ static ASS_Track *read_track(ASS_Library *lib, const char *headers)
 }
 
 static void check(ASS_Library *lib, const char *headers, int primaries,
-                  int transfer, int match, double white)
+                  int transfer, int match, double white, double peak)
 {
     ASS_Track *track = read_track(lib, headers);
     if (!track)
         return;
     if ((int) track->ColorPrimaries != primaries || (int) track->TransferFunction != transfer ||
-            (int) track->ColorMatch != match || track->ReferenceWhite != white) {
-        printf("'%s': got %d, %d, %d, %g\n", headers, (int) track->ColorPrimaries,
-               (int) track->TransferFunction, (int) track->ColorMatch, track->ReferenceWhite);
+            (int) track->ColorMatch != match || track->ReferenceWhite != white ||
+            track->PeakLuminance != peak) {
+        printf("'%s': got %d, %d, %d, %g, %g\n", headers, (int) track->ColorPrimaries,
+               (int) track->TransferFunction, (int) track->ColorMatch, track->ReferenceWhite,
+               track->PeakLuminance);
         failures++;
     }
     CHECK(track->YCbCrMatrix == YCBCR_DEFAULT);
@@ -89,15 +93,17 @@ int main(void)
 
     ASS_Track *track = ass_new_track(lib);
     CHECK(track && !track->ColorPrimaries && !track->TransferFunction &&
-          !track->ColorMatch && !track->ReferenceWhite);
+          !track->ColorMatch && !track->ReferenceWhite && !track->PeakLuminance);
     if (track)
         ass_free_track(track);
-    check(lib, "", 0, 0, 0, 0);
-    check(lib, "Color Primaries:\nTransfer Function:  \nColor Match:\t\nReference White:", 0, 0, 0, 0);
-    check(lib, "Color Primaries: BT.2020\nTransfer Function: PQ\nColor Match: Video\nReference White: 203",
-          ASS_PRIMARIES_BT2020, ASS_TRANSFER_PQ, ASS_COLOR_MATCH_VIDEO, 203);
+    check(lib, "", 0, 0, 0, 0, 0);
+    check(lib, "Color Primaries:\nTransfer Function:  \nColor Match:\t\nReference White:\n"
+          "Peak Luminance: ", 0, 0, 0, 0, 0);
+    check(lib, "Color Primaries: BT.2020\nTransfer Function: PQ\nColor Match: Video\nReference White: 203\n"
+          "Peak Luminance: 4000",
+          ASS_PRIMARIES_BT2020, ASS_TRANSFER_PQ, ASS_COLOR_MATCH_VIDEO, 203, 4000);
     check(lib, "Color Primaries:display p3 \nTransfer Function:\t hlg\t\nColor Match:GENERIC\nReference White:100.5 ",
-          ASS_PRIMARIES_DISPLAY_P3, ASS_TRANSFER_HLG, ASS_COLOR_MATCH_GENERIC, 100.5);
+          ASS_PRIMARIES_DISPLAY_P3, ASS_TRANSFER_HLG, ASS_COLOR_MATCH_GENERIC, 100.5, 0);
 
     static const struct {
         const char *name;
@@ -122,7 +128,7 @@ int main(void)
     static const struct {
         const char *text;
         double value;
-    } whites[] = {
+    } luminances[] = {
         { "1", 1 }, { "0.5", 0.5 }, { "10000", 10000 }, { "1e3", 1000 }, { "+80", 80 },
         { "0", 0 }, { "-0", 0 }, { "-203", 0 }, { "10000.1", 0 }, { "1e999", 0 },
         { "1e-999", 0 }, { "nan", 0 }, { "NaN", 0 }, { "inf", 0 }, { "-inf", 0 },
@@ -131,37 +137,42 @@ int main(void)
     char buf[128];
     for (size_t i = 0; i < sizeof(primaries) / sizeof(primaries[0]); i++) {
         snprintf(buf, sizeof(buf), "Color Primaries: %s", primaries[i].name);
-        check(lib, buf, primaries[i].value, 0, 0, 0);
+        check(lib, buf, primaries[i].value, 0, 0, 0, 0);
     }
     for (size_t i = 0; i < sizeof(transfers) / sizeof(transfers[0]); i++) {
         snprintf(buf, sizeof(buf), "Transfer Function: %s", transfers[i].name);
-        check(lib, buf, 0, transfers[i].value, 0, 0);
+        check(lib, buf, 0, transfers[i].value, 0, 0, 0);
     }
     for (size_t i = 0; i < sizeof(matches) / sizeof(matches[0]); i++) {
         snprintf(buf, sizeof(buf), "Color Match: %s", matches[i].name);
-        check(lib, buf, 0, 0, matches[i].value, 0);
+        check(lib, buf, 0, 0, matches[i].value, 0, 0);
     }
-    for (size_t i = 0; i < sizeof(whites) / sizeof(whites[0]); i++) {
-        snprintf(buf, sizeof(buf), "Reference White: %s", whites[i].text);
-        check(lib, buf, 0, 0, 0, whites[i].value);
+    for (size_t i = 0; i < sizeof(luminances) / sizeof(luminances[0]); i++) {
+        snprintf(buf, sizeof(buf), "Reference White: %s", luminances[i].text);
+        check(lib, buf, 0, 0, 0, luminances[i].value, 0);
+        snprintf(buf, sizeof(buf), "Peak Luminance: %s", luminances[i].text);
+        check(lib, buf, 0, 0, 0, 0, luminances[i].value);
     }
 
     // The last one wins, even if it's invalid. Doesn't affect the matrix.
     track = read_track(lib, "YCbCr Matrix: TV.709\nTransfer Function: PQ\nTransfer Function: HLG\n"
-                       "Reference White: 203\nReference White: x");
+                       "Reference White: 203\nReference White: x\n"
+                       "Peak Luminance: -1\nPeak Luminance: 600");
     if (track) {
         CHECK(track->YCbCrMatrix == YCBCR_BT709_TV);
         CHECK(track->TransferFunction == ASS_TRANSFER_HLG);
         CHECK(!track->ReferenceWhite);
-        CHECK(n_warnings == 2);
+        CHECK(track->PeakLuminance == 600);
+        CHECK(n_warnings == 3);
         ass_free_track(track);
     }
 
     // Overrides set by the application
-    char overrides[4][32] = {
+    char overrides[5][32] = {
         "Color Primaries=BT.2020", "Transfer Function=PQ", "Color Match=Video", "Reference White=100",
+        "peak luminance=2000",
     };
-    char *list[] = { overrides[0], overrides[1], overrides[2], overrides[3], NULL };
+    char *list[] = { overrides[0], overrides[1], overrides[2], overrides[3], overrides[4], NULL };
     ass_set_style_overrides(lib, list);
     track = read_track(lib, "Transfer Function: HLG");
     if (track) {
@@ -170,6 +181,7 @@ int main(void)
         CHECK(track->TransferFunction == ASS_TRANSFER_PQ);
         CHECK(track->ColorMatch == ASS_COLOR_MATCH_VIDEO);
         CHECK(track->ReferenceWhite == 100);
+        CHECK(track->PeakLuminance == 2000);
         ass_free_track(track);
     }
 

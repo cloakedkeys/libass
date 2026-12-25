@@ -49,7 +49,8 @@ typedef enum {
     SINFO_COLORMATCH   = 1 << 13,
     // for legacy detection
     GENBY_FFMPEG       = 1 << 14,
-    SINFO_REFWHITE     = 1 << 15
+    SINFO_REFWHITE     = 1 << 15,
+    SINFO_PEAK         = 1 << 16
     // max 32 enumerators
 } ScriptInfo;
 

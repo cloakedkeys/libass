@@ -215,10 +215,16 @@ experimental extensions of this fork:
 | `Color Primaries` | `BT.709`, `BT.2020`, `Display P3`, `BT.601-525`, `BT.601-625` | `ColorPrimaries` |
 | `Transfer Function` | `SDR`, `BT.1886`, `sRGB`, `PQ`, `HLG`, `Linear` | `TransferFunction` |
 | `Reference White` | Luminance of SDR white in cd/m², up to 10000 | `ReferenceWhite` |
+| `Peak Luminance` | Luminance of the brightest color in cd/m², up to 10000 | `PeakLuminance` |
 | `Color Match` | `Video` or `Generic` | `ColorMatch` |
 
 libass only parses them. The application has to convert colors, see `ass_types.h`
 for how to do this without breaking scripts which match the colors of SDR video.
+
+`Peak Luminance` is only needed if signs for HDR are displayed on SDR video: brighter colors
+all become the same white, but a higher value also makes the rest darker. Hence, use the
+brightest color of the signs, not what the display for mastering was capable of. Without
+it, 1000 cd/m² should be assumed.
 
 ### Colors with 16 bits
 
