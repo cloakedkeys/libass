@@ -1,20 +1,20 @@
 # ASS HDR, Role Separation, Groups & 16-Bit Color Conformance Package
 
-This directory contains the standalone conformance test vectors, machine-readable manifest, and C99 verification harness for the [ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification](../doc/ass-hdr-color-spec.md) (v1.1).
+This directory contains the standalone conformance test vectors, machine-readable manifest, and C99 verification harness for the [ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification](../doc/ass-hdr-color-spec.md) (v1.2).
 
 ## Contents
 
-- [`manifest.json`](manifest.json) — Machine-readable list of all 12 conformance vectors, mapped to normative specification sections and conformance profiles.
+- [`manifest.json`](manifest.json) — Machine-readable list of all 14 conformance vectors, mapped to normative specification sections and conformance profiles.
 - [`vectors/`](vectors/) — Standalone `.ass` scripts usable both with the automated C harness (`verify.c`) and directly in video players (such as `mpv`) or legacy renderers to verify graceful fallback.
-- [`verify.c`](verify.c) — Zero-dependency C99 conformance runner testing **Profile A (Parser)** and **Profile B (Compositor)** against any `libass` build implementing the specification.
+- [`verify.c`](verify.c) — Zero-dependency C99 conformance runner testing **Profile A (Parser)** and **Profile B (Compositor & Renderer)** against any `libass` build implementing the specification.
 
 ## Conformance Profiles
 
 | Profile | Target | Vectors Covered |
 |---|---|---|
 | **Profile A — Parser** | Any ASS parser / `libass` library | `01`, `02`, `03`, `05`, `06`, `10` |
-| **Profile B — Compositor** | `ASS_Compositor` (`RGBA16`) + groups + `\mul` + `ass_render_frame()` fallback | `04`, `07`, `08`, `09`, `11`, `12` |
-| **Profile C — Player** | End-to-end HDR/SDR color-managed players (`mpv`, etc.) | `09_hdr_player_reference.ass` (visual / pixel check against HDR video) |
+| **Profile B — Compositor & Renderer** | `ASS_Compositor` (`RGBA16`), groups, `\mul`, split-res, HDR→SDR & `ass_render_frame()` fallback | `04`, `07`, `08`, `09`, `11`, `12`, `13`, `14` |
+| **Profile C — Player** | End-to-end HDR/SDR color-managed players (`mpv`, `FFmpeg`, `VLC`) | `09_hdr_player_reference.ass` (visual / pixel check against HDR video) |
 
 ## Building & Running the Conformance Runner
 

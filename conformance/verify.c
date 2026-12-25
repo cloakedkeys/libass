@@ -16,11 +16,12 @@
 
 /*
  * Standalone C99 conformance runner for the ASS HDR, Wide Color Gamut,
- * Role Separation & 16-Bit Script Color Extension Specification (v1.0).
+ * Role Separation, Groups & 16-Bit Script Color Extension Specification (v1.2).
  *
  * Usage: conformance_verify <vectors-dir> <font-path>
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -746,6 +747,30 @@ static void verify_11_groups(ASS_Library *lib, ASS_Renderer *renderer,
 
     /* Verify group pointers remained stable */
     CHECK(v, ass_track_get_group(t, 2) == g2 && ass_track_get_group(t, 3) == g3);
+
+    /* Section 3.3 item 5: ass_track_is_event_hidden() & hidden-aware ass_step_sub() (0x01705003) */
+    CHECK(v, ass_library_version() >= 0x01705003);
+    /* Currently Dialogue and Songs are hidden; Signs and Logos are visible */
+    CHECK(v, t->n_events == 5);
+    CHECK(v, ass_track_is_event_hidden(t, 0) == 1); /* Songs */
+    CHECK(v, ass_track_is_event_hidden(t, 1) == 1); /* Dialogue */
+    CHECK(v, ass_track_is_event_hidden(t, 2) == 0); /* Signs */
+    CHECK(v, ass_track_is_event_hidden(t, 3) == 0); /* Logos */
+    CHECK(v, ass_track_is_event_hidden(t, 4) == 1); /* Songs (t=5000ms) */
+    /* Invalid indices MUST return 0 */
+    CHECK(v, ass_track_is_event_hidden(t, -1) == 0);
+    CHECK(v, ass_track_is_event_hidden(t, t->n_events) == 0);
+    /* Text == NULL MUST still resolve style/default group */
+    char *saved_text = t->events[0].Text;
+    t->events[0].Text = NULL;
+    CHECK(v, ass_track_is_event_hidden(t, 0) == 1);
+    t->events[0].Text = saved_text;
+    /* ass_step_sub() MUST skip hidden event 4 (5000ms) and clamp past end */
+    CHECK(v, ass_step_sub(t, 0, 1) == 0);
+    CHECK(v, ass_track_set_group_hidden(t, "Songs", 0) == 0);
+    CHECK(v, ass_track_is_event_hidden(t, 4) == 0);
+    CHECK(v, ass_step_sub(t, 0, 1) == 5000);
+    CHECK(v, ass_step_sub(t, 0, 5) == 5000);
     ass_free_track(t);
 }
 
@@ -930,6 +955,244 @@ static void verify_12_mul_tint(ASS_Library *lib, ASS_Compositor *comp,
     ass_free_track(t);
 }
 
+static void verify_13_role_resolution(ASS_Library *lib, ASS_Renderer *renderer,
+                                      ASS_Compositor *comp, const char *dir)
+{
+    const char *v = "13_role_resolution";
+    CHECK(v, ass_library_version() >= 0x01705004);
+    ASS_Track *t = load_vector(lib, dir, "13_role_resolution.ass");
+    if (!t)
+        return;
+
+    /* Invalid arguments MUST return -1 without changing state */
+    CHECK(v, ass_compositor_set_role_size(comp, (ASS_RegionRole) -1, 320, 180) == -1);
+    CHECK(v, ass_compositor_set_role_size(comp, (ASS_RegionRole) 2, 320, 180) == -1);
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, -1, 180) == -1);
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 320, 0) == -1);
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 0, 180) == -1);
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, INT_MAX, 2) == -1);
+
+    /* Render at 480x270 display (1.5x of 320x180 video) with a second compositor sharing renderer */
+    ass_set_frame_size(renderer, 480, 270);
+    ASS_Compositor *other = ass_compositor_new(renderer, ASS_PIXFMT_RGBA16);
+    CHECK(v, other != NULL);
+
+    /* Display resolution (default): seam at x=151.5 leaks alpha (< 58000) */
+    const ASS_Frame *f = ass_compositor_render(comp, t, 500, NULL);
+    CHECK(v, f && f->regions);
+    const ASS_Region *ts_disp = NULL;
+    for (const ASS_Region *r = f ? f->regions : NULL; r; r = r->next) {
+        if (r->role == ASS_ROLE_TYPESETTING)
+            ts_disp = r;
+    }
+    CHECK(v, ts_disp != NULL);
+    int min_disp = 65535;
+    if (ts_disp) {
+        const uint16_t *row = (const uint16_t *)
+            ((const uint8_t *) ts_disp->bitmap + (ptrdiff_t) (ts_disp->h / 2) * ts_disp->stride);
+        for (int x = ts_disp->w / 4; x < ts_disp->w * 3 / 4; x++) {
+            if (row[4 * x + 3] < min_disp)
+                min_disp = row[4 * x + 3];
+        }
+    }
+    CHECK(v, min_disp < 58000);
+    int other_ts_w = ts_disp ? ts_disp->w : 0;
+    ass_frame_unref(f);
+
+    /* Video resolution 320x180 for typesetting: seam disappears (> 64000), detect_change=2 */
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 320, 180) == 0);
+    int change = -1;
+    f = ass_compositor_render(comp, t, 500, &change);
+    CHECK(v, f && f->regions && change == 2);
+    const ASS_Region *ts_vid = NULL;
+    const ASS_Region *dlg_vid = NULL;
+    for (const ASS_Region *r = f ? f->regions : NULL; r; r = r->next) {
+        if (r->role == ASS_ROLE_TYPESETTING)
+            ts_vid = r;
+        else if (r->role == ASS_ROLE_DIALOGUE)
+            dlg_vid = r;
+    }
+    CHECK(v, ts_vid != NULL && dlg_vid != NULL);
+    int min_vid = 65535;
+    if (ts_vid) {
+        CHECK(v, ts_vid->dst_x <= 20 && ts_vid->dst_x + ts_vid->w >= 181);
+        const uint16_t *row = (const uint16_t *)
+            ((const uint8_t *) ts_vid->bitmap + (ptrdiff_t) (ts_vid->h / 2) * ts_vid->stride);
+        for (int x = ts_vid->w / 4; x < ts_vid->w * 3 / 4; x++) {
+            if (row[4 * x + 3] < min_vid)
+                min_vid = row[4 * x + 3];
+        }
+    }
+    CHECK(v, min_vid > 64000);
+    ass_frame_unref(f);
+
+    /* Setting identical size MUST report change=0 */
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 320, 180) == 0);
+    f = ass_compositor_render(comp, t, 500, &change);
+    CHECK(v, f && change == 0);
+    ass_frame_unref(f);
+
+    /* Role size MUST NOT leak into another compositor on the same renderer */
+    if (other) {
+        const ASS_Frame *fo = ass_compositor_render(other, t, 500, NULL);
+        const ASS_Region *o_ts = NULL;
+        for (const ASS_Region *r = fo ? fo->regions : NULL; r; r = r->next) {
+            if (r->role == ASS_ROLE_TYPESETTING)
+                o_ts = r;
+        }
+        CHECK(v, o_ts && o_ts->w == other_ts_w);
+        ass_frame_unref(fo);
+        ass_compositor_free(other);
+    }
+
+    /* Reset via (0, 0) restores display resolution and reports change=2 */
+    CHECK(v, ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 0, 0) == 0);
+    f = ass_compositor_render(comp, t, 500, &change);
+    CHECK(v, f && change == 2);
+    ass_frame_unref(f);
+
+    ass_set_frame_size(renderer, 320, 180);
+    ass_free_track(t);
+}
+
+static void verify_14_hdr_to_sdr(ASS_Library *lib, ASS_Renderer *renderer,
+                                 ASS_Compositor *comp, const char *dir)
+{
+    const char *v = "14_hdr_to_sdr";
+    CHECK(v, ass_library_version() >= 0x01705005);
+
+    /* Direct API checks: NULL guards & non-HDR no-op */
+    float rgb[3] = { 1.5f, -0.5f, 0.25f };
+    ass_track_color_to_sdr(NULL, rgb);
+    CHECK(v, rgb[0] == 1.5f && rgb[1] == -0.5f && rgb[2] == 0.25f);
+    ASS_Track sdr_track = { .TransferFunction = ASS_TRANSFER_SDR };
+    ass_track_color_to_sdr(&sdr_track, rgb);
+    CHECK(v, rgb[0] == 1.5f && rgb[1] == -0.5f && rgb[2] == 0.25f);
+    ass_track_color_to_sdr(&sdr_track, NULL);
+
+    /* PQ BT.2020 203 nits (0.5807) -> 212/255 under BT.2390 knee_offset=1.0 (not 229) */
+    ASS_Track pq_track = {
+        .TransferFunction = ASS_TRANSFER_PQ,
+        .ColorPrimaries = ASS_PRIMARIES_BT2020,
+        .ReferenceWhite = 203,
+        .PeakLuminance = 1000,
+    };
+    float c203[3] = { 0.5807f, 0.5807f, 0.5807f };
+    ass_track_color_to_sdr(&pq_track, c203);
+    CHECK(v, lrintf(c203[0] * 255.f) == 212 && lrintf(c203[1] * 255.f) == 212 &&
+             lrintf(c203[2] * 255.f) == 212);
+
+    /* PQ 1000-nit peak (0.7518) -> 255/255 */
+    float c1000[3] = { 0.7518f, 0.7518f, 0.7518f };
+    ass_track_color_to_sdr(&pq_track, c1000);
+    CHECK(v, lrintf(c1000[0] * 255.f) == 255);
+
+    /* Defaults (0 -> BT.2020, 203 nits, 1000 peak) MUST match explicit values */
+    ASS_Track def_track = { .TransferFunction = ASS_TRANSFER_PQ };
+    float cdef[3] = { 0.5807f, 0.5807f, 0.5807f };
+    ass_track_color_to_sdr(&def_track, cdef);
+    CHECK(v, memcmp(cdef, c203, sizeof(cdef)) == 0);
+
+    /* HLG BT.2020 75% white -> 212/255; saturated blue checks BT.2100 luminance OOTF */
+    ASS_Track hlg_track = {
+        .TransferFunction = ASS_TRANSFER_HLG,
+        .ColorPrimaries = ASS_PRIMARIES_BT2020,
+        .ReferenceWhite = 203,
+        .PeakLuminance = 1000,
+    };
+    float hw[3] = { 0.75f, 0.75f, 0.75f };
+    ass_track_color_to_sdr(&hlg_track, hw);
+    CHECK(v, lrintf(hw[0] * 255.f) == 212);
+    float hb[3] = { 0.20f, 0.10f, 0.75f };
+    ass_track_color_to_sdr(&hlg_track, hb);
+    CHECK(v, lrintf(hb[0] * 255.f) == 5 && lrintf(hb[1] * 255.f) == 0 &&
+             lrintf(hb[2] * 255.f) == 196);
+
+    /* PeakLuminance <= ReferenceWhite -> no compression (100 of 200 nits -> sRGB 188) */
+    ASS_Track nocomp = {
+        .TransferFunction = ASS_TRANSFER_PQ,
+        .ColorPrimaries = ASS_PRIMARIES_BT709,
+        .ReferenceWhite = 200,
+        .PeakLuminance = 150,
+    };
+    float c100[3] = { 0.50808f, 0.50808f, 0.50808f };
+    ass_track_color_to_sdr(&nocomp, c100);
+    CHECK(v, lrintf(c100[0] * 255.f) == 188);
+
+    /* Extreme ReferenceWhite=1 vs PeakLuminance=10000: ks clamped >= 0 keeps dark > 0 */
+    ASS_Track extreme = {
+        .TransferFunction = ASS_TRANSFER_PQ,
+        .ColorPrimaries = ASS_PRIMARIES_BT2020,
+        .ReferenceWhite = 1,
+        .PeakLuminance = 10000,
+    };
+    float dark[3] = { 0.15f, 0.15f, 0.15f };
+    ass_track_color_to_sdr(&extreme, dark);
+    CHECK(v, dark[0] > 0.f && dark[0] <= 1.f);
+
+    /* NaN / out-of-range inputs MUST clamp safely without NaN output */
+    float bad[3] = { 2.0f, -1.0f, (float) NAN };
+    ass_track_color_to_sdr(&pq_track, bad);
+    CHECK(v, bad[0] >= 0.f && bad[0] <= 1.f && bad[1] >= 0.f && bad[1] <= 1.f &&
+             bad[2] >= 0.f && bad[2] <= 1.f);
+
+    /* ass_set_hdr_to_sdr() on 14_hdr_to_sdr.ass */
+    ASS_Track *t = load_vector(lib, dir, "14_hdr_to_sdr.ass");
+    if (!t)
+        return;
+
+    /* Off by default: raw PQ 8-bit fallback (0x94 = 148) */
+    const ASS_Image *img = ass_render_frame(renderer, t, 500, NULL);
+    CHECK(v, img != NULL);
+    bool seen_raw_text = false, seen_raw_box = false;
+    for (; img; img = img->next) {
+        if ((img->color & 0xFFFFFF00U) == 0x94949400U) {
+            if (img->type == IMAGE_TYPE_CHARACTER)
+                seen_raw_text = true;
+            else if (img->type == IMAGE_TYPE_SHADOW)
+                seen_raw_box = true;
+        }
+    }
+    CHECK(v, seen_raw_text && seen_raw_box);
+
+    /* Enabled: typesetting text & BorderStyle=4 box converted to 212 (0xD4) */
+    int change = -1;
+    ass_set_hdr_to_sdr(renderer, 1);
+    img = ass_render_frame(renderer, t, 500, &change);
+    CHECK(v, img != NULL && change == 2);
+    bool seen_sdr_text = false, seen_sdr_box = false;
+    for (; img; img = img->next) {
+        CHECK(v, (img->color & 0xFFFFFF00U) == 0xD4D4D400U);
+        if (img->type == IMAGE_TYPE_CHARACTER)
+            seen_sdr_text = true;
+        else if (img->type == IMAGE_TYPE_SHADOW)
+            seen_sdr_box = true;
+    }
+    CHECK(v, seen_sdr_text && seen_sdr_box);
+
+    /* Dialogue at t=3000ms MUST remain untouched SDR white (0xFFFFFF00) */
+    img = ass_render_frame(renderer, t, 3000, NULL);
+    CHECK(v, img != NULL);
+    bool seen_dlg_white = false;
+    for (; img; img = img->next) {
+        if (img->type == IMAGE_TYPE_CHARACTER && (img->color & 0xFFFFFF00U) == 0xFFFFFF00U)
+            seen_dlg_white = true;
+    }
+    CHECK(v, seen_dlg_white);
+
+    /* ASS_Compositor on the SAME shared renderer MUST suppress hdr_to_sdr (raw 0x94A7) */
+    const ASS_Frame *f = ass_compositor_render(comp, t, 500, NULL);
+    CHECK(v, f && f->regions);
+    bool ok_px = false;
+    RGB16 px = sample_opaque_pixel(f, v, 160, 90, &ok_px);
+    CHECK(v, ok_px && px.r == 0x94A7 && px.g == 0x94A7 && px.b == 0x94A7);
+    ass_frame_unref(f);
+
+    /* Restore default */
+    ass_set_hdr_to_sdr(renderer, 0);
+    ass_free_track(t);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc != 3) {
@@ -973,13 +1236,15 @@ int main(int argc, char *argv[])
     verify_10_style_headers_overrides(lib, renderer, comp, vectors_dir);
     verify_11_groups(lib, renderer, comp, vectors_dir);
     verify_12_mul_tint(lib, comp, vectors_dir, font_path);
+    verify_13_role_resolution(lib, renderer, comp, vectors_dir);
+    verify_14_hdr_to_sdr(lib, renderer, comp, vectors_dir);
     verify_09_player_ref(lib, renderer, comp, vectors_dir);
 
     ass_compositor_free(comp);
     ass_renderer_done(renderer);
     ass_library_done(lib);
 
-    printf("ASS HDR & 16-bit Color Conformance v1.1: %d checks, %d failed\n",
+    printf("ASS HDR & 16-bit Color Conformance v1.2: %d checks, %d failed\n",
            g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

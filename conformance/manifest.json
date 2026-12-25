@@ -1,6 +1,6 @@
 {
   "spec": "ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification",
-  "version": "1.1",
+  "version": "1.2",
   "vectors": [
     {
       "id": "01_headers_valid",
@@ -77,7 +77,7 @@
       "file": "vectors/11_groups_and_filtering.ass",
       "profile": "B",
       "spec_sections": ["2.7", "3.3", "7"],
-      "description": "Content groups ({group:...}, Style Group:, combined markers), default Dialogue/Signs mapping, ass_track_get_group() index/pointer stability, ass_track_set_group_hidden() collision reset, and detect_change=2 on paused frames."
+      "description": "Content groups ({group:...}, Style Group:, combined markers), default Dialogue/Signs mapping, ass_track_get_group() index/pointer stability, ass_track_set_group_hidden() collision reset, ass_track_is_event_hidden(), hidden-aware ass_step_sub(), and detect_change=2."
     },
     {
       "id": "12_color_glyph_mul_tint",
@@ -85,6 +85,20 @@
       "profile": "B",
       "spec_sections": ["5.1"],
       "description": "Inherent color-glyph RGB tinting (\\mul&HBBGGRR&), \\t() 16-bit interpolation, empty reset, invalid-tag warning, and pre-LUT sRGB multiplication under a non-linear PQ color callback."
+    },
+    {
+      "id": "13_role_resolution",
+      "file": "vectors/13_role_resolution.ass",
+      "profile": "B",
+      "spec_sections": ["6.4", "7"],
+      "description": "Split-resolution typesetting via ass_compositor_set_role_size(): seam elimination between adjacent upscaled shapes, argument validation, per-compositor isolation on a shared renderer, detect_change=2, and reset via (0, 0)."
+    },
+    {
+      "id": "14_hdr_to_sdr",
+      "file": "vectors/14_hdr_to_sdr.ass",
+      "profile": "B",
+      "spec_sections": ["6.2", "6.5", "7"],
+      "description": "Normative HDR-to-SDR conversion via ass_track_color_to_sdr() (BT.2390 knee_offset=1.0, BT.2100 HLG luminance OOTF, defaults/clamps, BT.709 clipping) and ass_set_hdr_to_sdr() (16-bit precision, BorderStyle=4 box, dialogue untouched, compositor suppression)."
     }
   ]
 }

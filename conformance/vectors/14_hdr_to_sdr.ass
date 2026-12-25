@@ -1,0 +1,23 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+Color Primaries: BT.2020
+Transfer Function: PQ
+Reference White: 203
+Peak Luminance: 1000
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Box,Font,36,&H00949494,&H00949494,&H00949494,&H00949494,0,0,0,0,100,100,0,0,4,2,2,5,10,10,10,1
+Style: Default,Font,36,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0..2s: PQ 203-nit white (0.5807 -> 0x94A7) typesetting with BorderStyle=4 box
+; Under BT.2390 (knee_offset=1.0), 203 nits maps to sRGB 212/255 (raw PQ is 148/255).
+Dialogue: 0,0:00:00.00,0:00:02.00,Box,,0,0,0,,{ts}{\1hc&H94A794A794A7&\3hc&H94A794A794A7&\4hc&H94A794A794A7&}HDR Sign
+; t=2..4s: Dialogue is always SDR and MUST NOT be converted by ass_set_hdr_to_sdr()
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,{dialogue}SDR Dialogue

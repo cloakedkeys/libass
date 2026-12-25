@@ -1,7 +1,7 @@
 # ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification
 
-**Version:** 1.1 (Draft)  
-**Status:** Experimental Reference Specification (`cloakedkeys/libass` & `cloakedkeys/mpv`)  
+**Version:** 1.2 (Draft)  
+**Status:** Experimental Reference Specification (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`)  
 **Date:** 2026-12-25  
 
 ---
@@ -12,10 +12,10 @@ This specification defines a backward-compatible extension suite for SubStation 
 
 1. **Color space & HDR metadata headers** in `[Script Info]` (`Color Primaries`, `Transfer Function`, `Reference White`, `Peak Luminance`, `Color Match`).
 2. **Dialogue vs. typesetting role separation** (`{dialogue}`, `{ts}`, `[Script Info]` `Style Role:`, and automatic classification) integrated with selective style overrides while preserving layout and stacking order.
-3. **Toggleable event content groups** (`{group:...}`, `[Script Info]` `Style Group:`, and `ass_track_get_group()` / `ass_track_set_group_hidden()`).
+3. **Toggleable event content groups** (`{group:...}`, `[Script Info]` `Style Group:`, `ass_track_get_group()`, `ass_track_set_group_hidden()`, `ass_track_is_event_hidden()`, and hidden-aware `ass_step_sub()`).
 4. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags, Aegisub-safe `[Script Info]` `Style *Colour16:` headers, and optional `PrimaryColour16`..`BackColour16` style columns), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
 5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management.
-6. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, pre-color-management blending for both HDR and color-managed SDR typesetting (ICC profiles, LUTs, gamut/transfer conversion), exact multi-layer dialogue overlap, and HDR↔SDR adaptation.
+6. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, split-resolution typesetting (`ass_compositor_set_role_size()`), pre-color-management blending for both HDR and color-managed SDR typesetting (ICC profiles, LUTs, gamut/transfer conversion), exact multi-layer dialogue overlap, and normative HDR→SDR adaptation (`ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()`).
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119.
 
@@ -183,6 +183,10 @@ Content groups allow players to independently hide or show categories of lines (
    - MAY be called before the group has been seen in the track (essential for streaming/Matroska) and after manual track edits.
    - Hidden events MUST be skipped prior to layout and collision placement so remaining lines render identically to a track omitting those events.
    - Changing the hidden set MUST reset stored event collision positions (`render_priv`) and report `detect_change = 2` on the next affected render (both `ass_render_frame()` and `ass_compositor_render()`).
+5. **Event visibility query & stepping (`LIBASS_VERSION >= 0x01705003`):**
+   - `ass_track_is_event_hidden(track, index)` MUST return `1` if `track->events[index]` belongs to a currently hidden group and `0` otherwise. Invalid indices (`index < 0` or `index >= track->n_events`) MUST return `0`. An event with `Text == NULL` MUST be treated like empty text (still resolving its style's group or default `"Dialogue"`).
+   - `ass_step_sub()` MUST skip hidden events when stepping forward or backward, and MUST stay at the last visible event rather than wrapping if fewer than `|movement|` visible events remain.
+   - Players exposing plaintext/timing features (e.g., `sub-text`, `sub-start`/`sub-end`, `sub-lines`, `sub-seek`, `--sub-fix-timing`, `--sub-ass=no`, `--sub-ass-override=strip`) SHOULD consult `ass_track_is_event_hidden()` so hidden groups are omitted consistently.
 
 ---
 
@@ -283,10 +287,12 @@ color8-exact = [ "&" ("H" / "h") ] 6HEXDIG [ "&" ]
 | Script | Video | `ASS_ROLE_TYPESETTING` | `ASS_ROLE_DIALOGUE` |
 |---|---|---|---|
 | **HDR (`PQ`/`HLG`)** | **HDR (`PQ`/`HLG`)** | Convert to video's primaries & transfer (16-bit `RGBA16`); blend **before tone/gamut mapping** and **after peak detection** & scaling. | Keep SDR (`sRGB`), anchored to script `Reference White` (or player `--sub-hdr-peak`, default 203 cd/m²); draw **after tone mapping**. |
-| **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 with source peak `max(PeakLuminance or 1000, ReferenceWhite)` and output max `ReferenceWhite` (floored `>= 1.0` cd/m²) + perceptual gamut mapping (IPT/ICtCp). | Treated as standard SDR dialogue. |
+| **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 with **knee offset `1.0`** ($k_s = \max(2m - 1, 0)$, Section 6.5), source peak `max(PeakLuminance or 1000, ReferenceWhite)`, and output white `ReferenceWhite` (default `203`, floored `>= 1.0` cd/m²). Players MAY apply perceptual gamut mapping (e.g., `libplacebo` IPT/ICtCp) or direct BT.709 clipping (`ass_track_color_to_sdr()`). | Treated as standard SDR dialogue. |
 | **SDR (declared headers)** | **HDR** | Render in declared SDR primaries/transfer anchored to `Reference White` (or player override). | Same as typesetting (SDR). |
 | **SDR (untagged / `Video`)** | **SDR** | **MUST NOT convert** due to color headers (legacy VSFilter / `YCbCr Matrix` behavior unchanged). Match video's effective transfer (including `srgb_input_trc` for sRGB-tagged video). Blend **before color management** whenever a display ICC profile, `--lut`/`--target-lut`, or differing video/output primaries or transfer functions are active. | Same color space; drawn as normal overlays. |
 | **SDR (`Color Match: Generic`)** | **SDR** | Convert from declared script color space to video SDR color space. | Same. |
+
+Players SHOULD default their compositor mode to `auto`: automatically activating `ASS_Compositor` whenever a script declares HDR (`Transfer Function: PQ` or `HLG`), `Color Match: Generic`, or `Reference White`, and — in burn-in pipelines without a separate SDR overlay path (such as FFmpeg) — whenever the video stream itself is HDR, while leaving untagged SDR-on-SDR rendering bit-identical to legacy behavior.
 
 ### 6.3 Exact Multi-Layer Z-Order When Pre-Mapped Typesetting Covers Dialogue
 
@@ -300,17 +306,69 @@ When a pre-color-management typesetting region $S$ (premultiplied in video encod
    - Emit a covering sign patch scaled by $\alpha_D$ (premultiplied color $\alpha_D S$, alpha $\alpha_D \alpha_S$) on top.
 3. Any typesetting pixels extending outside the video rectangle (e.g., letterbox/pillarbox black bars) MAY be drawn post-mapping directly (zero drift over black).
 
+### 6.4 Split-Resolution Typesetting (`ass_compositor_set_role_size()`)
+
+When upscaling video (e.g., 720p/1080p video on a 4K display), rendering adjacent vector/drawing typesetting shapes at display resolution places shared edges at fractional pixel boundaries, producing visible sub-pixel seams (up to ~25% background bleed) and unnecessary rasterization cost. `ass_compositor_set_role_size(comp, role, w, h)` (`LIBASS_VERSION >= 0x01705004`) allows a compositor to render `ASS_ROLE_TYPESETTING` at video resolution while keeping `ASS_ROLE_DIALOGUE` at display resolution:
+
+1. **Coordinate space:** For a role with non-zero `(w, h)`, all `ASS_Region` positions and sizes (`dst_x`, `dst_y`, `w`, `h`) are in that role's pixels:
+   - `(0, 0)` is the top-left corner of the video rectangle (frame without `ass_set_margins()`) and always lies on a pixel boundary; `(w, h)` is the bottom-right corner.
+   - Regions extending into black bars have negative coordinates or extend past `(w, h)`. Because outer frame edges may fall inside a role pixel, regions may exceed the display frame by less than one role pixel.
+   - Players draw a resized region at screen coordinates:
+     $$x = \text{left\_margin} + \text{dst\_x} \cdot \frac{\text{video\_w}}{w}, \quad \text{width} = \text{region\_w} \cdot \frac{\text{video\_w}}{w}$$
+     (and analogously for $y$, $\text{height}$), scaling with bilinear filtering (pixel centers at $+0.5$, edge clamping). Any CPU-scaled covering sign patch (Section 6.3) MUST use the same bilinear filter and half-pixel centers.
+2. **Validation & isolation:**
+   - Returns `0` on success; returns `-1` without modifying state if `role` is invalid, `w < 0` or `h < 0`, only one of `w`/`h` is `0`, or `w * h` overflows `min(INT_MAX, SIZE_MAX)`. Passing `(0, 0)` restores display resolution.
+   - Role sizes belong strictly to `comp` and MUST NOT leak to other compositors sharing the same `ASS_Renderer` or to `ass_render_frame()`.
+   - Changing a role size MUST trigger `detect_change = 2` on the next `ass_compositor_render()` (setting the identical size MUST NOT).
+3. **Collisions, z-order & overflow:** Cross-role collision avoidance (`fix_collisions`) and painter's-order overlap checks (`is_covered`) MUST compare rectangles in display pixel space. Under the pathological overflow cap (Section 3.2), batches MUST NOT mix roles whose pixel grids differ (z-order may degrade, pixel coordinates MUST remain valid).
+
+### 6.5 Normative HDR-to-SDR Conversion (`ass_track_color_to_sdr()` & `ass_set_hdr_to_sdr()`)
+
+To support players and burn-in filters that do not use `libplacebo` (e.g., FFmpeg, VLC, and legacy `ass_render_frame()` consumers), `LIBASS_VERSION >= 0x01705005` provides a built-in normative HDR→SDR conversion for typesetting colors:
+
+```c
+void ass_track_color_to_sdr(const ASS_Track *track, float rgb[3]);
+void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
+```
+
+1. **`ass_track_color_to_sdr(track, rgb)` pipeline:**
+   - **No-op conditions:** If `track == NULL`, `rgb == NULL`, or `track->TransferFunction` is neither `ASS_TRANSFER_PQ` nor `ASS_TRANSFER_HLG`, `rgb` MUST NOT be modified.
+   - **Parameter defaults & clamps:** Each input component `rgb[i]` MUST be clamped to `[0, 1]` (`NaN -> 0`). Unspecified or unknown `ColorPrimaries` MUST default to `ASS_PRIMARIES_BT2020`. `ReferenceWhite` defaults to `203.0` cd/m² (clamped to `[1.0, 10000.0]` when `> 0`). `PeakLuminance` defaults to `1000.0` cd/m² (clamped to `[1.0, 10000.0]` when `> 0`), with effective peak $P = \max(\text{PeakLuminance}, W)$ where $W = \text{ReferenceWhite}$.
+   - **EOTF to display linear cd/m²:**
+     - `PQ`: SMPTE ST 2084 EOTF ($10000 \cdot E_{\text{lin}}$).
+     - `HLG`: ITU-R BT.2100 inverse OETF per component followed by the luminance-based display OOTF at $L_w = 1000$ cd/m², $\gamma = 1.2$: $L_i = L_w \cdot Y_s^{\gamma - 1} \cdot E_i$, where $Y_s = \sum_j w_j E_j$ uses the script primaries' D65 luminance weights.
+   - **BT.2390 max-RGB EETF with knee offset `1.0`:**
+     - If $P \le W$, no compression is applied ($L_{\text{out}} = M$ where $M = \max(L_R, L_G, L_B)$).
+     - Otherwise, let $m = \text{PQ}(W) / \text{PQ}(P)$ and $x = \text{PQ}(\min(M, P)) / \text{PQ}(P)$. Define the knee point using **knee offset `1.0`** (matching `libplacebo`'s default, rather than ITU-R BT.2390's `0.5` knee `1.5m - 0.5`), clamped below at `0` so dark colors never crush to black under extreme $W/P$ ratios:
+       $$k_s = \max(2m - 1,\; 0)$$
+     - For $x > k_s$, let $t = \frac{x - k_s}{1 - k_s}$ and evaluate the Hermite roll-off:
+       $$x' = (2t^3 - 3t^2 + 1)\,k_s + (t^3 - 2t^2 + t)(1 - k_s) + (3t^2 - 2t^3)\,m$$
+       then $L_{\text{out}} = \text{PQ}^{-1}(x' \cdot \text{PQ}(P))$.
+     - Scale linear RGB uniformly by $L_{\text{out}} / (M \cdot W)$ (or `0` if $M = 0$) to preserve hue.
+   - **Gamut & sRGB encoding:** Multiply by the $3 \times 3$ D65 matrix from the script's declared primaries to BT.709, clamp each component to `[0, 1]`, and apply the IEC 61966-2-1 (sRGB) OETF.
+   - **Role restriction:** Callers using `ass_compositor_set_color_func()` MUST invoke `ass_track_color_to_sdr()` only when `source == ASS_COLOR_SCRIPT && role == ASS_ROLE_TYPESETTING`; dialogue and inherent font colors (`ASS_COLOR_FONT`) are already sRGB.
+2. **`ass_set_hdr_to_sdr(renderer, enable)` (`ass_render_frame()` opt-in):**
+   - Defaults to `0` (off), keeping legacy `ass_render_frame()` bit-identical.
+   - When enabled (`enable != 0`), converts `ASS_ROLE_TYPESETTING` images on PQ/HLG tracks from their full 16-bit `rgb[3]` values (including text, borders, shadows, karaoke, and `BorderStyle=4` boxes), updating both `ASS_Image.color` (rounded to 8 bits) and internal 16-bit RGB while preserving alpha. Dialogue and non-HDR scripts MUST NOT be altered.
+   - MUST be suppressed inside `ass_compositor_render()` so a shared `ASS_Renderer` never double-converts compositor colors.
+   - Toggling the boolean state MUST increment `renderer->render_id` so subsequent renders report `detect_change = 2`.
+
 ---
 
 ## 7. Public C API & ABI Contract
 
-- **Library version:** `LIBASS_VERSION >= 0x01705002` exposes `ASS_Track.PeakLuminance`, `ass_track_get_group()`, and `ass_track_set_group_hidden()`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705002` before reading `track->PeakLuminance` at runtime.
+- **Version progression (`LIBASS_VERSION` / `ass_library_version()`):**
+  - `0x01705002`: `ASS_Track.PeakLuminance`, `ass_track_get_group()`, `ass_track_set_group_hidden()`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705002` before reading `track->PeakLuminance` at runtime.
+  - `0x01705003`: `ass_track_is_event_hidden()` and hidden-event skipping in `ass_step_sub()`.
+  - `0x01705004`: `ass_compositor_set_role_size()`.
+  - `0x01705005`: `ass_track_color_to_sdr()` and `ass_set_hdr_to_sdr()`.
 - **ABI-extensible structs** (new fields appended at end only): `ASS_Track` (`ColorPrimaries`, `TransferFunction`, `ColorMatch`, `ReferenceWhite`, `PeakLuminance`), `ASS_Region` (`role`), `ASS_Frame`, `ASS_Image`.
 - **ABI-frozen array element structs** (`sizeof` MUST NOT change): `ASS_Style`, `ASS_Event`.
+- **Multi-renderer track reuse:** Each `ASS_Renderer` MUST carry an atomically allocated `renderer_id` unique within its `ASS_Library` so reusing an `ASS_Track` across sequential or concurrent renderers never reuses stale cached collision positions (`event->render_priv`).
 - **Thread safety & lifetimes:**
   - `ASS_Frame` is immutable and atomically reference-counted (`ass_frame_ref` / `ass_frame_unref` are safe on any thread and may outlive `ASS_Compositor`, `ASS_Renderer`, and `ASS_Library`).
   - `ASS_Compositor` MUST be freed before its `ASS_Renderer`. Multiple compositors MAY share one `ASS_Renderer` sequentially (not concurrently).
-  - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, z-order, hidden groups, `\mul` on color glyphs, or 16-bit color changed).
+  - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, role size, z-order, hidden groups, `\mul` on color glyphs, or 16-bit color changed).
 
 ---
 
@@ -319,7 +377,7 @@ When a pre-color-management typesetting region $S$ (premultiplied in video encod
 Three conformance profiles are defined and verified by `conformance/`:
 
 1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`), and group syntax/API (`11`).
-2. **Profile B — Compositor Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group hiding collision reset & `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), and legacy `ass_render_frame()` 8-bit fallback accuracy.
+2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), split-resolution typesetting via `ass_compositor_set_role_size()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
 3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-mapping translucent HDR/SDR signs, 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
 
 See [`conformance/README.md`](../conformance/README.md) and [`conformance/manifest.json`](../conformance/manifest.json) for build and execution instructions.
