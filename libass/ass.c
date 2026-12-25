@@ -2283,10 +2283,11 @@ long long ass_step_sub(ASS_Track *track, long long now, int movement)
                 }
             }
         }
+        if (!closest)
+            break;
+        best = closest;
         target = closest_time + direction;
         movement -= direction;
-        if (closest)
-            best = closest;
     } while (movement);
 
     return best ? best->Start - now : 0;
