@@ -119,7 +119,8 @@ typedef enum {
 /*
  * What a part of a frame is used for. The first of these which applies is used:
  *  - The text of the event starts with exactly "{dialogue}" or "{ts}", which
- *    are comments for all other renderers.
+ *    are comments for all other renderers. Only a group can be in front of it,
+ *    see ass_track_get_group().
  *  - The style of the event has a role, because it's listed in a header of
  *    [Script Info] like "Style Role: Typesetting=Sign,Sign Small".
  *  - Events with explicit positions, clips, drawings or scrolling effects are
@@ -857,6 +858,40 @@ ASS_Track *ass_new_track(ASS_Library *);
  * \return 0 if feature set, -1 if feature is unknown
  */
 int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
+
+/**
+ * \brief Get the groups of a track, to let users hide some of them.
+ * Each event belongs to a single group. The first of these is used:
+ *  - The one in the text of the event, if this starts with e.g. "{group:Songs}".
+ *    Can be combined with "{dialogue}" or "{ts}" in any order.
+ *  - The one of its style, because of a header of [Script Info] like
+ *    "Style Group: Songs=Opening,Ending".
+ *  - "Dialogue" or "Signs", depending on the role (see ASS_RegionRole).
+ * The case of ASCII letters doesn't matter.
+ * \param track track
+ * \param index 0 is always "Dialogue" and 1 is always "Signs", even if the track
+ * is empty. Those in the script follow in the order they were found in, up to a
+ * limit of 256. New ones can be added by reading more events, but the index of
+ * a group never changes.
+ * \return name of the group, or NULL if index is negative or too large. It's
+ * valid until the track is freed.
+ */
+const char *ass_track_get_group(ASS_Track *track, int index);
+
+/**
+ * \brief Hide or show all events of a group.
+ * The result is the same as if a track without these events was rendered. By
+ * default, everything is shown.
+ * This can be changed at any time, but not while the track is being rendered.
+ * Positions of events avoiding each other are then determined again, like after
+ * seeking. The next frame reports changes as usual.
+ * \param track track
+ * \param name name of the group, doesn't have to be in the track (yet)
+ * \param hidden whether to hide the group
+ * \return 0 if successful, negative if the name is invalid (NULL, empty, or
+ * containing '=', '\\' or '}') or if there isn't enough memory
+ */
+int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
 
 /**
  * \brief Deallocate track and all its child objects (styles and events).

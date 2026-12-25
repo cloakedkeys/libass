@@ -66,12 +66,14 @@ typedef struct {
     StyleColors16 colors;
     bool has_role;
     ASS_RegionRole role;    // only valid if has_role is set
+    const char *group;      // one of the groups of the track, or NULL
 } StyleExtra;
 
 // A style listed in a header like "Style Role", which usually is defined later
 typedef struct {
     char *style;
-    ASS_RegionRole role;
+    const char *group;      // same as in StyleExtra, NULL if the header is for roles
+    ASS_RegionRole role;    // only valid without group
     bool found;             // whether there is any style with this name
 } StyleHeader;
 
@@ -101,6 +103,15 @@ struct parser_priv {
     size_t n_style_headers;     // amount used
     size_t max_style_headers;   // amount allocated
     size_t n_checked_style_headers; // how many have been checked for typos
+
+    // Names of groups in the script, except for the default ones. They aren't
+    // freed before the track, as applications can keep them.
+    char **groups;
+    int n_groups;
+
+    // Names of groups which aren't displayed, not necessarily in the script
+    char **hidden_groups;
+    size_t n_hidden_groups;
 
     bool warned_color_tag;  // report invalid tags only once, not for each frame
 

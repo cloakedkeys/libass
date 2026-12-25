@@ -173,6 +173,37 @@ gets the font and colors of the user, but not the alignment and margins. Without
   it had the role of this region, and the order is still right.
 
 
+Groups
+------
+
+Applications can let users hide parts of a file, e.g. translated signs or songs. This
+doesn't need `ASS_Compositor`.
+
+- By default, dialogue belongs to the group `Dialogue`, and typesetting to `Signs`. This
+  also works for existing files, as good as roles are guessed.
+- Others can be set for a style, or at the start of an event, together with a role if needed.
+  Those of events are more important:
+
+```
+[Script Info]
+Style Group: Songs=Opening,Ending
+
+[Events]
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}{group:Logos}Some Studio
+```
+
+- Each event only has a single group. If `Dialogue` is hidden, lines with `{group:Songs}`
+  still are displayed.
+- Any name can be used, as long as it isn't empty and doesn't contain `=`, `\` or `}`. ASCII
+  letters can be upper or lower case. For something common, use `Dialogue`, `Signs`,
+  `Songs` or `Logos`, so that the choice of a user works for many files.
+- The header has the same rules as `Style Role`.
+
+`ass_track_get_group()` returns all names, and `ass_track_set_group_hidden()` hides a group.
+With Matroska, groups of styles are known from the beginning, but those only used by events
+aren't. Groups can also be hidden before they are known.
+
+
 HDR
 ---
 

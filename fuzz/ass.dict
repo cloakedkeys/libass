@@ -66,9 +66,11 @@
 "Kerning"
 "Language"
 "Style Role"
+"Style Group"
 ## Interesting Script Info Header Values
 "Dialogue="
 "Typesetting="
+"Songs="
 "v4.00"
 "v4.00+"
 "v4.00++"
@@ -139,6 +141,7 @@
 ## Markers at the start
 "{dialogue}"
 "{ts}"
+"{group:Songs}"
 ## In-Text Escapes (with libass extensions"
 "\\h"
 "\\N"

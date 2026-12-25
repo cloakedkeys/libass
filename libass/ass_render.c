@@ -1253,24 +1253,50 @@ void ass_reset_render_context(RenderContext *state, ASS_Style *style)
     state->font_encoding = style->Encoding;
 }
 
+static const StyleExtra *get_style_extra(const RenderContext *state)
+{
+    const ASS_ParserPriv *priv = state->renderer->track->parser_priv;
+    int sid = state->event->Style;
+    return sid >= 0 && sid < priv->n_style_extras ? priv->style_extras + sid : NULL;
+}
+
 /**
  * \brief Find out what an event is used for.
  * Deliberately doesn't affect state->explicit, which changes the layout.
  */
 static ASS_RegionRole get_role(const RenderContext *state)
 {
-    const char *text = state->event->Text;
-    if (!strncmp(text, "{dialogue}", 10))
-        return ASS_ROLE_DIALOGUE;
-    if (!strncmp(text, "{ts}", 4))
-        return ASS_ROLE_TYPESETTING;
-
-    const ASS_ParserPriv *priv = state->renderer->track->parser_priv;
-    int sid = state->event->Style;
-    if (sid >= 0 && sid < priv->n_style_extras && priv->style_extras[sid].has_role)
-        return priv->style_extras[sid].role;
-
+    EventMarkers markers = ass_parse_markers(state->event->Text);
+    if (markers.has_role)
+        return markers.role;
+    const StyleExtra *extra = get_style_extra(state);
+    if (extra && extra->has_role)
+        return extra->role;
     return state->explicit ? ASS_ROLE_TYPESETTING : ASS_ROLE_DIALOGUE;
+}
+
+/**
+ * \brief Check whether the application has hidden the group of an event.
+ * \param state context with a role
+ */
+static bool is_hidden(const RenderContext *state)
+{
+    ASS_Track *track = state->renderer->track;
+    const ASS_ParserPriv *priv = track->parser_priv;
+    if (!priv->n_hidden_groups)
+        return false;
+
+    ASS_StringView group = ass_parse_markers(state->event->Text).group;
+    if (!group.len) {
+        const StyleExtra *extra = get_style_extra(state);
+        // The first groups are the default ones for each role
+        group.str = extra && extra->group ? extra->group : ass_track_get_group(track, state->role);
+        group.len = strlen(group.str);
+    }
+    for (size_t i = 0; i < priv->n_hidden_groups; i++)
+        if (ass_is_group(group, priv->hidden_groups[i]))
+            return true;
+    return false;
 }
 
 /**
@@ -3075,6 +3101,11 @@ ass_render_event(RenderContext *state, ASS_Event *event,
 
     free_render_context(state);
     init_render_context(state, event);
+
+    if (is_hidden(state)) {
+        free_render_context(state);
+        return false;
+    }
 
     if (!parse_events(state, event))
         return false;
