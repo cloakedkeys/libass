@@ -57,8 +57,12 @@ static void *check_alloc(void *ptr)
     return ptr;
 }
 
+static int n_invalid_tags;
+
 static void msg_callback(int level, const char *fmt, va_list va, void *data)
 {
+    if (level <= 2 && strstr(fmt, "Ignoring invalid"))
+        n_invalid_tags++;
     if (level > 1)
         return;
     vprintf(fmt, va);
@@ -985,6 +989,229 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
 }
 
 /**
+ * \brief Compare a tinted event with the same one without \mul.
+ * \param factor for red, green and blue
+ */
+static void check_tint(int line, ASS_Library *lib, ASS_Renderer *renderer, const char *text,
+                       const char *plain, const double factor[3])
+{
+    for (int format = 0; format < 3; format++) {
+        const ASS_PixelFormat formats[] = { ASS_PIXFMT_RGBA16, ASS_PIXFMT_RGBA8, ASS_PIXFMT_BGRA8 };
+        float *pixels = render_format(lib, renderer, formats[format], true, text, NULL, NULL);
+        float *original = render_event(lib, renderer, true, plain, NULL, NULL);
+        double error = 0, max = 0;
+        for (int i = 0; i < N_COMPONENTS; i++) {
+            double val = original[i] * (i % 4 < 3 ? factor[i % 4] : 1);
+            error = fmax(error, fabs(pixels[i] - val));
+            max = fmax(max, original[i]);
+        }
+        CHECK(max > 0.3);
+        if (error > (format ? 0.51 : 0.02) / 255) {
+            printf("%s:%d: '%s', format %d: error of %.3f/255\n", __FILE__, line, text, format, 255 * error);
+            failures++;
+        }
+        free(pixels);
+        free(original);
+    }
+}
+
+#define CHECK_TINT(text, plain, ...) \
+    check_tint(__LINE__, lib, renderer, text, plain, (const double[3]) { __VA_ARGS__ })
+
+static void test_tint(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    float *glyphs = render_event(lib, renderer, true, FACE BUBBLE, NULL, NULL);
+    double max = 0;
+    for (int i = 0; i < N_COMPONENTS; i++)
+        max = fmax(max, glyphs[i]);
+    free(glyphs);
+    if (!max)
+        return;     // already mentioned by test_color_glyphs
+
+    // This is BGR
+#define TINT "\\mul&H336699&"
+#define TINT_RGB 0x99 / 255., 0x66 / 255., 0x33 / 255.
+    CHECK_TINT("{" TINT "}" FACE BUBBLE, FACE BUBBLE, TINT_RGB);
+    CHECK_TINT("{" TINT "\\blur2}" FACE BUBBLE, "{\\blur2}" FACE BUBBLE, TINT_RGB);
+    CHECK_TINT("{" TINT "\\alpha&H60&}" FACE BUBBLE, "{\\alpha&H60&}" FACE BUBBLE, TINT_RGB);
+    CHECK_TINT("{" TINT "\\kf80}" FACE BUBBLE, "{\\kf80}" FACE BUBBLE, TINT_RGB);
+    CHECK_TINT("{" TINT "\\clip(m 30 0 l 150 0 90 180)}" FACE BUBBLE,
+               "{\\clip(m 30 0 l 150 0 90 180)}" FACE BUBBLE, TINT_RGB);
+    CHECK_TINT("{" TINT "\\1c&H00FF00&}" FACE BUBBLE, FACE BUBBLE, TINT_RGB);
+    CHECK_TINT("{\\mul&H000000&}" FACE BUBBLE, FACE BUBBLE, 0, 0, 0);
+
+    static const struct {
+        const char *tags;
+        double factor[3];
+        int n_invalid;
+    } tests[] = {
+        // Default
+        { "\\mul&HFFFFFF&",               { 1, 1, 1 } },
+        { "\\mul",                        { 1, 1, 1 } },
+        { TINT "\\mul",                   { 1, 1, 1 } },
+        { TINT "\\r\\fs100\\fnTest CBDT", { 1, 1, 1 } },
+        // Valid
+        { "\\mul336699",                  { TINT_RGB } },
+        { "\\mul&h336699",                { TINT_RGB } },
+        { "\\mul(&H336699&)",             { TINT_RGB } },
+        { "\\mul&H000000&" TINT,          { TINT_RGB } },
+        // Animated until the end of the event, which is rendered in the middle
+        { "\\t(0,1000,\\mul&H000000&)",   { 0.5, 0.5, 0.5 } },
+        { "\\t(0,1000,2,\\mul&H000000&)", { 0.75, 0.75, 0.75 } },
+        { "\\t(\\mul&H0000FF&)",          { 1, 0.5, 0.5 } },
+        { TINT "\\t(\\mul&HFFFFFF&)",     { (1 + 0x99 / 255.) / 2, (1 + 0x66 / 255.) / 2, (1 + 0x33 / 255.) / 2 } },
+        { TINT "\\t(\\mul)",              { 1, 1, 1 } },
+        // Invalid ones are ignored
+        { "\\mul&H33669&",                { 1, 1, 1 }, 1 },
+        { "\\mul&H00336699&",             { 1, 1, 1 }, 1 },
+        { "\\mul&H336699336699&",         { 1, 1, 1 }, 1 },
+        { "\\mul&H33669G&",               { 1, 1, 1 }, 1 },
+        { "\\mul0x336699",                { 1, 1, 1 }, 1 },
+        { "\\mul50",                      { 1, 1, 1 }, 1 },
+        { "\\mul0.5",                     { 1, 1, 1 }, 1 },
+        { "\\mul-1",                      { 1, 1, 1 }, 1 },
+        { "\\mul&H&",                     { 1, 1, 1 }, 1 },
+        { "\\multiply&H336699&",          { 1, 1, 1 }, 1 },
+        { TINT "\\mul50",                 { TINT_RGB }, 1 },
+        { "\\mul50" TINT "\\mul60",       { TINT_RGB }, 1 },
+        { "\\t(\\mul50)",                 { 1, 1, 1 }, 1 },
+        // Others with similar names
+        { "\\cmul&H336699&",              { 1, 1, 1 } },
+        { "\\mu&H336699&",                { 1, 1, 1 } },
+        { "\\Mul&H336699&",               { 1, 1, 1 } },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        char text[128];
+        snprintf(text, sizeof(text), "{%s}" FACE BUBBLE, tests[i].tags);
+        n_invalid_tags = 0;
+        check_tint(__LINE__, lib, renderer, text, FACE BUBBLE, tests[i].factor);
+        // Once for each track
+        if (n_invalid_tags != 3 * tests[i].n_invalid) {
+            printf("'%s': %d warnings\n", tests[i].tags, n_invalid_tags);
+            failures++;
+        }
+    }
+
+    // Only some glyphs
+    float *pixels = render_event(lib, renderer, true, "{\\mul&H000000&}" FACE "{\\mul}" FACE, NULL, NULL);
+    float *original = render_event(lib, renderer, true, FACE FACE, NULL, NULL);
+    float *first = render_event(lib, renderer, true, FACE, NULL, NULL);
+    int n_black = 0, n_same = 0;
+    for (int i = 0; i < N_COMPONENTS; i += 4) {
+        CHECK(pixels[i + 3] == original[i + 3]);
+        const bool black = first[i + 3] != 0;
+        for (int j = 0; j < 3; j++)
+            CHECK(pixels[i + j] == (black ? 0 : original[i + j]));
+        n_black += black && original[i];
+        n_same += !black && original[i];
+    }
+    CHECK(n_black > 1000 && n_same > 1000);
+    free(pixels);
+    free(original);
+    free(first);
+
+    // Text, borders and shadows don't change
+    static const char *const styled[] = {
+        "Text", "{\\bord4\\3c&H20FF80&\\shad6\\4c&HFF4000&\\4a&H00&}A" FACE "B",
+        ("{\\bord3\\blur3\\3c&HFFFFFF&}" BUBBLE),
+    };
+    for (size_t i = 0; i < sizeof(styled) / sizeof(styled[0]); i++) {
+        static const char *const factors[] = { "000000", "FFFFFF", "336699" };
+        float *res[4];
+        for (int j = 0; j < 4; j++) {
+            char text[160];
+            snprintf(text, sizeof(text), j < 3 ? "{\\mul&H%s&}%s" : "%s%s", j < 3 ? factors[j] : "", styled[i]);
+            res[j] = render_event(lib, renderer, true, text, NULL, NULL);
+        }
+        double error = 0, inherent = 0, other = 0;
+        for (int j = 0; j < N_COMPONENTS; j++) {
+            const double rgb[4] = { TINT_RGB, 1 };
+            double own = res[1][j] - res[0][j];     // color of glyphs
+            error = fmax(error, fabs(res[0][j] + own * rgb[j % 4] - res[2][j]));
+            inherent = fmax(inherent, own);
+            if (j % 4 != 3)
+                other = fmax(other, res[0][j]);
+            CHECK(res[1][j] == res[3][j]);
+        }
+        CHECK(other > 0.5 && (i ? inherent > 0.3 : !inherent));
+        if (error > 0.05 / 255) {
+            printf("tint of '%s': error of %.3f/255\n", styled[i], 255 * error);
+            failures++;
+        }
+        for (int j = 0; j < 4; j++)
+            free(res[j]);
+    }
+
+    // The function for converting colors isn't linear, so the order matters
+    pixels = render_event(lib, renderer, true, "{" TINT "}" FACE BUBBLE, convert_pq, NULL);
+    original = render_event(lib, renderer, true, FACE BUBBLE, NULL, NULL);
+    double error = 0, wrong_order = 0;
+    for (int i = 0; i < N_COMPONENTS; i += 4) {
+        const double alpha = original[i + 3], factor[3] = { TINT_RGB };
+        if (!alpha)
+            continue;
+        float before[3], after[3];
+        for (int j = 0; j < 3; j++) {
+            after[j] = original[i + j] / alpha;
+            before[j] = after[j] * factor[j];
+        }
+        convert_pq(before, ASS_COLOR_FONT, ASS_ROLE_DIALOGUE, NULL);
+        convert_pq(after, ASS_COLOR_FONT, ASS_ROLE_DIALOGUE, NULL);
+        for (int j = 0; j < 3; j++) {
+            error = fmax(error, fabs(pixels[i + j] - alpha * before[j]));
+            wrong_order = fmax(wrong_order, fabs(alpha * (after[j] * factor[j] - before[j])));
+        }
+    }
+    CHECK(wrong_order > 20 / 255.);
+    if (error > 0.25 / 255) {
+        printf("tint converted to PQ: error of %.3f/255\n", 255 * error);
+        failures++;
+    }
+    free(pixels);
+    free(original);
+
+    // Without color glyphs, it's an unknown tag like in all other renderers
+    ASS_Track *tinted = create_track(lib, ROLE_EVENT("00", "01", "{\\an7\\mul50}A{" TINT "}V{\\t(\\mul&H000000&)}A"));
+    ASS_Track *plain = create_track(lib, ROLE_EVENT("00", "01", "{\\an7}AVA"));
+    ASS_Renderer *other = check_alloc(ass_renderer_init(lib));
+    ass_set_storage_size(other, WIDTH, HEIGHT);
+    ass_set_frame_size(other, WIDTH, HEIGHT);
+    ass_set_fonts(other, font_path, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    n_invalid_tags = 0;
+    CHECK(equal_images(ass_render_frame(renderer, tinted, 500, NULL), ass_render_frame(other, plain, 500, NULL)));
+    CHECK(!n_invalid_tags);
+    ass_renderer_done(other);
+    ass_free_track(plain);
+    ass_free_track(tinted);
+
+    // Changes only matter for glyphs with colors
+    static const struct {
+        const char *text;
+        int change;
+    } changes[] = {
+        { "{\\fnTest CBDT\\t(\\mul&H000000&)}" FACE, 2 },
+        { "{\\fnTest CBDT" TINT "}" FACE, 0 },
+        { "{\\t(\\mul&H000000&)}Text", 0 },
+    };
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+    for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++) {
+        char event[160];
+        snprintf(event, sizeof(event), ROLE_EVENT("00", "01", "%s"), changes[i].text);
+        ASS_Track *track = create_track(lib, event);
+        CHECK(!ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1));
+        const ASS_Frame *a = check_alloc((void *) ass_compositor_render(comp, track, 200, NULL));
+        int change = -1;
+        const ASS_Frame *b = check_alloc((void *) ass_compositor_render(comp, track, 700, &change));
+        CHECK(a->regions && b->regions && change == changes[i].change);
+        CHECK((a->regions->id == b->regions->id) == !changes[i].change);
+        ass_frame_unref(a);
+        ass_frame_unref(b);
+        ass_free_track(track);
+    }
+    ass_compositor_free(comp);
+}
+
+/**
  * \brief Test that output with 8 bits is the one with 16 bits, only rounded.
  */
 static void test_rounding(ASS_Library *lib, ASS_Renderer *renderer)
@@ -1018,6 +1245,43 @@ static void test_rounding(ASS_Library *lib, ASS_Renderer *renderer)
         }
         for (int j = 0; j < 3; j++)
             free(res[j]);
+    }
+}
+
+/**
+ * \brief Test that \mul doesn't affect parts of glyphs using the color of the text.
+ */
+static void test_tint_text_color(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    // Black and white text, without and with \mul
+    static const char *const tags[] = {
+        "\\1c&H000000&", "\\1c&HFFFFFF&", "\\1c&H000000&\\mul&H000000&", "\\1c&HFFFFFF&\\mul&H000000&",
+    };
+    float *res[4];
+    for (int i = 0; i < 4; i++) {
+        char text[128];
+        snprintf(text, sizeof(text), "{\\fnTest COLR%s}" FACE, tags[i]);
+        res[i] = render_event(lib, renderer, true, text, NULL, NULL);
+    }
+    double error = 0, max_font = 0, max_text = 0;
+    for (int i = 0; i < N_COMPONENTS; i++) {
+        if (i % 4 == 3) {
+            CHECK(res[0][i] == res[2][i] && res[1][i] == res[3][i]);
+            continue;
+        }
+        const double text = res[1][i] - res[0][i];
+        max_font = fmax(max_font, res[0][i]);
+        max_text = fmax(max_text, text);
+        error = fmax(error, fmax(res[2][i], fabs(res[3][i] - text)));
+    }
+    for (int i = 0; i < 4; i++)
+        free(res[i]);
+    if (!max_font)
+        return;     // already mentioned by test_text_color
+    CHECK(max_font > 0.3 && max_text > 0.3);
+    if (error > 0.02 / 255) {
+        printf("tint changes the color of the text: error of %.3f/255\n", 255 * error);
+        failures++;
     }
 }
 
@@ -1301,12 +1565,14 @@ int main(int argc, char *argv[])
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
         test_color_glyphs(lib, renderer);
         test_rounding(lib, renderer);
+        test_tint(lib, renderer);
         test_role_colors(lib, renderer);
     }
 
     if (has_colr_font) {
         test_text_color(lib, renderer);
         test_text_blending(lib, renderer);
+        test_tint_text_color(lib, renderer);
     }
 
     // Frames can outlive everything else
