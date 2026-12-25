@@ -76,7 +76,9 @@ void ass_free_track(ASS_Track *track)
         free(track->parser_priv->read_order_bitmap);
         free(track->parser_priv->fontname);
         free(track->parser_priv->fontdata);
+        free(track->parser_priv->style_colors);
         free(track->parser_priv);
+        track->parser_priv = NULL;
     }
     free(track->style_format);
     free(track->event_format);
@@ -93,6 +95,69 @@ void ass_free_track(ASS_Track *track)
     free(track->events);
     free(track->name);
     free(track);
+}
+
+static void clear_style_colors(ASS_Track *track, int sid)
+{
+    ASS_ParserPriv *priv = track->parser_priv;
+    if (priv && sid < priv->n_style_colors)
+        memset(priv->style_colors + sid, 0, sizeof(*priv->style_colors));
+}
+
+/**
+ * \brief Set a color of a style with 16 bits per component.
+ * Has to be called after the regular color of the style was set.
+ * \param index see StyleColors16
+ */
+static void set_style_color16(ASS_Track *track, int sid, int index,
+                              const uint16_t rgb[3])
+{
+    ASS_ParserPriv *priv = track->parser_priv;
+    if (sid >= priv->n_style_colors) {
+        int old_size = priv->n_style_colors;
+        int new_size = FFMAX(track->max_styles, sid + 1);
+        if (!ASS_REALLOC_ARRAY(priv->style_colors, new_size))
+            return;
+        memset(priv->style_colors + old_size, 0,
+               (new_size - old_size) * sizeof(*priv->style_colors));
+        priv->n_style_colors = new_size;
+    }
+
+    const ASS_Style *style = track->styles + sid;
+    const uint32_t colors[4] = {
+        style->PrimaryColour, style->SecondaryColour,
+        style->OutlineColour, style->BackColour,
+    };
+    StyleColors16 *dst = priv->style_colors + sid;
+    dst->set[index] = true;
+    memcpy(dst->rgb[index], rgb, sizeof(dst->rgb[index]));
+    dst->color[index] = colors[index];
+}
+
+/**
+ * \brief Parse the value of a field of a style like PrimaryColour16.
+ * \return index of the color, or -1 if it's a different field or invalid
+ */
+static int parse_style_color16(ASS_Track *track, const char *name,
+                               char *value, uint16_t rgb[3])
+{
+    static const char *const names[4] = {
+        "PrimaryColour16", "SecondaryColour16", "OutlineColour16", "BackColour16",
+    };
+    for (int i = 0; i < 4; i++) {
+        if (ass_strcasecmp(name, names[i]))
+            continue;
+        skip_spaces(&value);
+        char *end = value + strlen(value);
+        rskip_spaces(&end, value);
+        if (end == value)
+            break;  // not set, e.g. if only a later column is used
+        if (ass_parse_color16(value, end, rgb))
+            return i;
+        ass_msg(track->library, MSGL_WARN, "Ignoring invalid %s: '%s'", names[i], value);
+        break;
+    }
+    return -1;
 }
 
 /// \brief Allocate a new style struct
@@ -115,6 +180,7 @@ int ass_alloc_style(ASS_Track *track)
 
     sid = track->n_styles++;
     memset(track->styles + sid, 0, sizeof(ASS_Style));
+    clear_style_colors(track, sid);
     return sid;
 }
 
@@ -157,6 +223,7 @@ void ass_free_style(ASS_Track *track, int sid)
 
     free(style->Name);
     free(style->FontName);
+    clear_style_colors(track, sid);
 }
 
 static int resize_read_order_bitmap(ASS_Track *track, int max_id)
@@ -675,12 +742,26 @@ void ass_process_force_style(ASS_Track *track)
             if (style == NULL
                 || ass_strcasecmp(track->styles[sid].Name, style) == 0) {
                 target = track->styles + sid;
+                uint16_t rgb[3];
+                int color16 = parse_style_color16(track, tname, token, rgb);
+                if (color16 >= 0)
+                    set_style_color16(track, sid, color16, rgb);
+                StyleColors16 *colors16 = sid < track->parser_priv->n_style_colors ?
+                    track->parser_priv->style_colors + sid : NULL;
                 PARSE_START
                     STRVAL(FontName)
                     COLORVAL(PrimaryColour)
+                        if (colors16)
+                            colors16->set[0] = false;
                     COLORVAL(SecondaryColour)
+                        if (colors16)
+                            colors16->set[1] = false;
                     COLORVAL(OutlineColour)
+                        if (colors16)
+                            colors16->set[2] = false;
                     COLORVAL(BackColour)
+                        if (colors16)
+                            colors16->set[3] = false;
                     } else if (ass_strcasecmp(tname, "AlphaLevel") == 0) {
                         int32_t alpha = parse_int_header(token);
                         set_style_alpha(target, alpha, alpha);
@@ -760,10 +841,19 @@ static int process_style(ASS_Track *track, char *str)
     style->ScaleY = 100.;
 
     int32_t ssa_alpha = 0;
+    uint16_t rgb16[4][3];
+    bool has_rgb16[4] = {0};
 
     while (1) {
         NEXTNAME(q, tname);
         NEXTVAL(p, token);
+
+        uint16_t rgb[3];
+        int color16 = parse_style_color16(track, tname, token, rgb);
+        if (color16 >= 0) {
+            memcpy(rgb16[color16], rgb, sizeof(rgb));
+            has_rgb16[color16] = true;
+        }
 
         PARSE_START
             STARREDSTRVAL(Name)
@@ -832,6 +922,9 @@ static int process_style(ASS_Track *track, char *str)
         goto fail;
     if (strcmp(target->Name, "Default") == 0)
         track->default_style = sid;
+    for (int i = 0; i < 4; i++)
+        if (has_rgb16[i])
+            set_style_color16(track, sid, i, rgb16[i]);
     return 0;
 
 fail:

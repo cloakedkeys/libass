@@ -218,10 +218,12 @@ void ass_renderer_done(ASS_Renderer *render_priv)
 /**
  * \brief Create a new ASS_Image
  * Parameters are the same as ASS_Image fields.
+ * \param rgb components of the color with 16 bits
  */
 static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
                                  int bitmap_h, int stride, int dst_x,
                                  int dst_y, uint32_t color,
+                                 const uint16_t rgb[3],
                                  CompositeHashValue *source)
 {
     ASS_ImagePriv *img = malloc(sizeof(ASS_ImagePriv));
@@ -236,6 +238,7 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
     img->result.stride = stride;
     img->result.bitmap = bitmap;
     img->result.color = color;
+    memcpy(img->rgb, rgb, sizeof(img->rgb));
     img->result.dst_x = dst_x;
     img->result.dst_y = dst_y;
 
@@ -331,7 +334,8 @@ static double y2scr_sub(RenderContext *state, double y)
  */
 static ASS_Image **render_glyph_i(RenderContext *state,
                                   Bitmap *bm, int dst_x, int dst_y,
-                                  uint32_t color, uint32_t color2, int brk,
+                                  uint32_t color, const uint16_t rgb[3],
+                                  uint32_t color2, const uint16_t rgb2[3], int brk,
                                   ASS_Image **tail, unsigned type,
                                   CompositeHashValue *source)
 {
@@ -401,7 +405,8 @@ static ASS_Image **render_glyph_i(RenderContext *state,
             if (lbrk > r[j].x1) lbrk = r[j].x1;
             img = my_draw_bitmap(bm->buffer + r[j].y0 * bm->stride + r[j].x0,
                                  lbrk - r[j].x0, r[j].y1 - r[j].y0, bm->stride,
-                                 dst_x + r[j].x0, dst_y + r[j].y0, color, source);
+                                 dst_x + r[j].x0, dst_y + r[j].y0,
+                                 color, rgb, source);
             if (!img) break;
             img->type = type;
             *tail = img;
@@ -411,7 +416,8 @@ static ASS_Image **render_glyph_i(RenderContext *state,
             if (lbrk < r[j].x0) lbrk = r[j].x0;
             img = my_draw_bitmap(bm->buffer + r[j].y0 * bm->stride + lbrk,
                                  r[j].x1 - lbrk, r[j].y1 - r[j].y0, bm->stride,
-                                 dst_x + lbrk, dst_y + r[j].y0, color2, source);
+                                 dst_x + lbrk, dst_y + r[j].y0,
+                                 color2, rgb2, source);
             if (!img) break;
             img->type = type;
             *tail = img;
@@ -428,7 +434,9 @@ static ASS_Image **render_glyph_i(RenderContext *state,
  * \param dst_x bitmap x coordinate in video frame
  * \param dst_y bitmap y coordinate in video frame
  * \param color first color, RGBA
+ * \param rgb components of the first color with 16 bits
  * \param color2 second color, RGBA
+ * \param rgb2 components of the second color with 16 bits
  * \param brk x coordinate relative to glyph origin, color is used to the left of brk, color2 - to the right
  * \param tail pointer to the last image's next field, head of the generated list should be stored here
  * \return pointer to the new list tail
@@ -436,12 +444,13 @@ static ASS_Image **render_glyph_i(RenderContext *state,
  */
 static ASS_Image **
 render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
-             uint32_t color, uint32_t color2, int brk, ASS_Image **tail,
-             unsigned type, CompositeHashValue *source)
+             uint32_t color, const uint16_t rgb[3],
+             uint32_t color2, const uint16_t rgb2[3], int brk,
+             ASS_Image **tail, unsigned type, CompositeHashValue *source)
 {
     // Inverse clipping in use?
     if (state->clip_mode)
-        return render_glyph_i(state, bm, dst_x, dst_y, color, color2,
+        return render_glyph_i(state, bm, dst_x, dst_y, color, rgb, color2, rgb2,
                               brk, tail, type, source);
 
     // brk is absolute
@@ -488,7 +497,7 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
             brk = b_x1;
         img = my_draw_bitmap(bm->buffer + bm->stride * b_y0 + b_x0,
                              brk - b_x0, b_y1 - b_y0, bm->stride,
-                             dst_x + b_x0, dst_y + b_y0, color, source);
+                             dst_x + b_x0, dst_y + b_y0, color, rgb, source);
         if (!img) return tail;
         img->type = type;
         *tail = img;
@@ -499,7 +508,7 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
             brk = b_x0;
         img = my_draw_bitmap(bm->buffer + bm->stride * b_y0 + brk,
                              b_x1 - brk, b_y1 - b_y0, bm->stride,
-                             dst_x + brk, dst_y + b_y0, color2, source);
+                             dst_x + brk, dst_y + b_y0, color2, rgb2, source);
         if (!img) return tail;
         img->type = type;
         *tail = img;
@@ -916,7 +925,8 @@ static ASS_Image *render_text(RenderContext *state)
             continue;
 
         tail =
-            render_glyph(state, info->bm_s, info->x, info->y, info->c[3], 0,
+            render_glyph(state, info->bm_s, info->x, info->y,
+                         info->c[3], info->c16[3], 0, info->c16[3],
                          1000000, tail, IMAGE_TYPE_SHADOW, info->image);
     }
 
@@ -930,8 +940,9 @@ static ASS_Image *render_text(RenderContext *state)
             // do nothing
         } else {
             tail =
-                render_glyph(state, info->bm_o, info->x, info->y, info->c[2],
-                             0, 1000000, tail, IMAGE_TYPE_OUTLINE, info->image);
+                render_glyph(state, info->bm_o, info->x, info->y,
+                             info->c[2], info->c16[2], 0, info->c16[2],
+                             1000000, tail, IMAGE_TYPE_OUTLINE, info->image);
         }
     }
 
@@ -945,22 +956,24 @@ static ASS_Image *render_text(RenderContext *state)
             if (info->effect_timing > 0)
                 tail =
                     render_glyph(state, info->bm, info->x, info->y,
-                                 info->c[0], 0, 1000000, tail,
-                                 IMAGE_TYPE_CHARACTER, info->image);
+                                 info->c[0], info->c16[0], 0, info->c16[0],
+                                 1000000, tail, IMAGE_TYPE_CHARACTER, info->image);
             else
                 tail =
                     render_glyph(state, info->bm, info->x, info->y,
-                                 info->c[1], 0, 1000000, tail,
-                                 IMAGE_TYPE_CHARACTER, info->image);
+                                 info->c[1], info->c16[1], 0, info->c16[1],
+                                 1000000, tail, IMAGE_TYPE_CHARACTER, info->image);
         } else if (info->effect_type == EF_KARAOKE_KF) {
             tail =
-                render_glyph(state, info->bm, info->x, info->y, info->c[0],
-                             info->c[1], info->effect_timing, tail,
+                render_glyph(state, info->bm, info->x, info->y,
+                             info->c[0], info->c16[0], info->c[1], info->c16[1],
+                             info->effect_timing, tail,
                              IMAGE_TYPE_CHARACTER, info->image);
         } else
             tail =
-                render_glyph(state, info->bm, info->x, info->y, info->c[0],
-                             0, 1000000, tail, IMAGE_TYPE_CHARACTER, info->image);
+                render_glyph(state, info->bm, info->x, info->y,
+                             info->c[0], info->c16[0], 0, info->c16[0],
+                             1000000, tail, IMAGE_TYPE_CHARACTER, info->image);
     }
 
     *tail = 0;
@@ -987,6 +1000,34 @@ static void compute_string_bbox(TextInfo *text, ASS_DRect *bbox)
         }
     } else
         bbox->x_min = bbox->x_max = bbox->y_min = bbox->y_max = 0;
+}
+
+/**
+ * \brief Get the colors of a style with 16 bits per component.
+ * If they are set, the regular ones are replaced by the closest color.
+ * \param style copy of the style which will be used
+ * \param original style of the track it was copied from, or NULL
+ */
+static void get_style_colors16(const ASS_Track *track, ASS_Style *style,
+                               const ASS_Style *original, uint16_t rgb[4][3])
+{
+    uint32_t *const colors[4] = {
+        &style->PrimaryColour, &style->SecondaryColour,
+        &style->OutlineColour, &style->BackColour,
+    };
+    const ASS_ParserPriv *priv = track->parser_priv;
+    const StyleColors16 *deep = NULL;
+    if (original && original - track->styles < priv->n_style_colors)
+        deep = priv->style_colors + (original - track->styles);
+    for (int i = 0; i < 4; i++) {
+        // The application can change styles without us noticing
+        if (deep && deep->set[i] && !((deep->color[i] ^ *colors[i]) >> 8)) {
+            memcpy(rgb[i], deep->rgb[i], sizeof(rgb[i]));
+            *colors[i] = rgb16_to_color(rgb[i], *colors[i]);
+        } else {
+            color_to_rgb16(*colors[i], rgb[i]);
+        }
+    }
 }
 
 static ASS_Style *handle_selective_style_overrides(RenderContext *state,
@@ -1085,6 +1126,10 @@ static ASS_Style *handle_selective_style_overrides(RenderContext *state,
     if (!new->FontName)
         new->FontName = rstyle->FontName;
 
+    bool user_colors = requested & (ASS_OVERRIDE_FULL_STYLE | ASS_OVERRIDE_BIT_COLORS);
+    get_style_colors16(render_priv->track, new, user_colors ? NULL : rstyle,
+                       state->style_c16);
+
     state->style = new;
     state->overrides = requested;
 
@@ -1168,6 +1213,8 @@ void ass_reset_render_context(RenderContext *state, ASS_Style *style)
     state->c[1] = style->SecondaryColour;
     state->c[2] = style->OutlineColour;
     state->c[3] = style->BackColour;
+    memcpy(state->c16, state->style_c16, sizeof(state->c16));
+    memset(state->replaceable, 0, sizeof(state->replaceable));
     state->flags =
         (style->Underline ? DECO_UNDERLINE : 0) |
         (style->StrikeOut ? DECO_STRIKETHROUGH : 0);
@@ -2164,6 +2211,7 @@ static void split_style_runs(RenderContext *state)
             last->c[1] != info->c[1] ||
             last->c[2] != info->c[2] ||
             last->c[3] != info->c[3] ||
+            memcmp(last->c16, info->c16, sizeof(info->c16)) ||
             last->be != info->be ||
             last->blur != info->blur ||
             last->shadow_x != info->shadow_x ||
@@ -2262,6 +2310,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
         info->font = state->font;
         for (int i = 0; i < 4; i++)
             info->c[i] = state->c[i];
+        memcpy(info->c16, state->c16, sizeof(info->c16));
 
         info->effect_type = state->effect_type;
         info->effect_timing = state->effect_timing;
@@ -2665,6 +2714,7 @@ static void render_and_combine_glyphs(RenderContext *state,
                 current_info = &combined_info[nb_bitmaps];
 
                 memcpy(&current_info->c, &info->c, sizeof(info->c));
+                memcpy(current_info->c16, info->c16, sizeof(info->c16));
                 for (int i = 0; i < 4; i++)
                     ass_apply_fade(&current_info->c[i], info->fade);
 
@@ -2964,7 +3014,7 @@ static void add_background(RenderContext *state, EventImages *event_images)
     uint32_t clr = state->c[3];
     ass_apply_fade(&clr, state->fade);
     ASS_Image *img = my_draw_bitmap(nbuffer, w, h, w, left, top,
-                                    clr, NULL);
+                                    clr, state->c16[3], NULL);
     if (img) {
         img->type = IMAGE_TYPE_SHADOW;
         img->next = event_images->imgs;
