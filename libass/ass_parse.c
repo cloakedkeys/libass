@@ -1231,7 +1231,7 @@ unsigned ass_get_next_char(RenderContext *state, char **str)
 
 // Return 1 if the event contains tags that will apply overrides the selective
 // style override code should not touch. Return 0 otherwise.
-int ass_event_has_hard_overrides(char *str)
+static int event_has_hard_overrides(char *str)
 {
     // look for \pos and \move tags inside {...}
     // mirrors ass_get_next_char, but is faster and doesn't change any global state
@@ -1256,6 +1256,35 @@ int ass_event_has_hard_overrides(char *str)
         }
     }
     return 0;
+}
+
+// Whether ass_apply_transition_effects() accepts the Effect field of an event.
+static bool has_transition_effect(const char *effect)
+{
+    if (!effect)
+        return false;
+    if (!strncmp(effect, "Banner;", 7))
+        return true;
+    if (strncmp(effect, "Scroll up;", 10) && strncmp(effect, "Scroll down;", 12))
+        return false;
+    // The first 3 parameters are required
+    for (int i = 0; i < 3; i++) {
+        effect = strchr(effect, ';');
+        if (!effect)
+            return false;
+        effect++;
+    }
+    return true;
+}
+
+/**
+ * \brief Check whether an event has a layout made for it by tags or effects,
+ * which most settings of the user shouldn't touch.
+ */
+bool ass_event_is_explicit(const ASS_Event *event)
+{
+    return has_transition_effect(event->Effect) ||
+           (event->Text && event_has_hard_overrides(event->Text));
 }
 
 /**
@@ -1314,4 +1343,50 @@ EventMarkers ass_parse_markers(const char *text)
             markers.role = role;
         }
     }
+}
+
+static const StyleExtra *get_style_extra(const ASS_Track *track, const ASS_Event *event)
+{
+    const ASS_ParserPriv *priv = track->parser_priv;
+    int sid = event->Style;
+    return sid >= 0 && sid < priv->n_style_extras ? priv->style_extras + sid : NULL;
+}
+
+/**
+ * \brief Find out what an event is used for.
+ * \param explicit result of ass_event_is_explicit(). The role deliberately doesn't
+ * change it, as it affects the layout.
+ */
+ASS_RegionRole ass_event_role(const ASS_Track *track, const ASS_Event *event, bool explicit)
+{
+    EventMarkers markers = ass_parse_markers(event->Text);
+    if (markers.has_role)
+        return markers.role;
+    const StyleExtra *extra = get_style_extra(track, event);
+    if (extra && extra->has_role)
+        return extra->role;
+    return explicit ? ASS_ROLE_TYPESETTING : ASS_ROLE_DIALOGUE;
+}
+
+/**
+ * \brief Check whether the application has hidden the group of an event.
+ */
+bool ass_event_is_hidden(ASS_Track *track, const ASS_Event *event)
+{
+    const ASS_ParserPriv *priv = track->parser_priv;
+    if (!priv->n_hidden_groups)
+        return false;
+
+    ASS_StringView group = ass_parse_markers(event->Text).group;
+    if (!group.len) {
+        const StyleExtra *extra = get_style_extra(track, event);
+        // The first groups are the default ones for each role
+        group.str = extra && extra->group ? extra->group :
+            ass_track_get_group(track, ass_event_role(track, event, ass_event_is_explicit(event)));
+        group.len = strlen(group.str);
+    }
+    for (size_t i = 0; i < priv->n_hidden_groups; i++)
+        if (ass_is_group(group, priv->hidden_groups[i]))
+            return true;
+    return false;
 }
