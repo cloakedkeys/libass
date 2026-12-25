@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705002
+#define LIBASS_VERSION 0x01705003
 
 #ifdef __cplusplus
 extern "C" {
@@ -894,6 +894,18 @@ const char *ass_track_get_group(ASS_Track *track, int index);
 int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
 
 /**
+ * \brief Check whether an event is hidden because of its group.
+ * This is for applications which use the text or timing of events themselves.
+ * Rendering and ass_step_sub() already skip hidden events. No renderer is needed.
+ * \param track track
+ * \param eid index of the event in track->events
+ * \return 1 if its group is hidden, otherwise 0. This is also returned if there
+ * is no event with this index. An event without text is treated like one with an
+ * empty text.
+ */
+int ass_track_is_event_hidden(ASS_Track *track, int eid);
+
+/**
  * \brief Deallocate track and all its child objects (styles and events).
  * \param track track to deallocate or NULL
  */
@@ -1068,7 +1080,8 @@ void ass_clear_fonts(ASS_Library *library);
 
 /**
  * \brief Calculates timeshift from now to the start of some other subtitle
- * event, depending on movement parameter.
+ * event, depending on movement parameter. Hidden events are skipped, see
+ * ass_track_set_group_hidden().
  * \param track subtitle track
  * \param now current time in milliseconds
  * \param movement how many events to skip from the one currently displayed

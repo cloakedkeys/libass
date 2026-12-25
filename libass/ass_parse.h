@@ -34,7 +34,7 @@ void ass_process_karaoke_effects(RenderContext *state);
 unsigned ass_get_next_char(RenderContext *state, char **str);
 char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
                      bool nested);
-int ass_event_has_hard_overrides(char *str);
+bool ass_event_is_explicit(const ASS_Event *event);
 
 // See ass_parse_markers
 typedef struct {
@@ -46,6 +46,8 @@ typedef struct {
 EventMarkers ass_parse_markers(const char *text);
 bool ass_parse_group_name(const char *str, const char *end, ASS_StringView *name);
 bool ass_is_group(ASS_StringView group, const char *name);
+ASS_RegionRole ass_event_role(const ASS_Track *track, const ASS_Event *event, bool explicit);
+bool ass_event_is_hidden(ASS_Track *track, const ASS_Event *event);
 void ass_apply_fade(uint32_t *clr, int fade);
 
 

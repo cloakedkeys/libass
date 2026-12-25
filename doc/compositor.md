@@ -203,6 +203,9 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}{group:Logos}Some Studio
 With Matroska, groups of styles are known from the beginning, but those only used by events
 aren't. Groups can also be hidden before they are known.
 
+`ass_step_sub()` skips hidden events as well. An application which uses the text or timing
+of events itself, e.g. to print it, can check each of them with `ass_track_is_event_hidden()`.
+
 
 HDR
 ---

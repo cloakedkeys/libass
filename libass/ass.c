@@ -734,6 +734,12 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden)
     return 0;
 }
 
+int ass_track_is_event_hidden(ASS_Track *track, int eid)
+{
+    return eid >= 0 && eid < track->n_events &&
+           ass_event_is_hidden(track, track->events + eid);
+}
+
 /**
  * \brief Parse the tail of Dialogue line
  * \param track track
@@ -2248,6 +2254,8 @@ long long ass_step_sub(ASS_Track *track, long long now, int movement)
         ASS_Event *closest = NULL;
         long long closest_time = now;
         for (i = 0; i < track->n_events; i++) {
+            if (ass_track_is_event_hidden(track, i))
+                continue;
             if (direction < 0) {
                 long long end =
                     track->events[i].Start + track->events[i].Duration;

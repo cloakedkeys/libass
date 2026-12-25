@@ -605,28 +605,38 @@ static bool is_drawn(ASS_Renderer *renderer, ASS_Track *track)
 }
 
 /**
+ * \brief Check whether the only event of a track is visible.
+ */
+static bool is_visible(ASS_Renderer *renderer, ASS_Track *track)
+{
+    bool drawn = is_drawn(renderer, track);
+    CHECK(ass_track_is_event_hidden(track, 0) == !drawn);
+    return drawn;
+}
+
+/**
  * \brief Check that only hiding the expected group has an effect on a track.
  */
 static bool check_group(ASS_Renderer *renderer, ASS_Track *track, const char *expected)
 {
     static const char *const others[] = { "Dialogue", "Signs", "Songs", "Logos", "Other" };
-    bool ok = is_drawn(renderer, track);
+    bool ok = is_visible(renderer, track);
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
         if (!strcmp(others[i], expected))
             continue;
         ok &= !ass_track_set_group_hidden(track, others[i], 1);
-        ok &= is_drawn(renderer, track);
+        ok &= is_visible(renderer, track);
     }
     ok &= !ass_track_set_group_hidden(track, expected, 1);
-    ok &= !is_drawn(renderer, track);
+    ok &= !is_visible(renderer, track);
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
         if (!strcmp(others[i], expected))
             continue;
         ok &= !ass_track_set_group_hidden(track, others[i], 0);
-        ok &= !is_drawn(renderer, track);
+        ok &= !is_visible(renderer, track);
     }
     ok &= !ass_track_set_group_hidden(track, expected, 0);
-    ok &= is_drawn(renderer, track);
+    ok &= is_visible(renderer, track);
     return ok;
 }
 
@@ -877,9 +887,10 @@ static void test_hidden_events(ASS_Renderer *renderer, ASS_Renderer *other)
         { "Default", "{\\move(0,0,300,200)}", 1 },
     };
     uint32_t state = 1;
-    int n_moved = 0;
+    int n_moved = 0, n_steps = 0;
     for (int run = 0; run < 48; run++) {
         const int hidden = run % 16;    // one bit for each group
+        bool is_hidden[9];
         char all[2048] = "", visible[2048] = "";
         for (int i = 0; i < 9; i++) {
             const int e = next_random(&state) % (sizeof(events) / sizeof(events[0]));
@@ -888,7 +899,8 @@ static void test_hidden_events(ASS_Renderer *renderer, ASS_Renderer *other)
             snprintf(line, sizeof(line), "Dialogue: %d,0:00:%02d.00,0:00:%02d.00,%s,,0,0,0,,%s\n",
                      (int) (next_random(&state) % 4 / 3), start, end, events[e].style, events[e].text);
             strncat(all, line, sizeof(all) - strlen(all) - 1);
-            if (!(hidden >> events[e].group & 1))
+            is_hidden[i] = hidden >> events[e].group & 1;
+            if (!is_hidden[i])
                 strncat(visible, line, sizeof(visible) - strlen(visible) - 1);
         }
         const char *const header = INFO "Style Group: Songs=Song\n"
@@ -927,11 +939,181 @@ static void test_hidden_events(ASS_Renderer *renderer, ASS_Renderer *other)
             for (; !step && a; a = a->next)
                 n_moved += a->dst_y < 200;
         }
+
+        // The same for everything which isn't drawn
+        for (int i = 0; i < 9; i++)
+            CHECK(ass_track_is_event_hidden(track, i) == is_hidden[i]);
+        for (long long now = -500; now < 14000; now += 500) {
+            for (int movement = -4; movement <= 4; movement++) {
+                long long shift = ass_step_sub(track, now, movement);
+                CHECK(shift == ass_step_sub(expected, now, movement));
+                n_steps += shift != ass_step_sub(complete, now, movement);
+            }
+        }
         ass_free_track(complete);
         ass_free_track(expected);
         ass_free_track(track);
     }
     CHECK(n_moved > 50);
+    CHECK(n_steps > 1000);
+}
+
+/**
+ * \brief Test stepping through events while some or all of them are hidden.
+ */
+static void test_steps(void)
+{
+    ASS_Track *track = read_track(
+        INFO "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") "[Events]\n" EVENT_FORMAT
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n"
+        "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\pos(100,60)}Sign\n"
+        "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{group:Songs}Song\n"
+        "Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,World\n");
+    static const char *const groups[] = { "Dialogue", "Signs", "Songs" };
+    static const struct {
+        int hidden;     // one bit for each group
+        int now, movement, start;
+    } tests[] = {
+        // Forward
+        { 0, 1500, 1, 3000 }, { 0, 1500, 2, 5000 }, { 0, 1500, 3, 7000 },
+        { 2, 1500, 1, 5000 }, { 2, 1500, 2, 7000 }, { 6, 1500, 1, 7000 },
+        { 1, 0, 1, 3000 }, { 1, 0, 2, 5000 }, { 5, 0, 1, 3000 }, { 3, 0, 1, 5000 },
+        // Backward
+        { 0, 7500, -1, 5000 }, { 0, 7500, -2, 3000 }, { 0, 7500, -3, 1000 },
+        { 4, 7500, -1, 3000 }, { 4, 7500, -2, 1000 }, { 6, 7500, -1, 1000 },
+        { 1, 9000, -1, 5000 }, { 1, 9000, -2, 3000 }, { 3, 9000, -1, 5000 },
+        // Start of the current one, or of the last one before if there is none
+        { 0, 3500, 0, 3000 }, { 2, 3500, 0, 1000 }, { 0, 5500, 0, 5000 },
+        { 4, 5500, 0, 3000 }, { 6, 5500, 0, 1000 }, { 1, 7500, 0, 5000 },
+        // Nothing left in this direction
+        { 0, 7500, 1, 7500 }, { 1, 5500, 1, 5500 }, { 0, 1500, -1, 1500 },
+        { 1, 3500, -1, 3500 }, { 1, 1500, 0, 1500 }, { 3, 3500, 0, 3500 },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        for (int g = 0; g < 3; g++)
+            CHECK(!ass_track_set_group_hidden(track, groups[g], tests[i].hidden >> g & 1));
+        long long start = tests[i].now + ass_step_sub(track, tests[i].now, tests[i].movement);
+        if (start != tests[i].start) {
+            printf("wrong step: hidden %d, time %d, movement %d: %lld instead of %d\n",
+                   tests[i].hidden, tests[i].now, tests[i].movement, start, tests[i].start);
+            failures++;
+        }
+    }
+
+    for (int g = 0; g < 3; g++)
+        CHECK(!ass_track_set_group_hidden(track, groups[g], 1));
+    for (int now = -500; now < 9000; now += 500)
+        for (int movement = -5; movement <= 5; movement++)
+            CHECK(!ass_step_sub(track, now, movement));
+    ass_free_track(track);
+}
+
+/**
+ * \brief Test ass_track_is_event_hidden() for anything unusual. The normal cases
+ * are part of all tests for groups.
+ */
+static void test_event_hidden(ASS_Renderer *renderer, ASS_Compositor *comp)
+{
+    // No events, no renderer
+    ASS_Track *track = check_alloc(ass_new_track(lib));
+    CHECK(!ass_track_set_group_hidden(track, "Dialogue", 1));
+    CHECK(!ass_track_is_event_hidden(track, 0));
+    CHECK(!ass_track_is_event_hidden(track, -1));
+    CHECK(!ass_step_sub(track, 0, 1));
+    ass_free_track(track);
+
+    track = read_track(INFO "Style Group: Songs=Sign\n"
+        "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") STYLE("Sign") "[Events]\n" EVENT_FORMAT
+        EVENT("Default", "", "Hello") EVENT("Sign", "", "Song"));
+    const int songs = track->events[1].Style;
+    static const int invalid[] = { -1, INT_MIN, 2, INT_MAX };
+    for (int hidden = 0; hidden < 2; hidden++) {
+        CHECK(!ass_track_set_group_hidden(track, "Dialogue", hidden));
+        CHECK(!ass_track_set_group_hidden(track, "Songs", hidden));
+        CHECK(ass_track_is_event_hidden(track, 0) == hidden);
+        CHECK(ass_track_is_event_hidden(track, 1) == hidden);
+        for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+            CHECK(!ass_track_is_event_hidden(track, invalid[i]));
+    }
+
+    // Events of the application without text, or with a style which doesn't exist
+    static const struct {
+        int style;  // -2 for the one with a group
+        const char *effect, *group;
+    } events[] = {
+        { 0, NULL, "Dialogue" }, { 0, "", "Dialogue" }, { 0, "Banner;10", "Signs" },
+        { -2, NULL, "Songs" }, { -2, "Banner;10", "Songs" },
+        { -1, NULL, "Dialogue" }, { INT_MIN, NULL, "Dialogue" }, { 99, NULL, "Dialogue" },
+        { INT_MAX, "Banner;10", "Signs" },
+    };
+    static const char *const groups[] = { "Dialogue", "Signs", "Songs" };
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+        ass_flush_events(track);
+        int eid = ass_alloc_event(track);
+        CHECK(eid == 0 && !track->events[0].Text);
+        track->events[0].Start = 1000;
+        track->events[0].Duration = 1000;
+        track->events[0].Style = events[i].style == -2 ? songs : events[i].style;
+        if (events[i].effect)
+            track->events[0].Effect =
+                strcpy(check_alloc(ass_malloc(strlen(events[i].effect) + 1)), events[i].effect);
+        for (int text = 0; text < 2; text++) {
+            for (int g = 0; g < 3; g++) {
+                const int hidden = !strcmp(groups[g], events[i].group);
+                for (int j = 0; j < 3; j++)
+                    CHECK(!ass_track_set_group_hidden(track, groups[j], j == g));
+                CHECK(ass_track_is_event_hidden(track, 0) == hidden);
+                CHECK(ass_step_sub(track, 0, 1) == (hidden ? 0 : 1000));
+                // Negative styles aren't supported by the renderer
+                if (track->events[0].Style >= 0 && !text)
+                    CHECK(!ass_render_frame(renderer, track, 1500, NULL));
+            }
+            if (!text)
+                track->events[0].Text = strcpy(check_alloc(ass_malloc(1)), "");
+        }
+    }
+    ass_free_track(track);
+
+    // Only valid effects make it a sign, with the same result as for rendering
+    size_t n_drawn = 0;
+    static const struct {
+        const char *effect;
+        bool sign;
+    } effects[] = {
+        { "", false }, { "Banner", false }, { "Banner;", true }, { "Banner;0", true },
+        { "Banner;10;1;5;7;9", true }, { "banner;10", false }, { " Banner;10", true },
+        { "Scroll up", false }, { "Scroll up;", false }, { "Scroll up;0;300", false },
+        { "Scroll up;0;300;", true }, { "Scroll up;0;300;5", true }, { "Scroll up;;;", true },
+        { "Scroll down;0;300", false }, { "Scroll down;0;300;5;0;1", true },
+        { "Scroll left;0;300;5", false }, { "Karaoke", false }, { "x;1;2;3", false },
+    };
+    for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); i++) {
+        track = read_track(INFO "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default")
+                           "[Events]\n" EVENT_FORMAT
+                           "Dialogue: 0,0:00:00.00,0:01:00.00,Default,,0,0,0,%s,Text\n", effects[i].effect);
+        const int role = effects[i].sign ? T : D;
+        bool drawn = false, wrong = false;
+        // Some scroll fast, others slowly
+        for (int now = 100; now <= 1000; now += 900) {
+            const ASS_Frame *frame =
+                check_alloc((void *) ass_compositor_render(comp, track, now, NULL));
+            drawn |= !!frame->regions;
+            wrong |= frame->regions && (int) frame->regions->role != role;
+            ass_frame_unref(frame);
+        }
+        if (wrong) {
+            printf("wrong role: '%s'\n", effects[i].effect);
+            failures++;
+        }
+        n_drawn += drawn;
+        CHECK(!ass_track_set_group_hidden(track, ass_track_get_group(track, 1 - role), 1));
+        CHECK(!ass_track_is_event_hidden(track, 0));
+        CHECK(!ass_track_set_group_hidden(track, ass_track_get_group(track, role), 1));
+        CHECK(ass_track_is_event_hidden(track, 0));
+        ass_free_track(track);
+    }
+    // One of them scrolls within an empty area
+    CHECK(n_drawn == sizeof(effects) / sizeof(effects[0]) - 1);
 }
 
 /**
@@ -1040,6 +1222,8 @@ int main(int argc, char *argv[])
     test_groups(renderer, comp);
     test_group_api(renderer);
     test_hidden_events(renderer, other);
+    test_steps();
+    test_event_hidden(renderer, comp);
     test_group_changes(renderer, comp);
     ass_renderer_done(other);
 
