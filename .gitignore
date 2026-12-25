@@ -28,6 +28,7 @@ Makefile.in
 /test/load_file
 /test/rasterizer
 /test/roles
+/test/stacked_blur
 /compare/compare
 /profile/profile
 /fuzz/fuzz

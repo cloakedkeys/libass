@@ -166,12 +166,42 @@ static void find_best_method(BlurMethod *blur, double r2)
 }
 
 /**
+ * \brief Change the thresholds stripe_pack() uses for rounding
+ *
+ * These are 8, 40 and 56, 24 of 64 in alternating rows and columns. With the same ones
+ * for all bitmaps, errors would add up if these are blended on top of each other.
+ * Together, consecutive variants use thresholds which are distributed evenly.
+ */
+static void change_dither(int16_t *buf, int stripe_width,
+                          uint32_t width, uint32_t height, int variant)
+{
+    // The lowest bits only matter for the average of all variants
+    int mask = variant & 1 ? 3 : 0;
+    for (int i = 0; i < 4; i++)
+        mask |= (variant >> i & 1) << (5 - i);
+
+    static const int threshold[2][2] = { { 8, 40 }, { 56, 24 } };
+    int add[2][2];
+    for (int i = 0; i < 4; i++)
+        add[i >> 1][i & 1] = (threshold[i >> 1][i & 1] ^ mask) - threshold[i >> 1][i & 1];
+
+    for (uint32_t x = 0; x < width; x += stripe_width) {
+        for (uint32_t y = 0; y < height; y++) {
+            for (int k = 0; k < stripe_width; k++)
+                buf[k] = FFMAX(buf[k] + add[y & 1][k & 1], 0);
+            buf += stripe_width;
+        }
+    }
+}
+
+/**
  * \brief Perform approximate gaussian blur
  * \param r2x in: desired standard deviation along X axis squared
  * \param r2y in: desired standard deviation along Y axis squared
+ * \param dither in: how to round the result, less than N_BLUR_DITHER
  */
 bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm,
-                       double r2x, double r2y, ASS_ScratchBuffer *scratch)
+                       double r2x, double r2y, int dither, ASS_ScratchBuffer *scratch)
 {
     BlurMethod blur_x, blur_y;
     find_best_method(&blur_x, r2x);
@@ -233,6 +263,8 @@ bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm,
     bm->left -= ((blur_x.radius + 4) << blur_x.level) - 4;
     bm->top  -= ((blur_y.radius + 4) << blur_y.level) - 4;
 
+    if (dither)
+        change_dither(buf[index], stripe_width, w, h, dither);
     engine->stripe_pack(bm->buffer, bm->stride, buf[index], w, h);
     return true;
 }

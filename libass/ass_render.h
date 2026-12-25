@@ -388,6 +388,13 @@ struct ass_renderer {
     ASS_Track *track;
     long long time;             // frame's timestamp, ms
 
+    // The last blurred events of the frame, in pixels of the screen
+    struct {
+        ASS_DRect rect;
+        unsigned layer;         // number of overlapping ones before it
+    } blurred[256];
+    size_t n_blurred;
+
     RenderContext state;
     CacheStore cache;
 
