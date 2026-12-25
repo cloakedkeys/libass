@@ -3444,7 +3444,8 @@ static int cmp_event_layer(const void *p1, const void *p2)
         return -1;
     if (e1->ReadOrder > e2->ReadOrder)
         return 1;
-    return 0;
+    // ass_process_data() doesn't set ReadOrder, and qsort() isn't always stable
+    return (e1 > e2) - (e1 < e2);
 }
 
 static ASS_RenderPriv *get_render_priv(ASS_Renderer *render_priv,
