@@ -23,6 +23,8 @@
 
 #include "ass_filesystem.h"
 
+#include "ass_atomic.h"
+
 typedef struct {
     char *name;
     char *data;
@@ -38,6 +40,7 @@ struct ass_library {
     size_t num_fontdata;
     void (*msg_callback)(int, const char *, va_list, void *);
     void *msg_callback_data;
+    ASS_Counter last_renderer_id;
 };
 
 char *ass_load_file(struct ass_library *library, const char *fname, FileNameSource hint, size_t *bufsize);

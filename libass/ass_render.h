@@ -317,7 +317,8 @@ struct ass_renderer {
     ASS_FontSelector *fontselect;
     size_t num_emfonts;
     ASS_Settings settings;
-    int render_id;
+    unsigned renderer_id;       // unique within the library
+    int render_id;              // changes with settings
 
     ASS_Image *images_root;     // rendering result is stored here
     ASS_Image *prev_images_root;
@@ -345,6 +346,7 @@ struct ass_renderer {
 
 typedef struct render_priv {
     int top, height, left, width;
+    unsigned renderer_id;
     int render_id;
 } RenderPriv;
 
