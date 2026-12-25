@@ -156,6 +156,9 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
 Other programs ignore all of this. In particular, Aegisub keeps the header, but can't open
 files with additional columns for styles.
 
+`ass_track_get_event_role()` returns the role of a single event without rendering it. This is
+useful for editors, for example.
+
 The role also decides about selective style overrides: with
 `ass_set_selective_style_override_enabled()`, dialogue gets the style of the user, and
 typesetting doesn't. It never affects the layout: dialogue with an explicit position or clip

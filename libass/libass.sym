@@ -58,5 +58,6 @@ ass_frame_unref
 ass_track_get_group
 ass_track_set_group_hidden
 ass_track_is_event_hidden
+ass_track_get_event_role
 ass_track_color_to_sdr
 ass_set_hdr_to_sdr

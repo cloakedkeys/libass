@@ -122,6 +122,8 @@ static int get_role(ASS_Compositor *comp, ASS_Track *track)
     for (const ASS_Region *r = frame->regions; r; r = r->next)
         CHECK((int) r->role == role);
     ass_frame_unref(frame);
+    for (int i = 0; role >= 0 && i < track->n_events; i++)
+        CHECK((int) ass_track_get_event_role(track, i) == role);
     return role;
 }
 
@@ -1045,11 +1047,12 @@ static void test_event_hidden(ASS_Renderer *renderer, ASS_Compositor *comp)
     static const struct {
         int style;  // -2 for the one with a group
         const char *effect, *group;
+        int role;
     } events[] = {
-        { 0, NULL, "Dialogue" }, { 0, "", "Dialogue" }, { 0, "Banner;10", "Signs" },
-        { -2, NULL, "Songs" }, { -2, "Banner;10", "Songs" },
-        { -1, NULL, "Dialogue" }, { INT_MIN, NULL, "Dialogue" }, { 99, NULL, "Dialogue" },
-        { INT_MAX, "Banner;10", "Signs" },
+        { 0, NULL, "Dialogue", D }, { 0, "", "Dialogue", D }, { 0, "Banner;10", "Signs", T },
+        { -2, NULL, "Songs", D }, { -2, "Banner;10", "Songs", T },
+        { -1, NULL, "Dialogue", D }, { INT_MIN, NULL, "Dialogue", D }, { 99, NULL, "Dialogue", D },
+        { INT_MAX, "Banner;10", "Signs", T },
     };
     static const char *const groups[] = { "Dialogue", "Signs", "Songs" };
     for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
@@ -1068,6 +1071,7 @@ static void test_event_hidden(ASS_Renderer *renderer, ASS_Compositor *comp)
                 for (int j = 0; j < 3; j++)
                     CHECK(!ass_track_set_group_hidden(track, groups[j], j == g));
                 CHECK(ass_track_is_event_hidden(track, 0) == hidden);
+                CHECK((int) ass_track_get_event_role(track, 0) == events[i].role);
                 CHECK(ass_step_sub(track, 0, 1) == (hidden ? 0 : 1000));
                 // Negative styles aren't supported by the renderer
                 if (track->events[0].Style >= 0 && !text)
@@ -1110,6 +1114,7 @@ static void test_event_hidden(ASS_Renderer *renderer, ASS_Compositor *comp)
             printf("wrong role: '%s'\n", effects[i].effect);
             failures++;
         }
+        CHECK((int) ass_track_get_event_role(track, 0) == role);
         n_drawn += drawn;
         CHECK(!ass_track_set_group_hidden(track, ass_track_get_group(track, 1 - role), 1));
         CHECK(!ass_track_is_event_hidden(track, 0));
@@ -1119,6 +1124,49 @@ static void test_event_hidden(ASS_Renderer *renderer, ASS_Compositor *comp)
     }
     // One of them scrolls within an empty area
     CHECK(n_drawn == sizeof(effects) / sizeof(effects[0]) - 1);
+}
+
+/**
+ * \brief Test ass_track_get_event_role() for anything unusual. The normal cases
+ * are part of all tests for roles.
+ */
+static void test_event_role(void)
+{
+    CHECK((int) ass_track_get_event_role(NULL, 0) == D);
+    ASS_Track *track = check_alloc(ass_new_track(lib));
+    CHECK((int) ass_track_get_event_role(track, 0) == D);
+    ass_free_track(track);
+
+    // Different events in the same track. The first and the last one are signs, so
+    // reading the wrong event is noticed.
+    static const int roles[] = { T, D, T, D, T, T };
+    enum { N_ROLES = sizeof(roles) / sizeof(roles[0]) };
+    track = read_track(INFO "Style Role: Typesetting=Sign\n"
+        "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") STYLE("Sign") "[Events]\n" EVENT_FORMAT
+        EVENT("Default", "", POS "Text") EVENT("Default", "", "Text") EVENT("Sign", "", "Text")
+        EVENT("Sign", "", "{group:Songs}{dialogue}" POS "Text")
+        EVENT("Default", "", "{group:Dialogue}{ts}Text") EVENT("Default", "", "{\\p1}m 0 0 l 9 9"));
+    CHECK(track->n_events == N_ROLES);
+    static const int invalid[] = { -1, INT_MIN, N_ROLES, INT_MAX };
+    for (int hidden = 0; hidden < 2; hidden++) {
+        // Hiding a group doesn't change the role
+        CHECK(!ass_track_set_group_hidden(track, "Dialogue", hidden));
+        CHECK(!ass_track_set_group_hidden(track, "Signs", hidden));
+        for (int i = 0; i < N_ROLES; i++)
+            CHECK((int) ass_track_get_event_role(track, i) == roles[i]);
+        for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+            CHECK((int) ass_track_get_event_role(track, invalid[i]) == D);
+    }
+
+    // An event without text still has the role of its style
+    ass_flush_events(track);
+    CHECK(ass_alloc_event(track) == 0 && !track->events[0].Text);
+    for (int i = 0; i < track->n_styles; i++) {
+        track->events[0].Style = i;
+        CHECK((int) ass_track_get_event_role(track, 0) ==
+              (strcmp(track->styles[i].Name, "Sign") ? D : T));
+    }
+    ass_free_track(track);
 }
 
 /**
@@ -1229,6 +1277,7 @@ int main(int argc, char *argv[])
     test_hidden_events(renderer, other);
     test_steps();
     test_event_hidden(renderer, comp);
+    test_event_role();
     test_group_changes(renderer, comp);
     ass_renderer_done(other);
 
