@@ -26,6 +26,9 @@
  *
  * ass_refcount_dec returns true if this was the last reference. In this case,
  * everything done by other threads before dropping theirs is visible.
+ *
+ * ass_counter_next returns a different value each time, but never 0. The counter
+ * has to be 0 at first.
  */
 
 #ifdef __ATOMIC_RELAXED   // GCC, Clang and compatible compilers
@@ -45,6 +48,11 @@ static inline void ass_refcount_inc(ASS_RefCount *count)
 static inline bool ass_refcount_dec(ASS_RefCount *count)
 {
     return __atomic_fetch_sub(count, 1, __ATOMIC_ACQ_REL) == 1;
+}
+
+static inline unsigned ass_counter_next(ASS_RefCount *count)
+{
+    return __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
 }
 
 #elif defined(_MSC_VER)
@@ -68,6 +76,11 @@ static inline bool ass_refcount_dec(ASS_RefCount *count)
     return !_InterlockedDecrement(count);
 }
 
+static inline unsigned ass_counter_next(ASS_RefCount *count)
+{
+    return _InterlockedIncrement(count);
+}
+
 #elif __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
 
 #include <stdatomic.h>
@@ -87,6 +100,11 @@ static inline void ass_refcount_inc(ASS_RefCount *count)
 static inline bool ass_refcount_dec(ASS_RefCount *count)
 {
     return atomic_fetch_sub_explicit(count, 1, memory_order_acq_rel) == 1;
+}
+
+static inline unsigned ass_counter_next(ASS_RefCount *count)
+{
+    return atomic_fetch_add_explicit(count, 1, memory_order_relaxed) + 1;
 }
 
 #elif defined(__TINYC__) && (defined(__i386__) || defined(__x86_64__))
@@ -112,6 +130,11 @@ static inline void ass_refcount_inc(ASS_RefCount *count)
 static inline bool ass_refcount_dec(ASS_RefCount *count)
 {
     return ass_refcount_add(count, -1) == 1;
+}
+
+static inline unsigned ass_counter_next(ASS_RefCount *count)
+{
+    return ass_refcount_add(count, 1) + 1;
 }
 
 #else
