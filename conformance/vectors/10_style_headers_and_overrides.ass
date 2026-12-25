@@ -1,0 +1,35 @@
+[Script Info]
+; Conformance Vector 10: Peak Luminance, [Script Info] Style Role & Style *Colour16 headers,
+; and selective style overrides following role (with alignment/margin preservation on explicit lines)
+; Spec sections: 2.4, 2.7, 3.1, 4.3, 7
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+Color Primaries: BT.2020
+Transfer Function: PQ
+Reference White: 203
+Peak Luminance: 4000
+Style Role: Typesetting = Sign , Sign Small
+Style Role: Dialogue = TopDlg
+Style PrimaryColour16: &H112233445566&=Sign
+Style OutlineColour16: &H334455667788&=Sign
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Font,30,&H00102030,&H00405060,&H00708090,&H00A0B0C0,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+Style: Sign,Font,30,&H00113355,&H00405060,&H00335577,&H00A0B0C0,0,0,0,0,100,100,0,0,1,10,0,7,10,10,10,1
+Style: Sign Small,Font,24,&H00102030,&H00405060,&H00708090,&H00A0B0C0,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+Style: TopDlg,Font,30,&H00102030,&H00405060,&H00708090,&H00A0B0C0,0,0,0,0,100,100,0,0,1,2,0,8,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.5s: Style Role: Typesetting=Sign makes unpositioned line TYPESETTING + uses Style *Colour16
+Dialogue: 0,0:00:00.00,0:00:01.00,Sign,,0,0,0,,{\an7\pos(50,50)\p1}m 0 0 l 100 0 100 50 0 50
+; t=1.5s: Style Role: Typesetting=Sign Small (unpositioned) -> TYPESETTING (exempt from overrides)
+Dialogue: 0,0:00:01.00,0:00:02.00,Sign Small,,0,0,0,,Sign text
+; t=2.5s: Style Role: Dialogue=TopDlg overrides \pos -> DIALOGUE (gets user color, keeps pos)
+Dialogue: 0,0:00:02.00,0:00:03.00,TopDlg,,0,0,0,,{\pos(160,90)}Top dialogue
+; t=3.5s: {dialogue} overrides Style Role: Typesetting=Sign and keeps \clip intact (Sign is \an7 top-left)
+Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{dialogue}{\clip(5,5,120,45)}Clipped
+; t=4.5s: {ts} overrides Style Role: Dialogue=TopDlg -> TYPESETTING
+Dialogue: 0,0:00:04.00,0:00:05.00,TopDlg,,0,0,0,,{ts}Forced sign

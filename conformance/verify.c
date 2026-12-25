@@ -34,6 +34,8 @@
 /* Normative ABI layout assertions (Section 7) */
 typedef char check_track_abi[offsetof(ASS_Track, ColorPrimaries) >
                              offsetof(ASS_Track, LayoutResY) ? 1 : -1];
+typedef char check_peak_abi[offsetof(ASS_Track, PeakLuminance) >
+                            offsetof(ASS_Track, ReferenceWhite) ? 1 : -1];
 typedef char check_region_abi[offsetof(ASS_Region, role) >
                               offsetof(ASS_Region, next) ? 1 : -1];
 
@@ -544,6 +546,390 @@ static void verify_09_player_ref(ASS_Library *lib, ASS_Renderer *renderer,
     ass_free_track(t);
 }
 
+static void verify_10_style_headers_overrides(ASS_Library *lib, ASS_Renderer *renderer,
+                                              ASS_Compositor *comp, const char *dir)
+{
+    const char *v = "10_style_headers_and_overrides";
+    CHECK(v, ass_library_version() >= 0x01705002);
+
+    ASS_Track *t = load_vector(lib, dir, "10_style_headers_and_overrides.ass");
+    if (!t)
+        return;
+
+    CHECK(v, t->ColorPrimaries == ASS_PRIMARIES_BT2020);
+    CHECK(v, t->TransferFunction == ASS_TRANSFER_PQ);
+    CHECK(v, t->ReferenceWhite == 203.0);
+    CHECK(v, t->PeakLuminance == 4000.0);
+    CHECK(v, t->ScaledBorderAndShadow == 0);
+    CHECK(v, g_invalid_warnings == 0);
+
+    /* t=0.5s: Style PrimaryColour16 / OutlineColour16 + Style Role: Typesetting */
+    const ASS_Frame *f = ass_compositor_render(comp, t, 500, NULL);
+    CHECK(v, f && f->regions && f->regions->role == ASS_ROLE_TYPESETTING);
+    if (f) {
+        CHECK_RGB(v, "Style PrimaryColour16 fill",
+                  sample_opaque_pixel(f, v, 100, 75, NULL), RGB16_VAL(0x5566, 0x3344, 0x1122));
+        CHECK_RGB(v, "Style OutlineColour16 border",
+                  sample_opaque_pixel(f, v, 45, 75, NULL), RGB16_VAL(0x7788, 0x5566, 0x3344));
+    }
+    ass_frame_unref(f);
+
+    /* Roles across t=1.5s..4.5s */
+    static const ASS_RegionRole expected[4] = {
+        ASS_ROLE_TYPESETTING, /* 1.5s: Style Role: Typesetting=Sign Small */
+        ASS_ROLE_DIALOGUE,    /* 2.5s: Style Role: Dialogue=TopDlg with \pos */
+        ASS_ROLE_DIALOGUE,    /* 3.5s: {dialogue} overrides Style Role: Typesetting=Sign */
+        ASS_ROLE_TYPESETTING, /* 4.5s: {ts} overrides Style Role: Dialogue=TopDlg */
+    };
+    for (int i = 0; i < 4; i++) {
+        f = ass_compositor_render(comp, t, 1500 + 1000 * i, NULL);
+        CHECK(v, f && f->regions);
+        for (const ASS_Region *r = f ? f->regions : NULL; r; r = r->next)
+            CHECK(v, r->role == expected[i]);
+        ass_frame_unref(f);
+    }
+
+    /* Selective style overrides follow role while preserving explicit pos/clip */
+    ASS_Style user = {
+        .FontName = "Font",
+        .PrimaryColour = 0x00FF0000,
+        .Alignment = VALIGN_SUB | HALIGN_LEFT,
+        .MarginL = 90,
+        .MarginR = 90,
+        .MarginV = 90,
+    };
+    ass_set_selective_style_override(renderer, &user);
+    ass_set_selective_style_override_enabled(renderer, ASS_OVERRIDE_DEFAULT);
+    const ASS_Image *ref_pos = ass_render_frame(renderer, t, 2500, NULL);
+    int orig_pos_y = -1;
+    for (const ASS_Image *img = ref_pos; img; img = img->next) {
+        if (img->type == IMAGE_TYPE_CHARACTER) {
+            orig_pos_y = img->dst_y;
+            break;
+        }
+    }
+    CHECK(v, orig_pos_y >= 0);
+
+    ass_set_selective_style_override_enabled(renderer,
+        ASS_OVERRIDE_BIT_COLORS | ASS_OVERRIDE_BIT_ALIGNMENT | ASS_OVERRIDE_BIT_MARGINS);
+
+    /* 1.5s Sign Small (TYPESETTING): keeps script color */
+    bool found = false;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 1500, NULL); img; img = img->next) {
+        if (img->type == IMAGE_TYPE_CHARACTER) {
+            found = true;
+            CHECK(v, img->color == 0x30201000);
+        }
+    }
+    CHECK(v, found);
+
+    /* 2.5s TopDlg + \pos (DIALOGUE): gets user color AND keeps y position */
+    found = false;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 2500, NULL); img; img = img->next) {
+        if (img->type == IMAGE_TYPE_CHARACTER) {
+            found = true;
+            CHECK(v, img->color == 0x00FF0000);
+            CHECK(v, img->dst_y == orig_pos_y);
+            break;
+        }
+    }
+    CHECK(v, found);
+
+    /* 3.5s {dialogue}{\clip(5,5,120,45)}: gets user color AND stays inside clip */
+    found = false;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 3500, NULL); img; img = img->next) {
+        CHECK(v, img->dst_x >= 5 && img->dst_x + img->w <= 120);
+        CHECK(v, img->dst_y >= 5 && img->dst_y + img->h <= 45);
+        if (img->type == IMAGE_TYPE_CHARACTER) {
+            found = true;
+            CHECK(v, img->color == 0x00FF0000);
+        }
+    }
+    CHECK(v, found);
+
+    /* 4.5s {ts} on TopDlg (TYPESETTING): keeps script color */
+    found = false;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 4500, NULL); img; img = img->next) {
+        if (img->type == IMAGE_TYPE_CHARACTER) {
+            found = true;
+            CHECK(v, img->color == 0x30201000);
+        }
+    }
+    CHECK(v, found);
+
+    ass_set_selective_style_override_enabled(renderer, ASS_OVERRIDE_DEFAULT);
+    ass_free_track(t);
+}
+
+static void verify_11_groups(ASS_Library *lib, ASS_Renderer *renderer,
+                             ASS_Compositor *comp, const char *dir)
+{
+    const char *v = "11_groups_and_filtering";
+    ASS_Track *t = load_vector(lib, dir, "11_groups_and_filtering.ass");
+    if (!t)
+        return;
+
+    const char *g0 = ass_track_get_group(t, 0);
+    const char *g1 = ass_track_get_group(t, 1);
+    const char *g2 = ass_track_get_group(t, 2);
+    const char *g3 = ass_track_get_group(t, 3);
+    CHECK(v, g0 && !strcmp(g0, "Dialogue"));
+    CHECK(v, g1 && !strcmp(g1, "Signs"));
+    CHECK(v, g2 && !strcmp(g2, "Songs"));
+    CHECK(v, g3 && !strcmp(g3, "Logos"));
+    CHECK(v, !ass_track_get_group(t, 4));
+    CHECK(v, !ass_track_get_group(t, -1));
+
+    /* Invalid group names must fail cleanly */
+    CHECK(v, ass_track_set_group_hidden(t, NULL, 1) < 0);
+    CHECK(v, ass_track_set_group_hidden(t, "", 1) < 0);
+    CHECK(v, ass_track_set_group_hidden(t, "a=b", 1) < 0);
+    CHECK(v, ass_track_set_group_hidden(t, "a\\b", 1) < 0);
+    CHECK(v, ass_track_set_group_hidden(t, "a}", 1) < 0);
+
+    /* Render t=500ms with all 4 lines visible: Song at bottom, Hello pushed above it */
+    int change = -1;
+    const ASS_Frame *f = ass_compositor_render(comp, t, 500, &change);
+    CHECK(v, f && f->regions && change == 2);
+    ass_frame_unref(f);
+
+    int song_y = -1, hello_y_before = -1;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 500, NULL); img; img = img->next) {
+        if (img->type != IMAGE_TYPE_CHARACTER)
+            continue;
+        if (img->color == 0xFFFF0000)
+            song_y = img->dst_y;
+        else if (img->dst_y > 80)
+            hello_y_before = img->dst_y;
+    }
+    CHECK(v, song_y > 100 && hello_y_before > 80 && hello_y_before < song_y);
+
+    /* Hide Songs -> detect_change=2 and Hello drops into Song's bottom slot */
+    CHECK(v, ass_track_set_group_hidden(t, "songs", 1) == 0);
+    f = ass_compositor_render(comp, t, 500, &change);
+    CHECK(v, f && f->regions && change == 2);
+    ass_frame_unref(f);
+
+    int hello_y_after = -1;
+    bool song_seen = false;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 500, NULL); img; img = img->next) {
+        if (img->type != IMAGE_TYPE_CHARACTER)
+            continue;
+        if (img->color == 0xFFFF0000)
+            song_seen = true;
+        else if (img->dst_y > 80)
+            hello_y_after = img->dst_y;
+    }
+    CHECK(v, !song_seen && hello_y_after == song_y);
+
+    /* Hiding Dialogue must NOT hide Songs once Songs is shown again */
+    CHECK(v, ass_track_set_group_hidden(t, "Dialogue", 1) == 0);
+    CHECK(v, ass_track_set_group_hidden(t, "Songs", 0) == 0);
+    f = ass_compositor_render(comp, t, 500, &change);
+    CHECK(v, f && f->regions && change == 2);
+    ass_frame_unref(f);
+    song_seen = false;
+    for (const ASS_Image *img = ass_render_frame(renderer, t, 500, NULL); img; img = img->next) {
+        if (img->type == IMAGE_TYPE_CHARACTER && img->color == 0xFFFF0000)
+            song_seen = true;
+    }
+    CHECK(v, song_seen);
+
+    /* Combined {group:Songs}{dialogue}{\pos} at t=5500ms: DIALOGUE role, hidden with Songs */
+    f = ass_compositor_render(comp, t, 5500, NULL);
+    CHECK(v, f && f->regions && f->regions->role == ASS_ROLE_DIALOGUE);
+    ass_frame_unref(f);
+    CHECK(v, ass_track_set_group_hidden(t, "Songs", 1) == 0);
+    f = ass_compositor_render(comp, t, 5500, &change);
+    CHECK(v, f && !f->regions && change == 2);
+    ass_frame_unref(f);
+
+    /* Verify group pointers remained stable */
+    CHECK(v, ass_track_get_group(t, 2) == g2 && ass_track_get_group(t, 3) == g3);
+    ass_free_track(t);
+}
+
+static void pq_convert_cb(float rgb[3], ASS_ColorSource source, ASS_RegionRole role, void *data)
+{
+    (void) source;
+    (void) role;
+    (void) data;
+    for (int i = 0; i < 3; i++) {
+        double v = rgb[i] <= 0.04045 ? rgb[i] / 12.92 : pow((rgb[i] + 0.055) / 1.055, 2.4);
+        double y = v * (203.0 / 10000.0);
+        double ym = pow(y > 0 ? y : 0, 0.1593017578125);
+        rgb[i] = (float) pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
+    }
+}
+
+static void render_to_canvas(ASS_Compositor *comp, ASS_Track *t, long long ts, float *out)
+{
+    memset(out, 0, 320 * 180 * 4 * sizeof(float));
+    const ASS_Frame *f = ass_compositor_render(comp, t, ts, NULL);
+    if (!f)
+        return;
+    for (const ASS_Region *r = f->regions; r; r = r->next) {
+        for (int y = 0; y < r->h; y++) {
+            const uint16_t *src = (const uint16_t *)
+                ((const uint8_t *) r->bitmap + (ptrdiff_t) y * r->stride);
+            int dy = r->dst_y + y;
+            if (dy < 0 || dy >= 180)
+                continue;
+            for (int x = 0; x < r->w; x++) {
+                int dx = r->dst_x + x;
+                if (dx < 0 || dx >= 320)
+                    continue;
+                float *dst = out + (dy * 320 + dx) * 4;
+                float sa = src[4 * x + 3] / 65535.f;
+                for (int c = 0; c < 4; c++)
+                    dst[c] = src[4 * x + c] / 65535.f + (1.f - sa) * dst[c];
+            }
+        }
+    }
+    ass_frame_unref(f);
+}
+
+static void verify_12_mul_tint(ASS_Library *lib, ASS_Compositor *comp,
+                               const char *dir, const char *font_path)
+{
+    const char *v = "12_color_glyph_mul_tint";
+    char cbdt_path[4096];
+    const char *slash = strrchr(font_path, '/');
+    FILE *fp = NULL;
+    static const char *const rels[] = { "color/cbdt.ttf", "cbdt.ttf" };
+    for (size_t i = 0; i < 2 && !fp; i++) {
+        if (slash)
+            snprintf(cbdt_path, sizeof(cbdt_path), "%.*s/%s",
+                     (int) (slash - font_path), font_path, rels[i]);
+        else
+            snprintf(cbdt_path, sizeof(cbdt_path), "%s", rels[i]);
+        fp = fopen(cbdt_path, "rb");
+    }
+    if (!fp) {
+        printf("NOTE [%s]: '%s' not found, skipping CBDT \\mul checks\n", v, cbdt_path);
+        return;
+    }
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    char *buf = sz > 0 ? malloc((size_t) sz) : NULL;
+    if (!buf || fread(buf, 1, (size_t) sz, fp) != (size_t) sz) {
+        free(buf);
+        fclose(fp);
+        return;
+    }
+    fclose(fp);
+    ass_add_font(lib, "cbdt.ttf", buf, (int) sz);
+    free(buf);
+
+    ASS_Track *t = load_vector(lib, dir, "12_color_glyph_mul_tint.ass");
+    if (!t)
+        return;
+    CHECK(v, ass_track_set_feature(t, ASS_FEATURE_COLOR_GLYPHS, 1) == 0);
+
+    size_t n = 320 * 180 * 4;
+    float *base = malloc(n * sizeof(float));
+    float *cur = malloc(n * sizeof(float));
+    if (!base || !cur) {
+        free(base);
+        free(cur);
+        ass_free_track(t);
+        return;
+    }
+
+    render_to_canvas(comp, t, 500, base);
+    double max_val = 0;
+    for (size_t i = 0; i < n; i++)
+        if (base[i] > max_val)
+            max_val = base[i];
+    if (max_val < 0.1) {
+        printf("NOTE [%s]: FreeType PNG strike support unavailable, skipping CBDT \\mul checks\n", v);
+        free(base);
+        free(cur);
+        ass_free_track(t);
+        return;
+    }
+
+    /* t=1.5s: static \mul&H336699& (BGR -> R=0x99, G=0x66, B=0x33) */
+    const double mul[3] = { 0x99 / 255.0, 0x66 / 255.0, 0x33 / 255.0 };
+    render_to_canvas(comp, t, 1500, cur);
+    double err = 0;
+    for (size_t i = 0; i < n; i++) {
+        double exp = base[i] * (i % 4 < 3 ? mul[i % 4] : 1.0);
+        double d = fabs(cur[i] - exp);
+        if (d > err)
+            err = d;
+    }
+    CHECK(v, err < 0.02 / 255.0);
+
+    /* t=2.5s: animated \t(0,1000,\mul&H000000&) midpoint -> 0.5x RGB */
+    render_to_canvas(comp, t, 2500, cur);
+    err = 0;
+    for (size_t i = 0; i < n; i++) {
+        double exp = base[i] * (i % 4 < 3 ? 0.5 : 1.0);
+        double d = fabs(cur[i] - exp);
+        if (d > err)
+            err = d;
+    }
+    CHECK(v, err < 0.02 / 255.0);
+
+    /* t=3.5s: empty \mul resets to white */
+    render_to_canvas(comp, t, 3500, cur);
+    err = 0;
+    for (size_t i = 0; i < n; i++) {
+        double d = fabs(cur[i] - base[i]);
+        if (d > err)
+            err = d;
+    }
+    CHECK(v, err == 0.0);
+
+    /* t=4.5s: invalid \mul50 ignored with warning, keeps preceding \mul&H336699& */
+    g_invalid_warnings = 0;
+    render_to_canvas(comp, t, 4500, cur);
+    CHECK(v, g_invalid_warnings >= 1);
+    err = 0;
+    for (size_t i = 0; i < n; i++) {
+        double exp = base[i] * (i % 4 < 3 ? mul[i % 4] : 1.0);
+        double d = fabs(cur[i] - exp);
+        if (d > err)
+            err = d;
+    }
+    CHECK(v, err < 0.02 / 255.0);
+
+    /* Non-linear PQ conversion: \mul MUST happen in sRGB before the color LUT */
+    ass_compositor_set_color_func(comp, pq_convert_cb, NULL);
+    render_to_canvas(comp, t, 1500, cur);
+    ass_compositor_set_color_func(comp, NULL, NULL);
+    err = 0;
+    double wrong_order = 0;
+    for (size_t i = 0; i < n; i += 4) {
+        double a = base[i + 3];
+        if (a <= 0.0)
+            continue;
+        float before[3], after[3];
+        for (int c = 0; c < 3; c++) {
+            after[c] = (float) (base[i + c] / a);
+            before[c] = (float) (after[c] * mul[c]);
+        }
+        pq_convert_cb(before, ASS_COLOR_FONT, ASS_ROLE_DIALOGUE, NULL);
+        pq_convert_cb(after, ASS_COLOR_FONT, ASS_ROLE_DIALOGUE, NULL);
+        for (int c = 0; c < 3; c++) {
+            double d = fabs(cur[i + c] - a * before[c]);
+            double w = fabs(a * (after[c] * mul[c] - before[c]));
+            if (d > err)
+                err = d;
+            if (w > wrong_order)
+                wrong_order = w;
+        }
+    }
+    CHECK(v, wrong_order > 20.0 / 255.0);
+    CHECK(v, err < 0.30 / 255.0);
+
+    free(base);
+    free(cur);
+    ass_free_track(t);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc != 3) {
@@ -584,13 +970,16 @@ int main(int argc, char *argv[])
     verify_06_color16_styles(lib, renderer, comp, vectors_dir);
     verify_07_animations(lib, comp, vectors_dir);
     verify_08_bt2100_pq(lib, comp, vectors_dir);
+    verify_10_style_headers_overrides(lib, renderer, comp, vectors_dir);
+    verify_11_groups(lib, renderer, comp, vectors_dir);
+    verify_12_mul_tint(lib, comp, vectors_dir, font_path);
     verify_09_player_ref(lib, renderer, comp, vectors_dir);
 
     ass_compositor_free(comp);
     ass_renderer_done(renderer);
     ass_library_done(lib);
 
-    printf("ASS HDR & 16-bit Color Conformance v1.0: %d checks, %d failed\n",
+    printf("ASS HDR & 16-bit Color Conformance v1.1: %d checks, %d failed\n",
            g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

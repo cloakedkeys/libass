@@ -1,0 +1,24 @@
+[Script Info]
+; Conformance Vector 12: Inherent color-glyph RGB tinting (\mul)
+; Spec sections: 5.1
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Emoji,Test CBDT,100,&H0000FF00,&H0000FFFF,&H000000FF,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.5s: untinted baseline emoji (U+1F600)
+Dialogue: 0,0:00:00.00,0:00:01.00,Emoji,,0,0,0,,😀
+; t=1.5s: static BGR tint \mul&H336699& (R=0x99/255, G=0x66/255, B=0x33/255)
+Dialogue: 0,0:00:01.00,0:00:02.00,Emoji,,0,0,0,,{\mul&H336699&}😀
+; t=2.5s: animated fade-to-black at midpoint -> 0.5x RGB
+Dialogue: 0,0:00:02.00,0:00:03.00,Emoji,,0,0,0,,{\t(0,1000,\mul&H000000&)}😀
+; t=3.5s: empty \mul resets tint back to white (identical to t=0.5s)
+Dialogue: 0,0:00:03.00,0:00:04.00,Emoji,,0,0,0,,{\mul&H000000&\mul}😀
+; t=4.5s: invalid \mul50 ignored with warning (preserves preceding \mul&H336699&)
+Dialogue: 0,0:00:04.00,0:00:05.00,Emoji,,0,0,0,,{\mul&H336699&\mul50}😀

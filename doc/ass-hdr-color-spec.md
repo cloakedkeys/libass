@@ -1,8 +1,8 @@
-# ASS HDR, Wide Color Gamut, Role Separation & Color Glyph Extension Specification
+# ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification
 
-**Version:** 1.0 (Draft)  
+**Version:** 1.1 (Draft)  
 **Status:** Experimental Reference Specification (`cloakedkeys/libass` & `cloakedkeys/mpv`)  
-**Date:** 2026-12-24  
+**Date:** 2026-12-25  
 
 ---
 
@@ -10,11 +10,12 @@
 
 This specification defines a backward-compatible extension suite for SubStation Alpha v4+ (ASS) subtitle scripts, renderers, and video players to support:
 
-1. **Color space & HDR metadata headers** in `[Script Info]` (`Color Primaries`, `Transfer Function`, `Reference White`, `Color Match`).
-2. **Dialogue vs. typesetting role separation** (`{dialogue}`, `{ts}`, and automatic classification) with preserved stacking order.
-3. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags and `PrimaryColour16`..`BackColour16` style columns), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
-4. **Color glyphs** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, and `COLR`v1) with separate sRGB font color management.
-5. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, pre-tone-mapping HDR typesetting blending, exact multi-layer dialogue overlap, and HDR↔SDR adaptation.
+1. **Color space & HDR metadata headers** in `[Script Info]` (`Color Primaries`, `Transfer Function`, `Reference White`, `Peak Luminance`, `Color Match`).
+2. **Dialogue vs. typesetting role separation** (`{dialogue}`, `{ts}`, `[Script Info]` `Style Role:`, and automatic classification) integrated with selective style overrides while preserving layout and stacking order.
+3. **Toggleable event content groups** (`{group:...}`, `[Script Info]` `Style Group:`, and `ass_track_get_group()` / `ass_track_set_group_hidden()`).
+4. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags, Aegisub-safe `[Script Info]` `Style *Colour16:` headers, and optional `PrimaryColour16`..`BackColour16` style columns), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
+5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management.
+6. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, pre-color-management blending for both HDR and color-managed SDR typesetting (ICC profiles, LUTs, gamut/transfer conversion), exact multi-layer dialogue overlap, and HDR↔SDR adaptation.
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119.
 
@@ -32,16 +33,18 @@ The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **
 
 ---
 
-## 2. `[Script Info]` Color Metadata Headers
+## 2. `[Script Info]` Color & Style Metadata Headers
 
-Four optional headers MAY appear in `[Script Info]`. All four are independent of each other and of `YCbCr Matrix`. A compliant renderer MUST parse and expose them without altering legacy `ass_render_frame()` pixel output.
+Five optional color metadata headers MAY appear in `[Script Info]`: `Color Primaries`, `Transfer Function`, `Reference White`, `Peak Luminance`, and `Color Match`. All five are independent of each other and of `YCbCr Matrix`. A compliant renderer MUST parse and expose them without altering legacy `ass_render_frame()` pixel output.
+
+In addition, six repeatable `[Script Info]` style-metadata headers (`Style Role`, `Style Group`, `Style PrimaryColour16`, `Style SecondaryColour16`, `Style OutlineColour16`, `Style BackColour16`) MAY attach extended attributes to named styles without adding columns to `[V4+ Styles]` (Section 2.7).
 
 ### 2.1 Syntax & Parsing Rules
 
 ```abnf
 header-line   = field-name ":" *WSP field-value *WSP
 field-name    = "Color Primaries" / "Transfer Function"
-              / "Reference White" / "Color Match"
+              / "Reference White" / "Peak Luminance" / "Color Match"
 ```
 
 1. **Field-name matching** in `[Script Info]` is exact-case up to `:` (matching existing ASS `[Script Info]` headers such as `YCbCr Matrix:`). Application overrides (`ass_process_force_style()`) match field names case-insensitively.
@@ -49,7 +52,7 @@ field-name    = "Color Primaries" / "Transfer Function"
 3. **Enum values** (`Color Primaries`, `Transfer Function`, `Color Match`) MUST be matched case-insensitively across the full trimmed string length (partial prefixes MUST NOT match):
    - An empty trimmed value (or missing header) MUST yield `0` (`*_DEFAULT`).
    - Any non-empty unrecognized value MUST yield `1` (`*_UNKNOWN`).
-4. **Duplicate headers:** If a header appears more than once in `[Script Info]`, the parser MUST emit a duplicate-header warning and the **last** occurrence MUST win (even if the last occurrence is invalid).
+4. **Duplicate headers:** If a scalar color header appears more than once in `[Script Info]`, the parser MUST emit a duplicate-header warning and the **last** occurrence MUST win (even if the last occurrence is invalid).
 5. **Unknown values:** Consumers (players) MUST treat `*_UNKNOWN` identically to `*_DEFAULT` (unspecified).
 
 ### 2.2 `Color Primaries`
@@ -79,12 +82,13 @@ field-name    = "Color Primaries" / "Transfer Function"
 
 A script is classified as an **HDR script** if and only if its `TransferFunction` is an HDR transfer function (`ASS_TRANSFER_PQ` or `ASS_TRANSFER_HLG`).
 
-### 2.4 `Reference White`
+### 2.4 `Reference White` & `Peak Luminance`
 
-- **Type:** `double` in `ASS_Track.ReferenceWhite`, expressing the luminance of SDR diffuse white in cd/m² (nits).
-- **Parsing:** Parsed as a C-locale floating-point number (`ass_strtod`). After trimming leading and trailing whitespace, the entire trimmed string MUST be consumed (e.g., `203 nits` and `203,5` are invalid).
+- **`Reference White`** (`double ASS_Track.ReferenceWhite`): Luminance of SDR diffuse white in cd/m² (nits).
+- **`Peak Luminance`** (`double ASS_Track.PeakLuminance`, available when `ass_library_version() >= 0x01705002`): Luminance of the brightest typesetting color in cd/m² (nits), used only when HDR typesetting is tone-mapped to SDR without an HDR video stream. Authors SHOULD declare the brightest color actually used in signs rather than the mastering display's nominal peak.
+- **Parsing (shared luminance parser):** Parsed as a C-locale floating-point number (`ass_strtod`). After trimming leading and trailing whitespace, the entire trimmed string MUST be consumed (e.g., `203 nits` and `203,5` are invalid).
 - **Valid range:** Strictly greater than `0` and less than or equal to `10000` (`0 < val <= 10000`, finite; `NaN`, `±Inf`, `0`, `-0`, negative values, and values `> 10000` MUST yield `0`).
-- **Default:** `0` (missing or invalid). Players SHOULD default unspecified `Reference White` to `203` cd/m² per ITU-R BT.2408 and clamp tiny positive values (e.g., `<= 0.005` cd/m² / `PL_COLOR_HDR_BLACK`) to a safe displayable floor (RECOMMENDED: `>= 1.0` cd/m²) before feeding tone/gamut mappers.
+- **Defaults & floors:** `0` denotes missing or invalid. Players SHOULD default unspecified `Reference White` to `203` cd/m² (ITU-R BT.2408), default unspecified `Peak Luminance` to `1000` cd/m², floor tiny positive `Reference White` values to a safe displayable floor (RECOMMENDED: `>= 1.0` cd/m²), and clamp effective tone-mapping peak to `max(peak, reference_white)`.
 
 ### 2.5 `Color Match`
 
@@ -97,29 +101,60 @@ A script is classified as an **HDR script** if and only if its `TransferFunction
 
 ### 2.6 Interaction with `YCbCr Matrix` & SDR-on-SDR Invariance
 
-1. **SDR-on-SDR invariance:** When both script and video are SDR, players MUST NOT convert script colors due to `Color Primaries`, `Transfer Function`, or `Reference White` unless `ColorMatch == ASS_COLOR_MATCH_GENERIC`. Otherwise, color-matched SDR typesetting could break due to imprecise container or script tags.
+1. **SDR-on-SDR invariance:** When both script and video are SDR, players MUST NOT convert script colors due to `Color Primaries`, `Transfer Function`, `Reference White`, or `Peak Luminance` unless `ColorMatch == ASS_COLOR_MATCH_GENERIC`. Otherwise, color-matched SDR typesetting could break due to imprecise container or script tags.
 2. **HDR scripts without `YCbCr Matrix`:** When `TransferFunction` is `ASS_TRANSFER_PQ` or `ASS_TRANSFER_HLG` and `YCbCrMatrix == YCBCR_DEFAULT`, players MUST treat `YCbCr Matrix` as `None` (no legacy VSFilter BT.601 color mangling).
+
+### 2.7 Repeatable `[Script Info]` Style Headers (`Style <Property>:`)
+
+Unmodified Aegisub rejects `[V4+ Styles]` lines containing more than the 23 standard columns, and legacy `libass` flips `ScaledBorderAndShadow`'s default from `0` to `1` whenever `Format:` is non-standard. Therefore, extended style properties (`Role`, `Group`, and 16-bit colors) use repeatable `[Script Info]` headers that Aegisub preserves on save, Matroska preserves in `CodecPrivate`, and legacy renderers ignore:
+
+```abnf
+style-header  = "Style " style-prop ":" *WSP prop-value *WSP "=" style-list
+style-prop    = "Role" / "Group"
+              / "PrimaryColour16" / "SecondaryColour16"
+              / "OutlineColour16" / "BackColour16"
+style-list    = [ style-name *( "," style-name ) ]
+```
+
+**Normative rules:**
+1. **Unambiguous split:** The parser MUST split on the **first** `=` after `:`. Because `prop-value` cannot contain `=` and ASS style names cannot contain `,`, style names containing `=` (e.g., `A=B`) are unambiguous.
+2. **Whitespace & style normalization:** ASCII spaces and tabs around `prop-value` and around each comma-separated `style-name` MUST be trimmed. Empty list entries (e.g., `Sign,,Top` or empty list `Typesetting=`) MUST be silently ignored. Style names MUST be normalized identically to event style lookup (stripping leading `*`, matching `Default` case-insensitively, matching all other names exact-case).
+3. **Order & duplicates:** Headers MAY be repeated and MAY appear before or after `[V4+ Styles]`. If the same style is listed multiple times for the same property, the **last** occurrence MUST win. Headers apply to styles as soon as each style is defined (including the implicit `Default` style) and work identically across external files and Matroska (`ass_process_codec_private()` + `ass_process_chunk()`).
+4. **Diagnostics:** An invalid `prop-value` or missing `=` MUST be ignored with one `MSGL_WARN` per line. Unknown `Style <Other>:` headers MUST be ignored silently. Any listed style name that does not match any defined style MUST emit one `MSGL_WARN` once event processing begins (`process_events_line()` or `ass_process_chunk()`).
+5. **Event-level binding:** Extended style properties belong to the event's declared `Style`; inline `\r` tags MUST NOT alter an event's role or group.
 
 ---
 
-## 3. Dialogue vs. Typesetting Role Separation
+## 3. Roles, Selective Style Overrides & Content Groups
 
 Every composited region carries an `ASS_RegionRole`:
 
-- `ASS_ROLE_DIALOGUE` (`0`): Subtitle text intended as a UI-like overlay (constant SDR brightness on HDR video).
-- `ASS_ROLE_TYPESETTING` (`1`): Signs, captions, and graphic elements intended to integrate seamlessly with the video picture (matched to HDR video color space and tone mapping).
+- `ASS_ROLE_DIALOGUE` (`0`): Subtitle text intended as a UI-like overlay (constant SDR brightness on HDR video; eligible for selective style overrides).
+- `ASS_ROLE_TYPESETTING` (`1`): Signs, captions, and graphic elements intended to integrate seamlessly with the video picture (matched to video color space and color management; exempt from selective style overrides).
 
-### 3.1 Event Classification Rules
+### 3.1 Event Markers & Role Classification Rules
+
+An event's `Text` MAY begin at byte offset 0 with zero or more consecutive marker blocks in any order:
+
+```abnf
+leading-markers = *( "{dialogue}" / "{ts}" / "{group:" group-name "}" )
+```
+
+Marker scanning stops immediately at the first byte sequence that is not an exact valid marker. If the same marker kind (role or group) appears more than once among leading markers, the **first** valid marker of that kind MUST win.
 
 For each `ASS_Event`, role classification MUST proceed in this exact order:
 
-1. If `event->Text` begins at byte offset 0 with the exact 10-byte ASCII prefix `{dialogue}`, the role MUST be `ASS_ROLE_DIALOGUE`.
-2. Else if `event->Text` begins at byte offset 0 with the exact 4-byte ASCII prefix `{ts}`, the role MUST be `ASS_ROLE_TYPESETTING`.
-3. Otherwise, the role MUST be `ASS_ROLE_TYPESETTING` if the event uses explicit positioning, clipping, vector drawings, or scrolling effects (matching `libass`'s existing `state->explicit` rule for selective style overrides), and `ASS_ROLE_DIALOGUE` otherwise.
+1. Leading `{dialogue}` marker → `ASS_ROLE_DIALOGUE`; leading `{ts}` marker → `ASS_ROLE_TYPESETTING`.
+2. Style role set via `[Script Info]` `Style Role: <Dialogue|Typesetting>=<styles>` (or `ass_process_force_style()` `<Style>.Role=<Dialogue|Typesetting|empty>`).
+3. Automatic heuristic: `ASS_ROLE_TYPESETTING` if `state->explicit` is true (explicit positioning `\pos`/`\move`/`\org`, `\clip`/`\iclip`, drawings `\p`/`\pbo`, or scrolling effects), and `ASS_ROLE_DIALOGUE` otherwise.
 
-**Strictness & zero side-effects:**
-- Case variants (`{TS}`, `{Dialogue}`), interior whitespace (`{ts }`, `{ ts}`), prefixes (`{tsk}`, `{dialogues}`), mixed tag blocks (`{ts\b1}`, `{\b1}{ts}`), and non-initial occurrences (`Te{ts}xt`) are ordinary ASS comments and MUST NOT trigger explicit role selection.
-- `{dialogue}` and `{ts}` are plain ASS comments for all other renderers. They MUST NOT alter `state->explicit`, layout, margins, collision detection, selective style overrides, or `ass_render_frame()` output.
+**Strictness & selective style overrides:**
+- Case variants (`{TS}`, `{Dialogue}`), interior whitespace (`{ts }`, `{ ts}`), prefixes (`{tsk}`, `{dialogues}`), mixed blocks (`{ts\b1}`, `{\b1}{ts}`), and mid-line occurrences (`Te{ts}xt`) are ordinary ASS comments and MUST NOT trigger markers.
+- **Role controls selective style overrides; `state->explicit` controls layout:**
+  - `ass_set_selective_style_override_enabled()` MUST consult `state->role` (not `state->explicit`): dialogue events receive user style overrides and selective font scaling (`ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE`), while typesetting events do not.
+  - `state->explicit` MUST NOT be altered by role markers or `Style Role:`. All layout behavior (margins/black bars, clipping, line position, scrolling) stays unchanged.
+  - When `state->explicit` is set on a dialogue event (e.g., `{dialogue}{\pos(...)}` or `{dialogue}{\clip(...)}`), `ASS_OVERRIDE_BIT_ALIGNMENT` and `ASS_OVERRIDE_BIT_MARGINS` (including as part of `ASS_OVERRIDE_FULL_STYLE`) MUST be suppressed so user overrides change font/colors without moving the line out of its position or clip.
+  - **Legacy invariance:** With selective override bits set to `0` (`ASS_OVERRIDE_DEFAULT`), `ass_render_frame()` MUST be bit-identical regardless of role markers or `Style Role:`. With a newly initialized renderer (`ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE` enabled) at default `font_scale == 1.0`, `ass_render_frame()` MUST likewise remain bit-identical.
 
 ### 3.2 Compositing, Z-Order & Resource Bounds
 
@@ -128,6 +163,26 @@ For each `ASS_Event`, role classification MUST proceed in this exact order:
 3. **Cache & change detection:** A region's role is part of its identity. If a region changes role while keeping identical pixels and position, the compositor MUST NOT reuse its `id` and MUST report `detect_change = 2`.
 4. **Per-role color conversion:** The color callback `convert(rgb, source, role, data)` receives the region's `role`. Font color LUTs MUST be maintained independently per role so `ASS_COLOR_FONT` glyphs (e.g., sRGB emoji) can convert to PQ in typesetting regions and remain sRGB in dialogue regions within the same frame.
 5. **Pathological overflow cap:** To bound memory on adversarial scripts with hundreds of alternating overlapping layers, a compositor MAY cap the number of batches (reference: `32`), frame regions (reference: `128`), and total batch area (reference: `4` full frames + at most `1` frame in the final catch-all batch). When the cap triggers, draw order MUST remain exact and all pixels in the catch-all region MUST be converted using that region's declared `role` so the region retains a single consistent color space.
+
+### 3.3 Event Content Groups & Filtering
+
+Content groups allow players to independently hide or show categories of lines (e.g., `Dialogue`, `Signs`, `Songs`, `Logos`) without requiring separate subtitle tracks, for both `ass_render_frame()` and `ASS_Compositor`.
+
+1. **Group name validity:** After trimming leading and trailing ASCII spaces and tabs, a group name MUST be non-empty and MUST NOT contain `=`, `\`, or `}`. Matching MUST be ASCII case-insensitive. Standard recommended names are `Dialogue`, `Signs`, `Songs`, and `Logos`.
+2. **Group precedence (single group per event):**
+   1. Leading event marker `{group:<Name>}` (combinable in any order with `{dialogue}`/`{ts}`).
+   2. Style group via `[Script Info]` `Style Group: <Name>=<styles>` (or `ass_process_force_style()` `<Style>.Group=<Name|empty>`).
+   3. Default group derived from the event's role: `"Dialogue"` for `ASS_ROLE_DIALOGUE`, `"Signs"` for `ASS_ROLE_TYPESETTING`.
+   Because every event has exactly one group, hiding `Dialogue` MUST NOT hide an event whose explicit group is `Songs`.
+3. **Enumeration API (`ass_track_get_group(track, index)`):**
+   - Index `0` MUST always return `"Dialogue"` and index `1` MUST always return `"Signs"` (even on an empty track).
+   - Custom groups follow at indices `2..` in discovery order (case of first occurrence preserved), up to a cap of `256` custom groups.
+   - Negative indices or out-of-range indices MUST return `NULL`. Returned pointers MUST remain valid and indices stable until `ass_free_track(track)`.
+4. **Hiding API (`ass_track_set_group_hidden(track, name, hidden)`):**
+   - Returns `0` on success, negative on invalid name (`NULL`, empty, or containing `=`, `\`, `}`) or allocation failure.
+   - MAY be called before the group has been seen in the track (essential for streaming/Matroska) and after manual track edits.
+   - Hidden events MUST be skipped prior to layout and collision placement so remaining lines render identically to a track omitting those events.
+   - Changing the hidden set MUST reset stored event collision positions (`render_priv`) and report `detect_change = 2` on the next affected render (both `ass_render_frame()` and `ass_compositor_render()`).
 
 ---
 
@@ -154,18 +209,19 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
 
 ### 4.2 Override Tags (`\1hc`..`\4hc`)
 
-| 16-bit Tag | Channel | 8-bit Equivalent | Style Column (`[V4+ Styles]`) |
-|---|---|---|---|
-| `\1hc` | Primary (fill) | `\1c` / `\c` | `PrimaryColour16` |
-| `\2hc` | Secondary (karaoke) | `\2c` | `SecondaryColour16` |
-| `\3hc` | Outline (border) | `\3c` | `OutlineColour16` |
-| `\4hc` | Back (shadow / box) | `\4c` | `BackColour16` |
+| 16-bit Tag | Channel | 8-bit Equivalent | `[Script Info]` Header (Recommended) | Legacy `[V4+ Styles]` Column |
+|---|---|---|---|---|
+| `\1hc` | Primary (fill) | `\1c` / `\c` | `Style PrimaryColour16` | `PrimaryColour16` |
+| `\2hc` | Secondary (karaoke) | `\2c` | `Style SecondaryColour16` | `SecondaryColour16` |
+| `\3hc` | Outline (border) | `\3c` | `Style OutlineColour16` | `OutlineColour16` |
+| `\4hc` | Back (shadow / box) | `\4c` | `Style BackColour16` | `BackColour16` |
 
 **Normative parsing & animation rules:**
 
 1. **Legacy prefix non-collision:** The tag names `1hc`..`4hc` share no prefix with any existing ASS v4+ or VSFilterMod tag and use no parentheses or commas, so legacy `libass`, VSFilter, xy-VSFilter, MPC-HC, and unmodified Aegisub silently ignore them both directly and inside `\t(...)`.
-2. **Legacy fallback pattern:** Authors and editors SHOULD emit the nearest 8-bit tag immediately before the 16-bit tag:
-   `{\1c&H80A0C0&\1hc&H8012A034C056&}`
+2. **Legacy 8-bit pairing:** Authors and editors SHOULD emit the nearest 8-bit tag immediately before the 16-bit tag:
+   `{\1c&H80A0C0&\1hc&H8012A034C056&}`  
+   Note that in an HDR (`PQ` or `HLG`) script, `\1c`..`\4c` represent 8-bit values in the script's declared HDR transfer space (not SDR sRGB).
 3. **Last-tag-wins:** Any `\1c`..`\4c` (or `\c`) appearing *after* `\1hc`..`\4hc` MUST overwrite both the 8-bit and 16-bit color (`257 * v`).
 4. **Empty argument reset:** `\1hc`..`\4hc` or `\1c`..`\4c` (or `\c`) with an empty argument MUST reset that channel to the active style's 16-bit color (or `257 *` its 8-bit color). `\r` MUST reset all 4 channels to the target style.
 5. **Invalid tags:** Malformed `\1hc`..`\4hc` arguments MUST be ignored (leaving any preceding `\1c` or prior color intact) and SHOULD emit a warning (rate-limited to at least the first invalid tag per track).
@@ -173,23 +229,24 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
    - `\t(..., \1hc...)` MUST interpolate each 16-bit channel in floating point (`old * (1 - pwr) + new * pwr`, clamped to `[0, 65535]`, `NaN -> 0`) and update the 8-bit rounded color for `ass_render_frame()`.
    - **Single-animation fallback replacement:** Within the *same* `\t(...)` block, if a `\1hc`..`\4hc` tag follows a `\1c`..`\4c` (or `\c`) tag for the same channel (with no intervening reset), the 16-bit tag MUST replace that 8-bit tag's animation (interpolating once from the pre-`\1c` color rather than applying `pwr` twice). This replacement MUST NOT cross `\t(...)` boundaries.
    - Scripts that never use 16-bit colors MUST continue using exact legacy 8-bit `change_color()` so `ass_render_frame()` remains bit-identical.
-7. **Selective style overrides:** `ASS_OVERRIDE_BIT_COLORS` and `ASS_OVERRIDE_FULL_STYLE` replace style colors (clearing 16-bit style colors for overridden events) and do not suppress inline `\1hc`..`\4hc` tags, matching `\1c`..`\4c`.
+7. **Selective style overrides:** `ASS_OVERRIDE_BIT_COLORS` and `ASS_OVERRIDE_FULL_STYLE` replace style colors (clearing 16-bit style colors for overridden dialogue events) and do not suppress inline `\1hc`..`\4hc` tags, matching `\1c`..`\4c`.
 8. **Alpha independence:** Alpha remains 8-bit (`\1a`..`\4a`, `\alpha`, `\fad`, `\fade`, and the alpha byte of `PrimaryColour`..`BackColour`). Changing RGB via `\1hc`..`\4hc` MUST preserve alpha; changing alpha MUST preserve 16-bit RGB.
 9. **Run splitting, karaoke & borders:** Adjacent glyphs whose 16-bit colors differ (even when their rounded 8-bit colors match) MUST NOT merge into one run. `\k`, `\kf`, `\ko`, `\bord`, `\shad`, and `BorderStyle=4` background boxes MUST all preserve 16-bit RGB.
 
-### 4.3 Optional `[V4+ Styles]` Columns
+### 4.3 Style 16-Bit Colors (`[Script Info]` Headers & Optional `[V4+ Styles]` Columns)
 
-Four optional columns MAY be included in `[V4+ Styles]`'s `Format:` line: `PrimaryColour16`, `SecondaryColour16`, `OutlineColour16`, and `BackColour16`.
-
-1. **Empty cells:** Leading/trailing whitespace is trimmed. An empty trimmed cell MUST be silently ignored (meaning "not set; use the 8-bit column") with **no warning**, so normal 8-bit styles can coexist with 16-bit styles in the same `Format:` table.
-2. **Invalid non-empty cells:** MUST be ignored with `MSGL_WARN`, leaving the 8-bit color intact.
-3. **Column order & `ScaledBorderAndShadow`:** Columns MAY appear in any order in `Format:`, though placing them after standard columns and setting `ScaledBorderAndShadow` explicitly in `[Script Info]` is RECOMMENDED for maximum compatibility with existing parsers.
-4. **Application style overrides:** `ass_process_force_style()` MUST support `*Colour16` overrides, and overriding `*Colour` MUST clear any previously set `*Colour16` on that channel.
-5. **C API mutation invariance & ABI:** `sizeof(ASS_Style)` MUST NOT change. If an application mutates `ASS_Style.PrimaryColour` (etc.)'s RGB bits directly via the C API after parsing, the renderer MUST detect that the 8-bit RGB no longer matches the parsed fallback and use the application's mutated color (`257 * v`) instead of the stale 16-bit color. Mutating only the alpha byte MUST preserve the 16-bit RGB.
+1. **Recommended syntax (`[Script Info]` headers):** Authors SHOULD declare 16-bit style colors via `Style PrimaryColour16:`..`Style BackColour16:` (Section 2.7), e.g.:
+   `Style PrimaryColour16: &H8012A034C056&=Sign,Sign Small`  
+   This preserves full open/save compatibility with unmodified Aegisub and avoids altering `ScaledBorderAndShadow`'s default in older `libass`.
+2. **Legacy `[V4+ Styles]` columns:** Optional `PrimaryColour16`..`BackColour16` columns remain supported in `[V4+ Styles]` `Format:`:
+   - Empty trimmed cells MUST be silently ignored with **no warning**; invalid non-empty cells MUST emit `MSGL_WARN` and leave the 8-bit color intact.
+   - When placing optional columns in `Format:`, authors SHOULD place them after standard columns and set `ScaledBorderAndShadow` explicitly.
+3. **Precedence:** If a style defines both a `[Script Info]` `Style *Colour16:` header and a `[V4+ Styles]` `*Colour16` column, the **`[Script Info]` header MUST win** regardless of section order. `ass_process_force_style()` overrides both, and overriding `*Colour` clears any `*Colour16` on that channel.
+4. **C API mutation invariance & ABI:** `sizeof(ASS_Style)` MUST NOT change. If an application mutates `ASS_Style.PrimaryColour` (etc.)'s RGB bits directly via the C API after parsing, the renderer MUST detect that the 8-bit RGB no longer matches the parsed fallback and use the application's mutated color (`257 * v`) instead of the stale 16-bit color. Mutating only the alpha byte MUST preserve the 16-bit RGB.
 
 ---
 
-## 5. Color Glyphs (`ASS_FEATURE_COLOR_GLYPHS`)
+## 5. Color Glyphs (`ASS_FEATURE_COLOR_GLYPHS`) & RGB Tinting (`\mul`)
 
 When `ASS_FEATURE_COLOR_GLYPHS` is enabled on an `ASS_Track` (off by default to preserve legacy compatibility):
 
@@ -197,6 +254,19 @@ When `ASS_FEATURE_COLOR_GLYPHS` is enabled on an `ASS_Track` (off by default to 
 2. **Color source tagging:** Inherent font colors are always sRGB (`ASS_COLOR_FONT`) and MUST NOT be subject to `YCbCr Matrix` color mangling. Script-colored text, borders, shadows, and COLR `0xFFFF` layers remain `ASS_COLOR_SCRIPT` (except inside non-linear COLRv1 blend modes, where `0xFFFF` blends in sRGB prior to player color conversion).
 3. **Unicode emoji handling:** Variation selectors `U+FE0E` (monochrome text preference) and `U+FE0F` (emoji color preference), ZWJ sequences, Fitzpatrick skin-tone modifiers, regional indicator flags, and keycap sequences MUST be kept intact across shaping runs (including emoji-only lines).
 4. **Legacy API:** `ass_render_frame()` continues to return monochrome masks only; color glyphs require `ASS_Compositor`.
+
+### 5.1 Inherent Color Multiplication Tag (`\mul`)
+
+```abnf
+mul-tag   = "\mul" [ color8-exact ]
+color8-exact = [ "&" ("H" / "h") ] 6HEXDIG [ "&" ]
+; Layout: BB GG RR (exact 6 hex digits, BGR order)
+```
+
+1. **Opt-in & legacy safety:** `\mul` MUST ONLY be parsed when `ASS_FEATURE_COLOR_GLYPHS` is enabled; otherwise it is treated as an unknown tag with zero warnings. The tag name `mul` does not share a prefix with any existing ASS tag (`\c`, `\move`, etc.), so legacy `libass`, MPC-HC, and xy-VSFilter safely ignore it (unlike `\cmul`, which prefix-matches `\c`).
+2. **Semantics:** Multiplies inherent glyph RGB channels (`PLANE_RED`, `PLANE_GREEN`, `PLANE_BLUE`) by the tag's BGR factor (white `&HFFFFFF&` = identity default). It MUST NOT affect alpha, `\1c` text, borders, shadows, or pure `0xFFFF` text-colored COLR parts (for non-linear COLRv1 blend modes where text color is baked into inherent planes, `\mul` affects the blended result).
+3. **Pre-conversion sRGB order:** Multiplication MUST occur in **sRGB before** applying the player's `ass_compositor_set_color_func()` / `33³` color LUT, so emoji fade to black at the same visual rate as text even on PQ or linear-light output.
+4. **Reset, animation & errors:** Empty `\mul` and `\r` MUST reset the factor to white (`0xFFFF, 0xFFFF, 0xFFFF`). `\t(..., \mul...)` MUST interpolate in 16-bit precision. Malformed arguments MUST be ignored with a rate-limited warning. Region keys MUST include the tint factor only when inherent colors are present (`detect_change = 2` on animated tint of color glyphs, `0` on monochrome text).
 
 ---
 
@@ -206,40 +276,41 @@ When `ASS_FEATURE_COLOR_GLYPHS` is enabled on an `ASS_Track` (off by default to 
 
 - Premultiplied alpha (`R, G, B <= A`; `A = 0` transparent, max = opaque), drawn in list order with standard `OVER`: `dst = src + (1 - src_a) * dst`.
 - Internal accumulation MUST use at least 16 bits per component (`uint16_t`) before optional rounding to 8-bit output (`ASS_PIXFMT_RGBA8` / `ASS_PIXFMT_BGRA8`).
-- For HDR typesetting (`PQ` or `HLG`), players MUST use `ASS_PIXFMT_RGBA16` and blend in the video's transfer encoding (PQ or HLG), **not** linear light. *(Rationale: with 8-bit glyph/blur masks, linear-light blending of a 1,000-nit glow jumps from 0 to 3.92 nits = `166.3 ΔE_ITP` at `alpha = 1/255`, whereas 16-bit PQ blending gives a smooth `2.12 ΔE_ITP` transition and `≤ 0.3` of a 10-bit step precision.)*
+- For HDR typesetting (`PQ` or `HLG`) and pre-color-management SDR blending, players MUST use `ASS_PIXFMT_RGBA16` and blend in the video's transfer encoding (not linear light under 8-bit glyph/blur masks). *(Rationale: with 8-bit masks, linear-light blending of a 1,000-nit glow jumps from 0 to 3.92 nits = `166.3 ΔE_ITP` at `alpha = 1/255`, whereas 16-bit PQ blending gives a smooth `2.12 ΔE_ITP` transition and `≤ 0.3` of a 10-bit step precision.)*
 
 ### 6.2 Player Color-Space Mapping Matrix
 
 | Script | Video | `ASS_ROLE_TYPESETTING` | `ASS_ROLE_DIALOGUE` |
 |---|---|---|---|
-| **HDR (`PQ`/`HLG`)** | **HDR (`PQ`/`HLG`)** | Convert to video's primaries & transfer (16-bit `RGBA16`); blend **before tone mapping** and **after peak detection** & scaling. | Keep SDR (`sRGB`), anchored to script `Reference White` (or player `--sub-hdr-peak`, default 203 cd/m²); draw **after tone mapping**. |
-| **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 (assumed 1,000 cd/m² source peak, `Reference White` output max, floored `>= 1.0` cd/m²) + perceptual gamut mapping (IPT/ICtCp). | Treated as standard SDR dialogue. |
+| **HDR (`PQ`/`HLG`)** | **HDR (`PQ`/`HLG`)** | Convert to video's primaries & transfer (16-bit `RGBA16`); blend **before tone/gamut mapping** and **after peak detection** & scaling. | Keep SDR (`sRGB`), anchored to script `Reference White` (or player `--sub-hdr-peak`, default 203 cd/m²); draw **after tone mapping**. |
+| **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 with source peak `max(PeakLuminance or 1000, ReferenceWhite)` and output max `ReferenceWhite` (floored `>= 1.0` cd/m²) + perceptual gamut mapping (IPT/ICtCp). | Treated as standard SDR dialogue. |
 | **SDR (declared headers)** | **HDR** | Render in declared SDR primaries/transfer anchored to `Reference White` (or player override). | Same as typesetting (SDR). |
-| **SDR (untagged / `Video`)** | **SDR** | **MUST NOT convert** due to color headers (legacy VSFilter / `YCbCr Matrix` behavior unchanged). | Same. |
+| **SDR (untagged / `Video`)** | **SDR** | **MUST NOT convert** due to color headers (legacy VSFilter / `YCbCr Matrix` behavior unchanged). Match video's effective transfer (including `srgb_input_trc` for sRGB-tagged video). Blend **before color management** whenever a display ICC profile, `--lut`/`--target-lut`, or differing video/output primaries or transfer functions are active. | Same color space; drawn as normal overlays. |
 | **SDR (`Color Match: Generic`)** | **SDR** | Convert from declared script color space to video SDR color space. | Same. |
 
-### 6.3 Exact Multi-Layer Z-Order When HDR Typesetting Covers Dialogue
+### 6.3 Exact Multi-Layer Z-Order When Pre-Mapped Typesetting Covers Dialogue
 
-When an HDR typesetting region $S$ (premultiplied PQ, alpha $\alpha_S$) appears *above* one or more post-tone-mapping regions $D$ (combined opacity $\alpha_D$) over video $V$ with tone-mapping operator $T(\cdot)$:
+When a pre-color-management typesetting region $S$ (premultiplied in video encoding, alpha $\alpha_S$) appears *above* one or more post-mapping regions $D$ (combined opacity $\alpha_D$) over video $V$ with color/tone/ICC/LUT operator $T(\cdot)$:
 
-1. Blend $S$ onto $V$ pre-tone-mapping: $V_1 = S + (1 - \alpha_S) V$, then tone-map to $T(V_1)$.
-2. For each pixel where $\alpha_D > 0$ and $\alpha_S > 0$, composite the overlapping stack post-tone-mapping so the final pixel satisfies the exact `SRC_ATOP` decomposition:
+1. Blend $S$ onto $V$ pre-mapping: $V_1 = S + (1 - \alpha_S) V$, then map to $T(V_1)$.
+2. For each pixel where $\alpha_D > 0$ and $\alpha_S > 0$, composite the overlapping stack post-mapping so the final pixel satisfies the exact `SRC_ATOP` decomposition:
    $$P = \alpha_D\, S_{\text{disp}} + (1 - \alpha_S)\, D + (1 - \alpha_D)\, T\big(S + (1 - \alpha_S)\, V\big)$$
-   Equivalently, using plain hardware `OVER` (allowing the display pipeline's private tone mapper to process $S$ identically to the video):
+   Equivalently, using plain hardware `OVER`:
    - Scale each underlying `after` layer's effective weight by $\frac{1 - \alpha_S}{1 - \alpha_D \alpha_S}$ (or `0` when $1 - \alpha_D \alpha_S \le 10^{-6}$), and
    - Emit a covering sign patch scaled by $\alpha_D$ (premultiplied color $\alpha_D S$, alpha $\alpha_D \alpha_S$) on top.
-3. Any typesetting pixels extending outside the video rectangle (e.g., letterbox/pillarbox black bars) MAY be drawn post-tone-mapping directly (zero drift over 0-nit black).
+3. Any typesetting pixels extending outside the video rectangle (e.g., letterbox/pillarbox black bars) MAY be drawn post-mapping directly (zero drift over black).
 
 ---
 
 ## 7. Public C API & ABI Contract
 
-- **ABI-extensible structs** (new fields appended at end only): `ASS_Track`, `ASS_Region`, `ASS_Frame`, `ASS_Image`.
+- **Library version:** `LIBASS_VERSION >= 0x01705002` exposes `ASS_Track.PeakLuminance`, `ass_track_get_group()`, and `ass_track_set_group_hidden()`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705002` before reading `track->PeakLuminance` at runtime.
+- **ABI-extensible structs** (new fields appended at end only): `ASS_Track` (`ColorPrimaries`, `TransferFunction`, `ColorMatch`, `ReferenceWhite`, `PeakLuminance`), `ASS_Region` (`role`), `ASS_Frame`, `ASS_Image`.
 - **ABI-frozen array element structs** (`sizeof` MUST NOT change): `ASS_Style`, `ASS_Event`.
 - **Thread safety & lifetimes:**
   - `ASS_Frame` is immutable and atomically reference-counted (`ass_frame_ref` / `ass_frame_unref` are safe on any thread and may outlive `ASS_Compositor`, `ASS_Renderer`, and `ASS_Library`).
   - `ASS_Compositor` MUST be freed before its `ASS_Renderer`. Multiple compositors MAY share one `ASS_Renderer` sequentially (not concurrently).
-  - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, z-order, or 16-bit color changed).
+  - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, z-order, hidden groups, `\mul` on color glyphs, or 16-bit color changed).
 
 ---
 
@@ -247,8 +318,8 @@ When an HDR typesetting region $S$ (premultiplied PQ, alpha $\alpha_S$) appears 
 
 Three conformance profiles are defined and verified by `conformance/`:
 
-1. **Profile A — Parser Conformance:** `[Script Info]` headers (`01`, `02`), role tags (`03`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), C API mutation & ABI checks.
-2. **Profile B — Compositor Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), `detect_change` semantics, and legacy `ass_render_frame()` 8-bit fallback accuracy.
-3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-tone-mapping translucent HDR signs (`avg ΔE_ITP ≤ 2.0`), 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
+1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`), and group syntax/API (`11`).
+2. **Profile B — Compositor Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group hiding collision reset & `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), and legacy `ass_render_frame()` 8-bit fallback accuracy.
+3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-mapping translucent HDR/SDR signs, 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
 
 See [`conformance/README.md`](../conformance/README.md) and [`conformance/manifest.json`](../conformance/manifest.json) for build and execution instructions.

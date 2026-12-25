@@ -1,6 +1,6 @@
 {
-  "spec": "ASS HDR, Wide Color Gamut, Role Separation & Color Glyph Extension Specification",
-  "version": "1.0",
+  "spec": "ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification",
+  "version": "1.1",
   "vectors": [
     {
       "id": "01_headers_valid",
@@ -21,7 +21,7 @@
       "file": "vectors/03_roles_tags_and_fallback.ass",
       "profile": "A",
       "spec_sections": ["3.1"],
-      "description": "Exact {dialogue} and {ts} prefix classification, non-matching comment variants ({TS}, {ts }, {tsk}, mid-line), automatic explicit-override fallback, and layout invariance."
+      "description": "Exact {dialogue} and {ts} prefix classification, non-matching comment variants ({TS}, {ts }, {tsk}, mid-line), and automatic explicit-override fallback."
     },
     {
       "id": "04_roles_zorder_and_overlap",
@@ -64,6 +64,27 @@
       "profile": "C",
       "spec_sections": ["2", "3", "4", "6.1", "6.2", "6.3"],
       "description": "Combined BT.2020 PQ reference script for end-to-end HDR player verification: 10-bit matched patches, 500-nit translucent glow, solid HDR sign over fading SDR dialogue, and premultiplied RGBA16 invariants."
+    },
+    {
+      "id": "10_style_headers_and_overrides",
+      "file": "vectors/10_style_headers_and_overrides.ass",
+      "profile": "A",
+      "spec_sections": ["2.4", "2.7", "3.1", "4.3", "7"],
+      "description": "Peak Luminance header, repeatable [Script Info] Style Role and Style *Colour16 headers (Aegisub-safe, ScaledBorderAndShadow unchanged), header-over-column precedence, and selective style overrides following role while preserving explicit positions/clips."
+    },
+    {
+      "id": "11_groups_and_filtering",
+      "file": "vectors/11_groups_and_filtering.ass",
+      "profile": "B",
+      "spec_sections": ["2.7", "3.3", "7"],
+      "description": "Content groups ({group:...}, Style Group:, combined markers), default Dialogue/Signs mapping, ass_track_get_group() index/pointer stability, ass_track_set_group_hidden() collision reset, and detect_change=2 on paused frames."
+    },
+    {
+      "id": "12_color_glyph_mul_tint",
+      "file": "vectors/12_color_glyph_mul_tint.ass",
+      "profile": "B",
+      "spec_sections": ["5.1"],
+      "description": "Inherent color-glyph RGB tinting (\\mul&HBBGGRR&), \\t() 16-bit interpolation, empty reset, invalid-tag warning, and pre-LUT sRGB multiplication under a non-linear PQ color callback."
     }
   ]
 }
