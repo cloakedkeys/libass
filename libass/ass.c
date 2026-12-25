@@ -740,6 +740,14 @@ int ass_track_is_event_hidden(ASS_Track *track, int eid)
            ass_event_is_hidden(track, track->events + eid);
 }
 
+ASS_RegionRole ass_track_get_event_role(const ASS_Track *track, int eid)
+{
+    if (!track || eid < 0 || eid >= track->n_events)
+        return ASS_ROLE_DIALOGUE;
+    const ASS_Event *event = track->events + eid;
+    return ass_event_role(track, event, ass_event_is_explicit(event));
+}
+
 /**
  * \brief Parse the tail of Dialogue line
  * \param track track

@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705005
+#define LIBASS_VERSION 0x01705006
 
 #ifdef __cplusplus
 extern "C" {
@@ -974,6 +974,20 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
  * empty text.
  */
 int ass_track_is_event_hidden(ASS_Track *track, int eid);
+
+/**
+ * \brief Get the role of an event, see ASS_RegionRole.
+ * This is for applications which have to know it without rendering anything, e.g.
+ * editors. It's the role the event is rendered with, or would be if it's hidden.
+ * No renderer is needed.
+ * Available since LIBASS_VERSION 0x01705006.
+ * \param track track
+ * \param eid index of the event in track->events
+ * \return role of the event. This is ASS_ROLE_DIALOGUE if there is no event with
+ * this index, or if track is NULL. An event without text is treated like one with
+ * an empty text, so it still can have the role of its style.
+ */
+ASS_RegionRole ass_track_get_event_role(const ASS_Track *track, int eid);
 
 /**
  * \brief Deallocate track and all its child objects (styles and events).
