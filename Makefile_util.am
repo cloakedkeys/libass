@@ -29,6 +29,12 @@ test_color_headers_SOURCES = test/color_headers.c
 test_color_headers_LDADD = libass/libass.la
 test_color_headers_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/role_size
+TESTS += test/role_size$(EXEEXT)
+test_role_size_SOURCES = test/role_size.c
+test_role_size_LDADD = libass/libass.la
+test_role_size_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/deep_colors
 TESTS += test/deep_colors$(EXEEXT)
 test_deep_colors_SOURCES = test/deep_colors.c

@@ -102,7 +102,15 @@ typedef struct {
     double fit_width;           // content frame width without zoom & pan (fit to screen & letterboxed)
     double fit_height;          // content frame height without zoom & pan (fit to screen & letterboxed)
     double par_scale_x;         // x scale applied to all glyphs to preserve text aspect ratio
+
+    // Only different from the above for roles with their own size. There, only the
+    // content has a size in whole pixels, so the frame is rounded outwards.
+    double exact_width, exact_height;
+    double offset_x, offset_y;  // where the frame really starts, less than a pixel
+    double scale_x, scale_y;    // pixels per pixel of the screen
 } FrameGeometry;
+
+#define N_ROLES 2
 
 // a rendered event
 typedef struct {
@@ -111,6 +119,7 @@ typedef struct {
     int detect_collisions;
     int shift_direction;
     ASS_Event *event;
+    const FrameGeometry *frame;
 } EventImages;
 
 typedef enum {
@@ -366,6 +375,8 @@ struct ass_renderer {
 
     // frame-global data
     FrameGeometry frame;
+    FrameGeometry role_frames[N_ROLES];     // same as frame, unless there is a size:
+    ASS_Vector role_sizes[N_ROLES];         // only set by ASS_Compositor while rendering
     ASS_Track *track;
     long long time;             // frame's timestamp, ms
 
@@ -378,8 +389,9 @@ struct ass_renderer {
 };
 
 typedef struct render_priv {
-    int top, height, left, width;
+    int top, height, left, width;   // in pixels of the screen
     int render_id;
+    double scale_x, scale_y;    // see FrameGeometry, as they affect rounding
 } RenderPriv;
 
 typedef struct {

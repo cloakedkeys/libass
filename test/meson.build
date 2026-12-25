@@ -57,6 +57,15 @@ test('deep_colors', executable(
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
 
+test('role_size', executable(
+    'test_role_size',
+    files('role_size.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
 test('roles', executable(
     'test_roles',
     files('roles.c'),

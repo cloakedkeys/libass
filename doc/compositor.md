@@ -173,6 +173,22 @@ gets the font and colors of the user, but not the alignment and margins. Without
   it had the role of this region, and the order is still right.
 
 
+### Signs in the resolution of the video
+
+Signs often consist of several shapes next to each other. If the video is scaled, their
+edges are usually between two pixels of the screen, and what is behind them shines through.
+To avoid this, let the compositor render typesetting in the size of the video, and scale
+the result like the video:
+
+```c
+ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, video_w, video_h);
+```
+
+Dialogue still uses all pixels of the screen. If the video is smaller than the screen, this is
+also faster. Regions for typesetting then use pixels of the video, so `(0, 0)` is its top left
+corner, and positions in black bars can be negative. See `ass.h` for how to draw them.
+
+
 Groups
 ------
 

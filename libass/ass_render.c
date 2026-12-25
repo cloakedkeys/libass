@@ -266,7 +266,7 @@ static double x2scr_left(RenderContext *state, double x)
     if (state->explicit || !render_priv->settings.use_margins)
         return x2scr_pos(state, x);
     return x * state->frame->fit_width / state->frame->par_scale_x /
-        render_priv->track->PlayResX;
+        render_priv->track->PlayResX + state->frame->offset_x;
 }
 static double x2scr_right(RenderContext *state, double x)
 {
@@ -275,7 +275,7 @@ static double x2scr_right(RenderContext *state, double x)
         return x2scr_pos(state, x);
     return x * state->frame->fit_width / state->frame->par_scale_x /
         render_priv->track->PlayResX +
-        (state->frame->width - state->frame->fit_width);
+        (state->frame->exact_width - state->frame->fit_width) + state->frame->offset_x;
 }
 static double x2scr_pos_scaled(const RenderContext *state, double x)
 {
@@ -297,7 +297,7 @@ static double y2scr(RenderContext *state, double y)
         return y2scr_pos(state, y);
     return y * state->frame->fit_height /
         render_priv->track->PlayResY +
-        (state->frame->height - state->frame->fit_height) * 0.5;
+        (state->frame->exact_height - state->frame->fit_height) * 0.5 + state->frame->offset_y;
 }
 
 // the same for toptitles
@@ -307,7 +307,7 @@ static double y2scr_top(RenderContext *state, double y)
     if (state->explicit || !render_priv->settings.use_margins)
         return y2scr_pos(state, y);
     return y * state->frame->fit_height /
-        render_priv->track->PlayResY;
+        render_priv->track->PlayResY + state->frame->offset_y;
 }
 // the same for subtitles
 static double y2scr_sub(RenderContext *state, double y)
@@ -317,7 +317,7 @@ static double y2scr_sub(RenderContext *state, double y)
         return y2scr_pos(state, y);
     return y * state->frame->fit_height /
         render_priv->track->PlayResY +
-        (state->frame->height - state->frame->fit_height);
+        (state->frame->exact_height - state->frame->fit_height) + state->frame->offset_y;
 }
 
 /*
@@ -1267,7 +1267,6 @@ init_render_context(RenderContext *state, ASS_Event *event)
     ASS_Renderer *render_priv = state->renderer;
 
     state->event = event;
-    state->frame = &render_priv->frame;
     state->parsed_tags = 0;
     state->evt_type = EVENT_NORMAL;
 
@@ -1295,6 +1294,7 @@ init_render_context(RenderContext *state, ASS_Event *event)
     ass_apply_transition_effects(state);
     state->explicit = ass_event_is_explicit(event);
     state->role = ass_event_role(render_priv->track, event, state->explicit);
+    state->frame = &render_priv->role_frames[state->role];
 
     ass_reset_render_context(state, NULL);
     state->alignment = state->style->Alignment;
@@ -1848,7 +1848,7 @@ static void measure_text(RenderContext *state)
     assert(cur_line == text_info->n_lines - 1);
     measure_text_on_eol(state, scale, cur_line,
             max_asc, max_desc, max_border_x, max_border_y);
-    text_info->height += cur_line * render_priv->settings.line_spacing;
+    text_info->height += cur_line * (render_priv->settings.line_spacing * state->frame->scale_y);
 }
 
 /**
@@ -2456,7 +2456,7 @@ static void reorder_text(RenderContext *state)
             pen.x = 0;
             pen.y += double_to_d6(text_info->lines[lineno-1].desc);
             pen.y += double_to_d6(text_info->lines[lineno].asc);
-            pen.y += double_to_d6(render_priv->settings.line_spacing);
+            pen.y += double_to_d6(render_priv->settings.line_spacing * state->frame->scale_y);
             lineno++;
         }
         if (info->skip)
@@ -3255,6 +3255,7 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     event_images->detect_collisions = state->detect_collisions;
     event_images->shift_direction = (valign == VALIGN_SUB) ? -1 : 1;
     event_images->event = event;
+    event_images->frame = state->frame;
     event_images->imgs = render_text(state);
 
     if (state->border_style == 4)
@@ -3294,6 +3295,51 @@ static void setup_shaper(ASS_Shaper *shaper, ASS_Renderer *render_priv)
 #endif
     ass_shaper_set_whole_text_layout(shaper,
             track->parser_priv->feature_flags & FEATURE_MASK(ASS_FEATURE_WHOLE_TEXT_LAYOUT));
+}
+
+/**
+ * \brief Get the geometry for rendering a role with another size.
+ * \param size size of the content, or 0 if it's the same as usual
+ * \return false if the frame would be too large, or too far away from the content
+ */
+static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_Vector size)
+{
+    *dst = *frame;
+    if (!size.x)
+        return true;
+
+    double scale_x = (double) size.x / frame->content_width;
+    double scale_y = (double) size.y / frame->content_height;
+    // The content has to start and end at whole pixels, to match those of a video
+    double left = ceil(frame->left_margin * scale_x);
+    double top = ceil(frame->top_margin * scale_y);
+    double width = left + size.x +
+        ceil(((double) frame->width - frame->left_margin - frame->content_width) * scale_x);
+    double height = top + size.y +
+        ceil(((double) frame->height - frame->top_margin - frame->content_height) * scale_y);
+    if (!(width >= 1 && height >= 1 && width * height <= FFMIN(INT_MAX, SIZE_MAX)))
+        return false;
+    // Everything within the frame also needs a position relative to the content
+    if (!(left <= INT_MAX && width - left <= INT_MAX &&
+            top <= INT_MAX && height - top <= INT_MAX))
+        return false;
+
+    dst->width = width;
+    dst->height = height;
+    dst->left_margin = left;
+    dst->top_margin = top;
+    dst->content_width = size.x;
+    dst->content_height = size.y;
+    dst->fit_width = frame->fit_width * scale_x;
+    dst->fit_height = frame->fit_height * scale_y;
+    dst->par_scale_x = frame->par_scale_x * (scale_x / scale_y);
+    dst->exact_width = frame->width * scale_x;
+    dst->exact_height = frame->height * scale_y;
+    dst->offset_x = left - frame->left_margin * scale_x;
+    dst->offset_y = top - frame->top_margin * scale_y;
+    dst->scale_x = scale_x;
+    dst->scale_y = scale_y;
+    return true;
 }
 
 /**
@@ -3348,6 +3394,11 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
     }
     render_priv->frame.par_scale_x = par;
 
+    for (int role = 0; role < N_ROLES; role++)
+        if (!init_role_frame(&render_priv->role_frames[role], &render_priv->frame,
+                             render_priv->role_sizes[role]))
+            return false;
+
     render_priv->prev_images_root = render_priv->images_root;
     render_priv->images_root = NULL;
 
@@ -3372,16 +3423,21 @@ static int cmp_event_layer(const void *p1, const void *p2)
 }
 
 static ASS_RenderPriv *get_render_priv(ASS_Renderer *render_priv,
-                                       ASS_Event *event)
+                                       const EventImages *ei)
 {
+    ASS_Event *event = ei->event;
     if (!event->render_priv) {
         event->render_priv = calloc(1, sizeof(ASS_RenderPriv));
         if (!event->render_priv)
             return NULL;
     }
-    if (render_priv->render_id != event->render_priv->render_id) {
+    if (render_priv->render_id != event->render_priv->render_id ||
+            ei->frame->scale_x != event->render_priv->scale_x ||
+            ei->frame->scale_y != event->render_priv->scale_y) {
         memset(event->render_priv, 0, sizeof(ASS_RenderPriv));
         event->render_priv->render_id = render_priv->render_id;
+        event->render_priv->scale_x = ei->frame->scale_x;
+        event->render_priv->scale_y = ei->frame->scale_y;
     }
 
     return event->render_priv;
@@ -3400,9 +3456,35 @@ static int cmp_rect_y0(const void *p1, const void *p2)
     return ((Rect *) p1)->y0 - ((Rect *) p2)->y0;
 }
 
-static void
-shift_event(ASS_Renderer *render_priv, EventImages *ei, int shift)
+/**
+ * \brief Get the position of an event in pixels of the screen.
+ */
+static Rect event_rect(const EventImages *ei)
 {
+    const FrameGeometry *frame = ei->frame;
+    if (frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y)
+        return (Rect) { ei->left, ei->top, ei->left + ei->width, ei->top + ei->height };
+
+    const double limit = 1 << 29;
+    double x0 = floor((ei->left - frame->offset_x) / frame->scale_x);
+    double y0 = floor((ei->top - frame->offset_y) / frame->scale_y);
+    double x1 = ceil((ei->left - frame->offset_x + ei->width) / frame->scale_x);
+    double y1 = ceil((ei->top - frame->offset_y + ei->height) / frame->scale_y);
+    return (Rect) {
+        FFMINMAX(x0, -limit, limit), FFMINMAX(y0, -limit, limit),
+        FFMINMAX(x1, -limit, limit), FFMINMAX(y1, -limit, limit),
+    };
+}
+
+/**
+ * \param shift in pixels of the screen
+ */
+static void
+shift_event(EventImages *ei, int shift)
+{
+    if (ei->frame->scale_y != 1)
+        shift = lround(FFMINMAX(shift * ei->frame->scale_y, -(1 << 29), 1 << 29));
+
     ASS_Image *cur = ei->imgs;
     while (cur) {
         cur->dst_y += shift;
@@ -3413,8 +3495,8 @@ shift_event(ASS_Renderer *render_priv, EventImages *ei, int shift)
             cur->bitmap += clip * cur->stride;
             cur->dst_y = 0;
         }
-        if (cur->dst_y + cur->h >= render_priv->frame.height) {
-            int clip = cur->dst_y + cur->h - render_priv->frame.height;
+        if (cur->dst_y + cur->h >= ei->frame->height) {
+            int clip = cur->dst_y + cur->h - ei->frame->height;
             cur->h -= clip;
         }
         if (cur->h <= 0) {
@@ -3474,14 +3556,15 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
         // zero-area events are therefore effectively fixed as well
         if (!imgs[i].detect_collisions || !imgs[i].height  || !imgs[i].width)
             continue;
-        priv = get_render_priv(render_priv, imgs[i].event);
+        priv = get_render_priv(render_priv, imgs + i);
         if (priv && priv->height > 0) { // it's a fixed event
+            Rect cur = event_rect(imgs + i);
             Rect s;
             s.y0 = priv->top;
             s.y1 = priv->top + priv->height;
             s.x0 = priv->left;
             s.x1 = priv->left + priv->width;
-            if (priv->height != imgs[i].height) {       // no, it's not
+            if (priv->height != cur.y1 - cur.y0) {      // no, it's not
                 ass_msg(render_priv->library, MSGL_WARN,
                         "Event height has changed");
                 priv->top = 0;
@@ -3502,7 +3585,7 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
                 used[cnt_used].x0 = priv->left;
                 used[cnt_used].x1 = priv->left + priv->width;
                 cnt_used++;
-                shift_event(render_priv, imgs + i, priv->top - imgs[i].top);
+                shift_event(imgs + i, priv->top - cur.y0);
             }
         }
     }
@@ -3513,22 +3596,18 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
         ASS_RenderPriv *priv;
         if (!imgs[i].detect_collisions || !imgs[i].height  || !imgs[i].width)
             continue;
-        priv = get_render_priv(render_priv, imgs[i].event);
+        priv = get_render_priv(render_priv, imgs + i);
         if (priv && priv->height == 0) {        // not a fixed event
             int shift;
-            Rect s;
-            s.y0 = imgs[i].top;
-            s.y1 = imgs[i].top + imgs[i].height;
-            s.x0 = imgs[i].left;
-            s.x1 = imgs[i].left + imgs[i].width;
+            Rect s = event_rect(imgs + i);
             shift = fit_rect(&s, used, &cnt_used, imgs[i].shift_direction);
             if (shift)
-                shift_event(render_priv, imgs + i, shift);
+                shift_event(imgs + i, shift);
             // make it fixed
-            priv->top = imgs[i].top;
-            priv->height = imgs[i].height;
-            priv->left = imgs[i].left;
-            priv->width = imgs[i].width;
+            priv->top = s.y0 + shift;
+            priv->height = s.y1 - s.y0;
+            priv->left = s.x0;
+            priv->width = s.x1 - s.x0;
         }
 
     }
