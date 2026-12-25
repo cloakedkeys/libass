@@ -132,6 +132,7 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
 
     priv->library = library;
     priv->ftlibrary = ft;
+    priv->renderer_id = ass_counter_next(&library->last_renderer_id);
     // images_root and related stuff is zero-filled in calloc
 
     unsigned flags = ASS_CPU_FLAG_ALL;
@@ -3127,8 +3128,10 @@ static ASS_RenderPriv *get_render_priv(ASS_Renderer *render_priv,
         if (!event->render_priv)
             return NULL;
     }
-    if (render_priv->render_id != event->render_priv->render_id) {
+    if (render_priv->renderer_id != event->render_priv->renderer_id ||
+            render_priv->render_id != event->render_priv->render_id) {
         memset(event->render_priv, 0, sizeof(ASS_RenderPriv));
+        event->render_priv->renderer_id = render_priv->renderer_id;
         event->render_priv->render_id = render_priv->render_id;
     }
 
