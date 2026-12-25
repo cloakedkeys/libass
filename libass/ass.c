@@ -529,7 +529,7 @@ static int parse_role(char *str)
     return parse_enum_header(str, values) - 2;
 }
 
-static double parse_reference_white(char *str)
+static double parse_luminance(char *str)
 {
     skip_spaces(&str);
     char *end;
@@ -890,7 +890,9 @@ void ass_process_force_style(ASS_Track *track)
         else if (!ass_strcasecmp(*fs, "Color Match"))
             track->ColorMatch = parse_color_match(token);
         else if (!ass_strcasecmp(*fs, "Reference White"))
-            track->ReferenceWhite = parse_reference_white(token);
+            track->ReferenceWhite = parse_luminance(token);
+        else if (!ass_strcasecmp(*fs, "Peak Luminance"))
+            track->PeakLuminance = parse_luminance(token);
 
         dt = strrchr(*fs, '.');
         if (dt) {
@@ -1385,7 +1387,10 @@ static int process_info_line(ASS_Track *track, char *str)
         track->ColorMatch = parse_color_match(str + 12);
     } else if (!strncmp(str, "Reference White:", 16)) {
         check_duplicate_info_line(track, SINFO_REFWHITE, "Reference White");
-        track->ReferenceWhite = parse_reference_white(str + 16);
+        track->ReferenceWhite = parse_luminance(str + 16);
+    } else if (!strncmp(str, "Peak Luminance:", 15)) {
+        check_duplicate_info_line(track, SINFO_PEAK, "Peak Luminance");
+        track->PeakLuminance = parse_luminance(str + 15);
     } else if (!strncmp(str, "Style ", 6)) {
         process_style_header(track, str + 6);
     } else if (!strncmp(str, "Language:", 9)) {

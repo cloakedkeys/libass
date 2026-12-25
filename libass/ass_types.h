@@ -280,6 +280,10 @@ typedef enum ASS_YCbCrMatrix {
  *  - Typesetting of a script for HDR uses the declared color space. If the
  *    video uses the same, it should be displayed just like the video, including
  *    any tone mapping. Dialogue is always SDR, see ASS_RegionRole in ass.h.
+ *  - If typesetting for HDR has to be converted to SDR without a video for HDR,
+ *    e.g. because of a different release, "Peak Luminance" is the luminance which
+ *    becomes white. If it's missing, use 1000 cd/m^2. Everything brighter gets
+ *    the same color. With a video for HDR, it doesn't matter.
  */
 
 // "Color Primaries" header
@@ -363,6 +367,10 @@ typedef struct ass_track {
     ASS_ColorMatch ColorMatch;
     double ReferenceWhite;  // luminance of SDR white in cd/m^2, at most 10000;
                             // 0 if the header is missing or invalid
+
+    // Only available if ass_library_version() is at least 0x01705002
+    double PeakLuminance;   // luminance of the brightest color in cd/m^2, with
+                            // the same range as ReferenceWhite
 
     // New fields can be added here in new ABI-compatible library releases.
 } ASS_Track;
