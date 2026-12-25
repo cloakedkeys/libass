@@ -64,7 +64,9 @@ typedef struct {
     uint32_t clip_inverse;
     uint32_t color;
     int32_t x, y, w, h;         // position is relative to the region
-    uint16_t rgb[3], padding;
+    uint16_t rgb[3];
+    uint16_t mul[3];            // 0 without inherent colors, as it doesn't matter
+    uint32_t padding;
 } ImageKey;
 
 typedef struct {
@@ -349,6 +351,12 @@ static size_t find_rects(Rect *rects, size_t max_rects, const ASS_Image *const *
     return n_rects;
 }
 
+static inline bool has_inherent_colors(const ASS_Image *img)
+{
+    const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
+    return priv->source && img->type == IMAGE_TYPE_CHARACTER && priv->source->bm.color;
+}
+
 static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
 {
     const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
@@ -360,6 +368,8 @@ static ImageKey image_key(const ASS_Image *img, const ASS_Region *region)
         .h = img->h,
         .rgb = { priv->rgb[0], priv->rgb[1], priv->rgb[2] },
     };
+    if (has_inherent_colors(img))
+        memcpy(key.mul, priv->mul, sizeof(key.mul));
     if (priv->clip) {
         // The buffer is specific to this frame, but not what it was made from
         key.source = (uintptr_t) priv->unclipped;
@@ -591,14 +601,15 @@ static void lookup_color(const uint16_t (*table)[3], const float rgb[3], float o
 /**
  * \brief Get premultiplied 16-bit components of an inherent color.
  * \param rgb premultiplied by alpha
+ * \param mul factors from 0 to 1, in the color space of the font
  */
 static inline void convert_inherent_color(const uint16_t (*table)[3], const uint8_t rgb[3],
-                                          uint8_t alpha, uint16_t out[3])
+                                          uint8_t alpha, const float mul[3], uint16_t out[3])
 {
     // Conversion isn't linear, so it has to be done without alpha
     float color[3], res[3];
     for (int i = 0; i < 3; i++)
-        color[i] = rgb[i] / (float) alpha;
+        color[i] = rgb[i] / (float) alpha * mul[i];
     lookup_color(table, color, res);
     for (int i = 0; i < 3; i++)
         out[i] = FFMIN(res[i] * (alpha / 255.f) + 0.5f, 257 * alpha);
@@ -622,27 +633,30 @@ static const Bitmap *get_source(const ASS_Image *img, ptrdiff_t *offset, int *cl
     return bm;
 }
 
-static inline bool has_inherent_colors(const ASS_Image *img)
-{
-    const ASS_ImagePriv *priv = (const ASS_ImagePriv *) img;
-    return priv->source && img->type == IMAGE_TYPE_CHARACTER && priv->source->bm.color;
-}
-
 /**
- * \brief Same as MixColorsFunc, but also converts inherent colors.
+ * \brief Same as MixColorsFunc, but also multiplies and converts inherent colors.
+ * \param mul factors for red, green and blue, applied before converting
  */
 static void mix_converted_colors(const ASS_Compositor *comp, ASS_RegionRole role,
                                  uint16_t *dst, const uint8_t *const src[N_COLOR_PLANES],
-                                 const uint16_t text_color[4], int width)
+                                 const uint16_t text_color[4], const uint16_t mul[3], int width)
 {
-    const uint16_t (*table)[3] = (const uint16_t (*)[3]) comp->color_tables[role];
+    const uint16_t (*table)[3] =
+        comp->convert ? (const uint16_t (*)[3]) comp->color_tables[role] : NULL;
+    const float factors[3] = { mul[0] / 65535.f, mul[1] / 65535.f, mul[2] / 65535.f };
     int red = comp->format == ASS_PIXFMT_BGRA8 ? 4 : 2;
     for (int x = 0; x < width; x++, dst += 4) {
         uint32_t text = src[0][x], alpha = src[1][x];
         dst[0] = dst[1] = dst[2] = 0;
         if (alpha) {
             const uint8_t rgb[3] = { src[red][x], src[3][x], src[6 - red][x] };
-            convert_inherent_color(table, rgb, alpha, dst);
+            if (table) {
+                convert_inherent_color(table, rgb, alpha, factors, dst);
+            } else {
+                dst[red - 2] = mul_16bit(257 * rgb[0], mul[0]);
+                dst[1]       = mul_16bit(257 * rgb[1], mul[1]);
+                dst[4 - red] = mul_16bit(257 * rgb[2], mul[2]);
+            }
         }
         for (int i = 0; i < 3; i++)
             dst[i] += mul_16bit(257 * text, text_color[i]);
@@ -693,6 +707,7 @@ static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
         { PLANE_TEXT, PLANE_ALPHA, PLANE_BLUE, PLANE_GREEN, PLANE_RED  },
     };
     const uint8_t *order = orders[comp->format == ASS_PIXFMT_BGRA8];
+    const bool tinted = (priv->mul[0] & priv->mul[1] & priv->mul[2]) != 0xFFFF;
     enum { MAX_WIDTH = 64 };
     uint16_t src[4 * MAX_WIDTH], k[MAX_WIDTH];
     for (int i = 0; i < MAX_WIDTH; i++)
@@ -706,8 +721,8 @@ static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
                 planes[i] = bm->color[order[i]].buffer + offset + y * bm->stride + x;
             if (clip)
                 get_clip(priv, x, y + clip_row, width, opacity, k);
-            if (comp->convert)
-                mix_converted_colors(comp, role, src, planes, text_color, width);
+            if (comp->convert || tinted)
+                mix_converted_colors(comp, role, src, planes, text_color, priv->mul, width);
             else
                 engine->mix_colors(src, planes, text_color, width);
             engine->blend_pixels(dst + 4 * x, src, k, width);

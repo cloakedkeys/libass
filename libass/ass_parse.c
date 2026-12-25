@@ -156,19 +156,24 @@ static void change_color(uint32_t *var, uint32_t new, double pwr)
     (*var) = (ass_bswap32(cc & 0xffffff)) | _a(*var);
 }
 
+// Like change_color, but with 16 bits
+static void change_rgb16(uint16_t rgb[3], const uint16_t new[3], double pwr)
+{
+    for (int i = 0; i < 3; i++) {
+        double val = calc_anim(new[i], rgb[i], pwr);
+        // Written such that NaN becomes 0
+        rgb[i] = val > 0 ? FFMIN(val, 65535) + 0.5 : 0;
+    }
+}
+
 /**
  * \brief Like change_color, but for one of the current colors and with 16 bits.
  */
 static void change_color16(RenderContext *state, int index, const uint16_t new[3],
                            double pwr)
 {
-    uint16_t *rgb = state->c16[index];
-    for (int i = 0; i < 3; i++) {
-        double val = calc_anim(new[i], rgb[i], pwr);
-        // Written such that NaN becomes 0
-        rgb[i] = val > 0 ? FFMIN(val, 65535) + 0.5 : 0;
-    }
-    state->c[index] = rgb16_to_color(rgb, state->c[index]);
+    change_rgb16(state->c16[index], new, pwr);
+    state->c[index] = rgb16_to_color(state->c16[index], state->c[index]);
 }
 
 /**
@@ -832,6 +837,20 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
                 ass_msg(render_priv->library, MSGL_WARN, "Ignoring invalid \\%dhc%.*s, "
                         "further ones won't be reported",
                         index + 1, (int) (args->end - args->start), args->start);
+            }
+        } else if ((render_priv->track->parser_priv->feature_flags &
+                    FEATURE_MASK(ASS_FEATURE_COLOR_GLYPHS)) && tag("mul")) {
+            // The name must not start with the one of any other tag, like \c
+            uint16_t rgb[3] = { 0xFFFF, 0xFFFF, 0xFFFF };
+            if (!nargs)
+                change_rgb16(state->mul, rgb, 1);
+            else if (ass_parse_color8(args->start, args->end, rgb))
+                change_rgb16(state->mul, rgb, pwr);
+            else if (!render_priv->track->parser_priv->warned_color_tag) {
+                render_priv->track->parser_priv->warned_color_tag = true;
+                ass_msg(render_priv->library, MSGL_WARN, "Ignoring invalid \\mul%.*s, "
+                        "further ones won't be reported",
+                        (int) (args->end - args->start), args->start);
             }
         } else if (tag("1a")) {
             if (nargs) {

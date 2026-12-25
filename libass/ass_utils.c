@@ -262,22 +262,21 @@ void ass_utf16be_to_utf8(char *dst, size_t dst_size, uint8_t *src, size_t src_si
 }
 
 /**
- * \brief Parse a color with 16 bits per component: &HBBBBGGGGRRRR&
- * The prefix and the & at the end are optional, but unlike for colors with
- * 8 bits, everything else has to be exact.
- * \param rgb unchanged on failure
+ * \brief Parse a color, but unlike for \c, only if it's completely valid.
+ * \param digits hexadecimal digits per component
  */
-bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3])
+static bool parse_exact_color(const char *str, const char *end, int digits,
+                              uint16_t rgb[3])
 {
     if (end - str >= 2 && str[0] == '&' && (str[1] == 'H' || str[1] == 'h'))
         str += 2;
     if (end > str && end[-1] == '&')
         end--;
-    if (end - str != 12)
+    if (end - str != 3 * digits)
         return false;
 
     uint16_t bgr[3] = {0};
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 3 * digits; i++) {
         char c = str[i];
         int digit;
         if (c >= '0' && c <= '9')
@@ -288,10 +287,34 @@ bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3])
             digit = c - 'A' + 10;
         else
             return false;
-        bgr[i / 4] = bgr[i / 4] << 4 | digit;
+        bgr[i / digits] = bgr[i / digits] << 4 | digit;
     }
     for (int i = 0; i < 3; i++)
         rgb[i] = bgr[2 - i];
+    return true;
+}
+
+/**
+ * \brief Parse a color with 16 bits per component: &HBBBBGGGGRRRR&
+ * The prefix and the & at the end are optional, but unlike for colors with
+ * 8 bits, everything else has to be exact.
+ * \param rgb unchanged on failure
+ */
+bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3])
+{
+    return parse_exact_color(str, end, 4, rgb);
+}
+
+/**
+ * \brief Parse a color like &HBBGGRR&, with exactly 6 digits.
+ * \param rgb out: components with 16 bits
+ */
+bool ass_parse_color8(const char *str, const char *end, uint16_t rgb[3])
+{
+    if (!parse_exact_color(str, end, 2, rgb))
+        return false;
+    for (int i = 0; i < 3; i++)
+        rgb[i] *= 257;
     return true;
 }
 

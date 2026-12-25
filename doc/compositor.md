@@ -284,10 +284,17 @@ Color glyphs are disabled by default, as VSFilter doesn't support them. If
   Attached fonts are preferred.
 - Borders, shadows, blur, clips, fades, karaoke and transforms work as usual.
   `\1c` only affects parts of glyphs which use the color of the text.
+- `\mul&HBBGGRR&` multiplies the other colors of glyphs, e.g. to match the light of a scene.
+  It can be animated, so everything can fade to black with
+  `{\t(0,500,\1c&H000000&\3c&H000000&\mul&H000000&)}`. The value needs exactly 6 hexadecimal
+  digits, anything else is ignored with a warning. Without a value, and after `\r`, it's white,
+  which doesn't change anything. This is done in sRGB, before the function set by
+  `ass_compositor_set_color_func()` is called. Other renderers ignore this tag.
 - If `COLR` version 1 uses the color of the text in a blend mode like multiply, the
-  glyph is rendered again for each color. This is done in sRGB, before the function
-  set by `ass_compositor_set_color_func()` is called. While `\kf` changes the color
-  of such a glyph, blending uses the one at its center. Emoji fonts don't do this.
+  glyph is rendered again for each color, and `\mul` affects all of it. This is done in
+  sRGB, before the function set by `ass_compositor_set_color_func()` is called. While `\kf`
+  changes the color of such a glyph, blending uses the one at its center. Emoji fonts don't
+  do this.
 - `ass_render_frame()` never returns inherent colors. It uses the shapes of these
   glyphs with the color of the text.
 

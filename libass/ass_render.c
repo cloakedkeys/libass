@@ -239,6 +239,7 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
     img->result.bitmap = bitmap;
     img->result.color = color;
     memcpy(img->rgb, rgb, sizeof(img->rgb));
+    memset(img->mul, 0xFF, sizeof(img->mul));
     img->result.dst_x = dst_x;
     img->result.dst_y = dst_y;
 
@@ -951,6 +952,7 @@ static ASS_Image *render_text(RenderContext *state)
         if (!info->bm)
             continue;
 
+        ASS_Image **first = tail;
         if ((info->effect_type == EF_KARAOKE)
                 || (info->effect_type == EF_KARAOKE_KO)) {
             if (info->effect_timing > 0)
@@ -974,6 +976,9 @@ static ASS_Image *render_text(RenderContext *state)
                 render_glyph(state, info->bm, info->x, info->y,
                              info->c[0], info->c16[0], 0, info->c16[0],
                              1000000, tail, IMAGE_TYPE_CHARACTER, info->image);
+
+        for (ASS_Image **img = first; img != tail; img = &(*img)->next)
+            memcpy(((ASS_ImagePriv *) *img)->mul, info->mul, sizeof(info->mul));
     }
 
     *tail = 0;
@@ -1225,6 +1230,7 @@ void ass_reset_render_context(RenderContext *state, ASS_Style *style)
     state->c[3] = style->BackColour;
     memcpy(state->c16, state->style_c16, sizeof(state->c16));
     memset(state->replaceable, 0, sizeof(state->replaceable));
+    memset(state->mul, 0xFF, sizeof(state->mul));
     state->flags =
         (style->Underline ? DECO_UNDERLINE : 0) |
         (style->StrikeOut ? DECO_STRIKETHROUGH : 0);
@@ -2269,6 +2275,7 @@ static void split_style_runs(RenderContext *state)
             last->c[2] != info->c[2] ||
             last->c[3] != info->c[3] ||
             memcmp(last->c16, info->c16, sizeof(info->c16)) ||
+            memcmp(last->mul, info->mul, sizeof(info->mul)) ||
             last->be != info->be ||
             last->blur != info->blur ||
             last->shadow_x != info->shadow_x ||
@@ -2368,6 +2375,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
         for (int i = 0; i < 4; i++)
             info->c[i] = state->c[i];
         memcpy(info->c16, state->c16, sizeof(info->c16));
+        memcpy(info->mul, state->mul, sizeof(info->mul));
 
         info->effect_type = state->effect_type;
         info->effect_timing = state->effect_timing;
@@ -2772,6 +2780,7 @@ static void render_and_combine_glyphs(RenderContext *state,
 
                 memcpy(&current_info->c, &info->c, sizeof(info->c));
                 memcpy(current_info->c16, info->c16, sizeof(info->c16));
+                memcpy(current_info->mul, info->mul, sizeof(info->mul));
                 for (int i = 0; i < 4; i++)
                     ass_apply_fade(&current_info->c[i], info->fade);
 

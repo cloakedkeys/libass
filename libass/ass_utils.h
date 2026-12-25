@@ -173,6 +173,7 @@ void ass_msg(ASS_Library *priv, int lvl, const char *fmt, ...);
 char *ass_normalize_style_name(char *name);
 int ass_lookup_style(ASS_Track *track, char *name);
 bool ass_parse_color16(const char *str, const char *end, uint16_t rgb[3]);
+bool ass_parse_color8(const char *str, const char *end, uint16_t rgb[3]);
 
 /* defined in ass_strtod.c */
 double ass_strtod(const char *string, char **endPtr);
