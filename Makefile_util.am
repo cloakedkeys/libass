@@ -47,6 +47,12 @@ test_hdr_to_sdr_SOURCES = test/hdr_to_sdr.c
 test_hdr_to_sdr_LDADD = libass/libass.la -lm
 test_hdr_to_sdr_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/stacked_blur
+TESTS += test/stacked_blur$(EXEEXT)
+test_stacked_blur_SOURCES = test/stacked_blur.c
+test_stacked_blur_LDADD = libass/libass.la
+test_stacked_blur_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/role_size
 TESTS += test/role_size$(EXEEXT)
 test_role_size_SOURCES = test/role_size.c

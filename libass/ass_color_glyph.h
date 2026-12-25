@@ -65,6 +65,7 @@ bool ass_is_translucent(const Bitmap *bm);
  * \brief Like ass_synth_blur, but also handles color planes.
  */
 void ass_synth_blur_color(const BitmapEngine *engine, Bitmap *bm, int be,
-                          double blur_r2x, double blur_r2y, ASS_ScratchBuffer *scratch);
+                          double blur_r2x, double blur_r2y, int dither,
+                          ASS_ScratchBuffer *scratch);
 
 #endif /* LIBASS_COLOR_GLYPH_H */

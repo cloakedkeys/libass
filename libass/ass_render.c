@@ -2673,6 +2673,72 @@ static void clip_color_run(const FrameGeometry *frame, CompositeHashKey *key, AS
 }
 
 // Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
+/**
+ * \brief Get the number of blurred events before the current one which overlap with it
+ *
+ * These are rounded differently. Only events with the same number can share bitmaps,
+ * so it has to be 0 without overlap, e.g. for gradients made of clipped events.
+ * If there are lots of events, only the last ones are considered.
+ */
+static unsigned get_blur_layer(RenderContext *state, unsigned nb_bitmaps)
+{
+    ASS_Renderer *render_priv = state->renderer;
+    const TextInfo *text_info = &state->text_info;
+    const FrameGeometry *frame = state->frame;
+
+    ASS_Rect rect;
+    rectangle_reset(&rect);
+    for (unsigned i = 0; i < nb_bitmaps; i++) {
+        const CombinedBitmapInfo *info = &text_info->combined_bitmaps[i];
+        if (!info->filter.blur_x && !info->filter.blur_y)
+            continue;
+        ASS_Rect run;
+        rectangle_reset(&run);
+        for (size_t j = 0; j < info->bitmap_count; j++) {
+            const BitmapRef *ref = &text_info->bitmap_refs[info->bitmap_offset + j];
+            if (ref->bm)
+                rectangle_combine(&run, ref->bm, ref->pos);
+            if (ref->bm_o)
+                rectangle_combine(&run, ref->bm_o, ref->pos_o);
+        }
+        if (run.x_min >= run.x_max || run.y_min >= run.y_max)
+            continue;
+        int margin_x = ceil(4 * sqrt(restore_blur(info->filter.blur_x)));
+        int margin_y = ceil(4 * sqrt(restore_blur(info->filter.blur_y)));
+        rectangle_update(&rect, run.x_min - margin_x, run.y_min - margin_y,
+                         run.x_max + margin_x, run.y_max + margin_y);
+    }
+    if (!state->clip_mode) {
+        rect.x_min = FFMAX(rect.x_min, state->clip_x0);
+        rect.y_min = FFMAX(rect.y_min, state->clip_y0);
+        rect.x_max = FFMIN(rect.x_max, state->clip_x1);
+        rect.y_max = FFMIN(rect.y_max, state->clip_y1);
+    }
+    if (rect.x_min >= rect.x_max || rect.y_min >= rect.y_max)
+        return 0;
+
+    // Roles can have different sizes
+    ASS_DRect screen = {
+        (rect.x_min - frame->offset_x) / frame->scale_x,
+        (rect.y_min - frame->offset_y) / frame->scale_y,
+        (rect.x_max - frame->offset_x) / frame->scale_x,
+        (rect.y_max - frame->offset_y) / frame->scale_y,
+    };
+    const size_t size = sizeof(render_priv->blurred) / sizeof(render_priv->blurred[0]);
+    unsigned layer = 0;
+    for (size_t i = 0; i < FFMIN(render_priv->n_blurred, size); i++) {
+        const ASS_DRect *other = &render_priv->blurred[i].rect;
+        if (screen.x_min < other->x_max && other->x_min < screen.x_max &&
+            screen.y_min < other->y_max && other->y_min < screen.y_max)
+            layer = FFMAX(layer, render_priv->blurred[i].layer + 1);
+    }
+
+    size_t pos = render_priv->n_blurred++ % size;
+    render_priv->blurred[pos].rect = screen;
+    render_priv->blurred[pos].layer = layer;
+    return layer;
+}
+
 static void render_and_combine_glyphs(RenderContext *state,
                                       double device_x, double device_y)
 {
@@ -2742,6 +2808,7 @@ static void render_and_combine_glyphs(RenderContext *state,
                 FilterDesc *filter = &current_info->filter;
                 filter->flags = flags;
                 filter->clip_min = filter->clip_max = (ASS_Vector) {0};
+                filter->dither = 0;
                 filter->be = info->be;
 
                 int32_t shadow_mask_x, shadow_mask_y;
@@ -2799,10 +2866,13 @@ static void render_and_combine_glyphs(RenderContext *state,
         }
     }
 
+    int dither = get_blur_layer(state, nb_bitmaps) % N_BLUR_DITHER;
     for (int i = 0; i < nb_bitmaps; i++) {
         CombinedBitmapInfo *info = &combined_info[i];
         if (!info->bitmap_count)
             continue;
+        if (info->filter.blur_x || info->filter.blur_y)
+            info->filter.dither = dither;
 
         if (info->effect_type == EF_KARAOKE_KF)
             info->effect_timing = lround(d6_to_double(info->leftmost_x) +
@@ -2966,9 +3036,11 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     double r2y = restore_blur(k->filter.blur_y);
     if (!(flags & FILTER_NONZERO_BORDER) || (flags & FILTER_BORDER_STYLE_3))
         ass_synth_blur_color(&render_priv->engine, &v->bm,
-                             k->filter.be, r2x, r2y, &state->scratch_buffer);
+                             k->filter.be, r2x, r2y, k->filter.dither,
+                             &state->scratch_buffer);
     ass_synth_blur(&render_priv->engine, &v->bm_o,
-                   k->filter.be, r2x, r2y, &state->scratch_buffer);
+                   k->filter.be, r2x, r2y, k->filter.dither,
+                   &state->scratch_buffer);
 
     if (!(flags & FILTER_FILL_IN_BORDER) && !(flags & FILTER_FILL_IN_SHADOW))
         ass_fix_outline(&v->bm, &v->bm_o);
@@ -3392,6 +3464,7 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
 
     render_priv->track = track;
     render_priv->time = now;
+    render_priv->n_blurred = 0;
 
     ass_lazy_track_init(render_priv->library, render_priv->track);
 

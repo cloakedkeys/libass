@@ -151,6 +151,8 @@ START(filter, filter_desc)
     // like for bitmaps
     VECTOR(clip_min)
     VECTOR(clip_max)
+    // rounding of blur, 0 without it
+    GENERIC(int, dither)
 END(FilterDesc)
 
 // describes glyph bitmap reference

@@ -1231,17 +1231,18 @@ bool ass_is_translucent(const Bitmap *bm)
 }
 
 void ass_synth_blur_color(const BitmapEngine *engine, Bitmap *bm, int be,
-                          double blur_r2x, double blur_r2y, ASS_ScratchBuffer *scratch)
+                          double blur_r2x, double blur_r2y, int dither,
+                          ASS_ScratchBuffer *scratch)
 {
     Bitmap *color = bm->color;
     bm->color = NULL;
-    ass_synth_blur(engine, bm, be, blur_r2x, blur_r2y, scratch);
+    ass_synth_blur(engine, bm, be, blur_r2x, blur_r2y, dither, scratch);
     bm->color = color;
     if (!color)
         return;
 
     for (int i = 0; i < N_COLOR_PLANES; i++) {
-        ass_synth_blur(engine, &color[i], be, blur_r2x, blur_r2y, scratch);
+        ass_synth_blur(engine, &color[i], be, blur_r2x, blur_r2y, dither, scratch);
         // Blurring can fail for some of them only
         if (color[i].w != bm->w || color[i].h != bm->h ||
                 color[i].left != bm->left || color[i].top != bm->top) {
