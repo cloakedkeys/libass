@@ -155,18 +155,20 @@ typedef struct {
 
 /**
  * \brief Convert to pixels of the screen, to compare it with other roles.
+ * What is outside of it because of rounding is cut off.
  */
-static Rect screen_rect(const FrameGeometry *frames, ASS_RegionRole role, const Rect *rect)
+static Rect screen_rect(const ASS_Renderer *renderer, ASS_RegionRole role, const Rect *rect)
 {
-    const FrameGeometry *frame = &frames[role];
+    const FrameGeometry *frame = &renderer->role_frames[role];
     if (frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y)
         return *rect;
-    // Everything is within the frame, so this can't overflow
+    const double w = renderer->frame.width, h = renderer->frame.height;
+    double x0 = floor((rect->x0 - frame->offset_x) / frame->scale_x);
+    double y0 = floor((rect->y0 - frame->offset_y) / frame->scale_y);
+    double x1 = ceil((rect->x1 - frame->offset_x) / frame->scale_x);
+    double y1 = ceil((rect->y1 - frame->offset_y) / frame->scale_y);
     return (Rect) {
-        .x0 = floor((rect->x0 - frame->offset_x) / frame->scale_x),
-        .y0 = floor((rect->y0 - frame->offset_y) / frame->scale_y),
-        .x1 = ceil((rect->x1 - frame->offset_x) / frame->scale_x),
-        .y1 = ceil((rect->y1 - frame->offset_y) / frame->scale_y),
+        FFMINMAX(x0, 0, w), FFMINMAX(y0, 0, h), FFMINMAX(x1, 0, w), FFMINMAX(y1, 0, h),
     };
 }
 
@@ -179,22 +181,22 @@ static bool has_role_size(const FrameGeometry *frames)
     return false;
 }
 
-static bool is_covered(const FrameGeometry *frames, const Batch *batch,
+static bool is_covered(const ASS_Renderer *renderer, const Batch *batch,
                        ASS_RegionRole role, const Rect *rect)
 {
-    Rect a = screen_rect(frames, batch->role, &batch->rect);
-    Rect b = screen_rect(frames, role, rect);
+    Rect a = screen_rect(renderer, batch->role, &batch->rect);
+    Rect b = screen_rect(renderer, role, rect);
     return common_area(&a, &b);
 }
 
 /**
  * \brief Add an image to one of the batches, or as a new one.
- * \param frames geometry for each role
+ * \param renderer for the geometry of each role
  * \param area total area of all batches, will be updated
  * \return index of the batch
  */
 static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
-                          const FrameGeometry *frames, const ASS_Image *img,
+                          const ASS_Renderer *renderer, const ASS_Image *img,
                           int64_t *area, int64_t max_area)
 {
     Rect rect = image_rect(img);
@@ -202,7 +204,7 @@ static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
 
     // It has to be drawn after everything it overlaps
     size_t i = *n_batches;
-    while (i && batches[i - 1].role != role && !is_covered(frames, &batches[i - 1], role, &rect))
+    while (i && batches[i - 1].role != role && !is_covered(renderer, &batches[i - 1], role, &rect))
         i--;
     bool found = i && batches[i - 1].role == role;
     size_t pos = found ? i - 1 : *n_batches;
@@ -215,7 +217,7 @@ static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
         // together they are never larger than the limit and one more frame.
         *area = max_area;
         pos = *n_batches - 1;
-        if (has_role_size(frames)) {
+        if (has_role_size(renderer->role_frames)) {
             // Different pixels can't be mixed, so use the last one of each role
             // instead. Roles always alternate, so only the first can be missing.
             if (batches[pos].role != role)
@@ -448,7 +450,7 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
                          (int64_t) frames[role].width * frames[role].height);
     for (const ASS_Image *img = images; img; img = img->next)
         if (!is_empty(img))
-            index[n_images++] = batch_image(batches, &n_batches, frames, img, &area, max_area);
+            index[n_images++] = batch_image(batches, &n_batches, comp->renderer, img, &area, max_area);
 
     size_t pos[MAX_FRAME_REGIONS];
     for (size_t i = 0, first = 0; i < n_batches; i++) {

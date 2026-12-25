@@ -85,6 +85,7 @@ static ASS_Track *create_track(const char *events)
         "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
         "Style: Default,Font,20,&H002080F0,&H00604020,&H80102030,1,2,1,2,10,10,10\n"
+        "Style: Box,Font,20,&H002080F0,&H00604020,&H00102030,4,0,0,5,0,0,0\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
     size_t size = sizeof(header) + strlen(events);
@@ -600,6 +601,57 @@ static void test_order(void)
 }
 
 /**
+ * \brief Valid, but absurd frames, whose coordinates are close to the limits.
+ */
+static void test_limits(void)
+{
+    // The content is far to the left, so everything visible is far to the right of it
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ass_set_fonts(renderer, font_path, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ass_set_storage_size(renderer, 320, 180);
+    ass_set_use_margins(renderer, 1);
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA16));
+    ASS_Track *track = create_track(
+        "Dialogue: 0,0:00:00.00,0:00:10.00,Box,,0,0,0,,{ts}{\\an6\\shad3}Right\n");
+    for (int i = 0; i < 2; i++) {
+        const int far_away = i ? 2147483000 : 2147480000;
+        ass_set_frame_size(renderer, 1000, 100);
+        ass_set_margins(renderer, 0, 0, -far_away, far_away);
+        CHECK(!ass_compositor_set_role_size(comp, TS, 1000, 100));
+        const ASS_Frame *frame = render(comp, track, 0);
+        // Either it's right, or not possible
+        CHECK((frame->regions == NULL) == i);
+        for (const ASS_Region *r = frame->regions; r; r = r->next)
+            CHECK(r->dst_x > far_away && r->dst_x <= INT_MAX - r->w);
+        ass_frame_unref(frame);
+    }
+    ass_free_track(track);
+
+    // One pixel is as large as the whole screen. All events overlap.
+    track = create_track(
+        "Dialogue: 0,0:00:00.00,0:00:10.00,Box,,0,0,0,,{ts}{\\shad3200}I\n"
+        LINE(1, "{dialogue}{\\an7\\bord0\\shad0\\pos(0,0)\\p10}m 0 0 l 1 0 1 92160 0 92160")
+        "Dialogue: 2,0:00:00.00,0:00:10.00,Box,,0,0,0,,{ts}{\\shad3200}I\n");
+    // With 1 on both sides, a second overflow can hide the first one.
+    for (int left = 0; left < 2; left++) {
+        ass_set_margins(renderer, 0, 0, left, 2 - left);
+        ass_set_frame_size(renderer, INT_MAX, 1);
+        CHECK(!ass_compositor_set_role_size(comp, TS, 1, 1));
+        const ASS_Frame *frame = render(comp, track, 0);
+        int n = 0;
+        for (const ASS_Region *r = frame->regions; r; r = r->next, n++) {
+            CHECK((int) r->role == (n % 2 ? ASS_ROLE_DIALOGUE : TS));
+            CHECK(n % 2 || (r->dst_x == -left && r->dst_y == 0 && r->w == 2 + left && r->h == 1));
+        }
+        CHECK(n == 3);
+        ass_frame_unref(frame);
+    }
+    ass_free_track(track);
+    ass_compositor_free(comp);
+    ass_renderer_done(renderer);
+}
+
+/**
  * \brief The reason for all of this: no gaps between signs.
  */
 static void test_seams(void)
@@ -660,6 +712,7 @@ int main(int argc, char *argv[])
     test_margins();
     test_collisions();
     test_order();
+    test_limits();
     test_seams();
     ass_library_done(lib);
     if (failures)

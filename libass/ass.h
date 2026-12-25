@@ -812,7 +812,7 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
  *
  * Regions with this role then use their own pixels for all sizes and positions:
  *  - (0, 0) is the top left corner of the video, i.e. of the frame without the
- *    margins set by ass_set_margins(). It's always between two pixels.
+ *    margins set by ass_set_margins(). It always lies on a pixel boundary.
  *  - (w, h) is the bottom right corner of the video.
  *  - Positions in black bars are negative, or beyond w and h. As the frame can end
  *    within a pixel, regions can be larger than it by less than one pixel.

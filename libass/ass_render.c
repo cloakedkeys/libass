@@ -3300,7 +3300,7 @@ static void setup_shaper(ASS_Shaper *shaper, ASS_Renderer *render_priv)
 /**
  * \brief Get the geometry for rendering a role with another size.
  * \param size size of the content, or 0 if it's the same as usual
- * \return false if the whole frame would be too large
+ * \return false if the frame would be too large, or too far away from the content
  */
 static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_Vector size)
 {
@@ -3317,8 +3317,11 @@ static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_
         ceil(((double) frame->width - frame->left_margin - frame->content_width) * scale_x);
     double height = top + size.y +
         ceil(((double) frame->height - frame->top_margin - frame->content_height) * scale_y);
-    if (!(width >= 1 && height >= 1 && width * height <= FFMIN(INT_MAX, SIZE_MAX) &&
-            fabs(left) <= INT_MAX && fabs(top) <= INT_MAX))
+    if (!(width >= 1 && height >= 1 && width * height <= FFMIN(INT_MAX, SIZE_MAX)))
+        return false;
+    // Everything within the frame also needs a position relative to the content
+    if (!(left <= INT_MAX && width - left <= INT_MAX &&
+            top <= INT_MAX && height - top <= INT_MAX))
         return false;
 
     dst->width = width;
