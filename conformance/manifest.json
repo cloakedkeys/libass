@@ -1,0 +1,69 @@
+{
+  "spec": "ASS HDR, Wide Color Gamut, Role Separation & Color Glyph Extension Specification",
+  "version": "1.0",
+  "vectors": [
+    {
+      "id": "01_headers_valid",
+      "file": "vectors/01_headers_valid.ass",
+      "profile": "A",
+      "spec_sections": ["2.1", "2.2", "2.3", "2.4", "2.5", "2.6"],
+      "description": "Valid [Script Info] HDR color headers with mixed case and whitespace; verifies exact enum mapping, ReferenceWhite parsing, YCbCrMatrix independence, and zero warnings."
+    },
+    {
+      "id": "02_headers_edge_cases",
+      "file": "vectors/02_headers_edge_cases.ass",
+      "profile": "A",
+      "spec_sections": ["2.1", "2.2", "2.3", "2.4", "2.5"],
+      "description": "Duplicate headers (last wins with warning), unrecognized enum values (-> UNKNOWN), and out-of-range/invalid Reference White values (-> 0)."
+    },
+    {
+      "id": "03_roles_tags_and_fallback",
+      "file": "vectors/03_roles_tags_and_fallback.ass",
+      "profile": "A",
+      "spec_sections": ["3.1"],
+      "description": "Exact {dialogue} and {ts} prefix classification, non-matching comment variants ({TS}, {ts }, {tsk}, mid-line), automatic explicit-override fallback, and layout invariance."
+    },
+    {
+      "id": "04_roles_zorder_and_overlap",
+      "file": "vectors/04_roles_zorder_and_overlap.ass",
+      "profile": "B",
+      "spec_sections": ["3.2"],
+      "description": "Role isolation across regions, painter's order preservation on overlapping dialogue/typesetting sandwiches, detect_change=2 on role change, and per-role color callback dispatch."
+    },
+    {
+      "id": "05_color16_tags_and_fallback",
+      "file": "vectors/05_color16_tags_and_fallback.ass",
+      "profile": "A",
+      "spec_sections": ["4.1", "4.2"],
+      "description": "16-bit \\1hc..\\4hc hex syntax (BGR order, optional &H/&), 8-bit fallback ordering, last-tag-wins, empty resets, \\r resets, malformed tag rejection, and legacy ass_render_frame() 8-bit rounding."
+    },
+    {
+      "id": "06_color16_styles_and_empty_cells",
+      "file": "vectors/06_color16_styles_and_empty_cells.ass",
+      "profile": "A",
+      "spec_sections": ["4.3", "7"],
+      "description": "PrimaryColour16..BackColour16 style columns, empty intermediate cells producing zero warnings, invalid cells producing warnings, C API mutation detection, and alpha independence."
+    },
+    {
+      "id": "07_color16_animations_and_karaoke",
+      "file": "vectors/07_color16_animations_and_karaoke.ass",
+      "profile": "B",
+      "spec_sections": ["4.2", "7"],
+      "description": "16-bit \\t() interpolation, single-animation replacement of \\1c by \\1hc inside the same \\t(), \\kf karaoke sweeps, \\3hc border, \\4hc shadow and BorderStyle=4 boxes, sub-8-bit run splitting, and detect_change=2 on 16-bit-only changes."
+    },
+    {
+      "id": "08_bt2100_pq_precision",
+      "file": "vectors/08_bt2100_pq_precision.ass",
+      "profile": "B",
+      "spec_sections": ["4.1", "6.1"],
+      "description": "ITU-R BT.2100 10-bit and 12-bit PQ code-value round-trip verification (0 integer error, BT.2124 DeltaE_ITP < 0.02) across 0-10000 nits plus monotonic 16-bit PQ gradient ramp."
+    },
+    {
+      "id": "09_hdr_player_reference",
+      "file": "vectors/09_hdr_player_reference.ass",
+      "profile": "C",
+      "spec_sections": ["2", "3", "4", "6.1", "6.2", "6.3"],
+      "description": "Combined BT.2020 PQ reference script for end-to-end HDR player verification: 10-bit matched patches, 500-nit translucent glow, solid HDR sign over fading SDR dialogue, and premultiplied RGBA16 invariants."
+    }
+  ]
+}

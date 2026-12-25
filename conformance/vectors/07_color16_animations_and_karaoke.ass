@@ -1,0 +1,29 @@
+[Script Info]
+; Conformance Vector 07: 16-bit \t() animations, single-animation fallback replacement,
+; karaoke \kf, borders/shadows/BorderStyle=4, sub-8-bit run split, and detect_change
+; Spec sections: 4.2, 7
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, BorderStyle, Outline, Shadow, Alignment, PrimaryColour16, SecondaryColour16, OutlineColour16, BackColour16
+Style: Default,Font,40,&H00000000,&H00000000,&H00000000,&H00000000,1,0,0,7,,,,
+Style: BoxStyle,Font,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,4,0,10,5,,,,&H445566778899
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.0s..1.0s: \t(\1c...\1hc...) single-animation replacement (midpoint at t=500ms must be 50%, not 75%)
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1c&H101010&\1hc&H100010001000&\t(0,1000,\1c&H121212&\1hc&H120012001200&)}m 0 0 l 80 0 80 50 0 50
+; t=1.0s..3.0s: \kf 16-bit sweep (at t=2000ms: left half Primary=1003/1002/1001, right half Secondary=1006/1005/1004)
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\kf200\1hc&H100110021003&\2hc&H100410051006&}m 0 0 l 100 0 100 50 0 50
+; t=3.0s..4.0s: \3hc border & \4hc shadow
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\bord10\shad20\1hc&H000000000000&\3hc&H100110021003&\4hc&H100410051006&}m 0 0 l 100 0 100 50 0 50
+; t=4.0s..5.0s: BorderStyle=4 opaque box using BackColour16 (R=8899, G=6677, B=4455)
+Dialogue: 0,0:00:04.00,0:00:05.00,BoxStyle,,0,0,0,,{\an5}H
+; t=5.0s..6.0s & t=6.0s..7.0s: 16-bit-only change within the same 8-bit bucket (must set detect_change=2)
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1hc&H100010001000&}m 0 0 l 80 0 80 50 0 50
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1hc&H100010001001&}m 0 0 l 80 0 80 50 0 50
+; t=7.0s..8.0s: Two adjacent glyphs differing only in 16-bit LSB (must split style runs)
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,{\an7\pos(20,20)\1hc&H100010001000&}H{\1hc&H100010001001&}H

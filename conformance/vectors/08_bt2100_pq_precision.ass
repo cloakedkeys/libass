@@ -1,0 +1,53 @@
+[Script Info]
+; Conformance Vector 08: ITU-R BT.2100 10-bit & 12-bit PQ precision + 16-bit gradient ramp
+; Spec sections: 4.1, 6.1
+; PQ full-range formula: c16 = round(v * 65535 / ((1 << b) - 1))
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+Color Primaries: BT.2020
+Transfer Function: PQ
+Color Match: Video
+Reference White: 203
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Font,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.0s: 8 reference BT.2100 10-bit PQ patches (40px wide each, x=0..319, y=0..89):
+;   0: black (0, 0, 0)                               -> 0x0000, 0x0000, 0x0000
+;   1: 1 nit grey (10b: 154,154,154)                 -> 0x2689, 0x2689, 0x2689
+;   2: 100 nits grey (10b: 520,520,520)              -> 0x8220, 0x8220, 0x8220
+;   3: 203 nits diffuse white (10b: 594,594,594)     -> 0x94A5, 0x94A5, 0x94A5
+;   4: 500 nits grey (10b: 692,692,692)              -> 0xAD2B, 0xAD2B, 0xAD2B
+;   5: 1000 nits grey (10b: 769,769,769)             -> 0xC06F, 0xC06F, 0xC06F
+;   6: 4000 nits grey (10b: 923,923,923)             -> 0xE6F9, 0xE6F9, 0xE6F9
+;   7: 12-bit saturated BT.2020 (12b: R=3077,G=1234,B=409) -> R=0xC05B, G=0x4D25, B=0x1991
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(0,0)\p1\1c&H000000&\1hc&H000000000000&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(40,0)\p1\1c&H262626&\1hc&H268926892689&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(80,0)\p1\1c&H828282&\1hc&H822082208220&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(120,0)\p1\1c&H949494&\1hc&H94A594A594A5&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(160,0)\p1\1c&HADADAD&\1hc&HAD2BAD2BAD2B&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(200,0)\p1\1c&HC0C0C0&\1hc&HC06FC06FC06F&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(240,0)\p1\1c&HE6E6E6&\1hc&HE6F9E6F9E6F9&}m 0 0 l 40 0 40 90 0 90
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(280,0)\p1\1c&H194DC0&\1hc&H19914D25C05B&}m 0 0 l 40 0 40 90 0 90
+; Monotonic sub-8-bit 16-bit PQ gradient strips (y=100..160, 16 strips of 20px stepping by +16 = +1 12-bit code)
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(0,100)\p1\1c&H808080&\1hc&H800080008000&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(20,100)\p1\1c&H808080&\1hc&H801080108010&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(40,100)\p1\1c&H808080&\1hc&H802080208020&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(60,100)\p1\1c&H808080&\1hc&H803080308030&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(80,100)\p1\1c&H808080&\1hc&H804080408040&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(100,100)\p1\1c&H808080&\1hc&H805080508050&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(120,100)\p1\1c&H808080&\1hc&H806080608060&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(140,100)\p1\1c&H808080&\1hc&H807080708070&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(160,100)\p1\1c&H808080&\1hc&H808080808080&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(180,100)\p1\1c&H808080&\1hc&H809080908090&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(200,100)\p1\1c&H808080&\1hc&H80A080A080A0&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(220,100)\p1\1c&H808080&\1hc&H80B080B080B0&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(240,100)\p1\1c&H808080&\1hc&H80C080C080C0&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(260,100)\p1\1c&H808080&\1hc&H80D080D080D0&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(280,100)\p1\1c&H808080&\1hc&H80E080E080E0&}m 0 0 l 20 0 20 60 0 60
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{ts}{\an7\pos(300,100)\p1\1c&H808080&\1hc&H80F080F080F0&}m 0 0 l 20 0 20 60 0 60

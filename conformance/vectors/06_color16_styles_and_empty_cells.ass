@@ -1,0 +1,27 @@
+[Script Info]
+; Conformance Vector 06: Optional [V4+ Styles] *Colour16 columns & empty intermediate cells
+; Spec sections: 4.3, 7
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, BorderStyle, Outline, Shadow, Alignment, PrimaryColour16, SecondaryColour16, OutlineColour16, BackColour16
+; Plain 8-bit style with empty *Colour16 cells (MUST produce 0 warnings)
+Style: Plain8,Font,40,&H00102030,&H00405060,&H00708090,&H00A0B0C0,1,0,0,7,,,,
+; Full 16-bit style
+Style: Deep16,Font,40,&H00102030,&H00405060,&H00708090,&H00A0B0C0,1,0,0,7,&H112233445566,&H223344556677,&H334455667788,&H445566778899
+; Partial 16-bit style: only OutlineColour16 set, empty PrimaryColour16/SecondaryColour16/BackColour16 (0 warnings)
+Style: Partial16,Font,40,&H00102030,&H00405060,&H00708090,&H00A0B0C0,1,10,0,7,,,&H334455667788,
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.0s: Plain8 -> 8-bit R=30, G=20, B=10
+Dialogue: 0,0:00:00.00,0:00:01.00,Plain8,,0,0,0,,{\an7\pos(50,50)\p1}m 0 0 l 80 0 80 50 0 50
+; t=1.0s: Deep16 -> 16-bit Primary R=5566, G=3344, B=1122
+Dialogue: 0,0:00:01.00,0:00:02.00,Deep16,,0,0,0,,{\an7\pos(50,50)\p1}m 0 0 l 80 0 80 50 0 50
+; t=2.0s: Deep16 with empty \1c reset -> stays 16-bit Primary
+Dialogue: 0,0:00:02.00,0:00:03.00,Deep16,,0,0,0,,{\an7\pos(50,50)\p1\1c&H010203&\1c}m 0 0 l 80 0 80 50 0 50
+; t=3.0s: Partial16 -> Primary is 8-bit (R=30, G=20, B=10), Border is 16-bit (R=7788, G=5566, B=3344)
+Dialogue: 0,0:00:03.00,0:00:04.00,Partial16,,0,0,0,,{\an7\pos(50,50)\p1}m 0 0 l 80 0 80 50 0 50

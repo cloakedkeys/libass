@@ -1,0 +1,28 @@
+[Script Info]
+; Conformance Vector 05: 16-bit \1hc..\4hc syntax, fallback, resets, and malformed rejection
+; Spec sections: 4.1, 4.2
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Font,40,&H00102030,&H00405060,&H00708090,&H00A0B0C0,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.0s: Standard fallback + 16-bit BGR (&HBBBBGGGGRRRR& -> R=9ABC, G=5678, B=1234)
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1c&H12569B&\1hc&H123456789ABC&}m 0 0 l 80 0 80 50 0 50
+; t=1.0s: Optional prefix/suffix omitted (lowercase hex)
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1hc123456789abc}m 0 0 l 80 0 80 50 0 50
+; t=2.0s: Last-tag-wins (\1c after \1hc overwrites to 8-bit * 257: R=01, G=02, B=03)
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1hc&H123456789ABC&\1c&H030201&}m 0 0 l 80 0 80 50 0 50
+; t=3.0s: Empty \1hc resets to style color (R=30, G=20, B=10)
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1hc&H123456789ABC&\1hc}m 0 0 l 80 0 80 50 0 50
+; t=4.0s: Malformed 11-digit \1hc ignored, preserves \1c&H030201& fallback
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1c&H030201&\1hc&H123456789AB&}m 0 0 l 80 0 80 50 0 50
+; t=5.0s: Malformed non-hex \1hc ignored, preserves \1c&H030201& fallback
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1c&H030201&\1hc&H123456789ABG&}m 0 0 l 80 0 80 50 0 50
+; t=6.0s: Alpha independence (\1a changes alpha only, preserves 16-bit RGB)
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\an7\pos(50,50)\p1\1hc&H123456789ABC&\1a&H80&\1a&H00&}m 0 0 l 80 0 80 50 0 50
