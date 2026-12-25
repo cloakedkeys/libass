@@ -473,8 +473,9 @@ static inline void try_edge(NearestEdge *cur, const NearestEdge *other, float x,
     float dx = x - other->x, dy = y - other->y;
     float dist2 = dx * dx + dy * dy;
     if (dist2 < cur->dist2) {
-        // MSVC 14.51 generates wrong code if the struct is copied first and
-        // dist2 is replaced afterwards
+        // Don't copy *other and then set dist2: MSVC 19.51 (x64, /O2) swaps the two
+        // stores, and the old distance wins. Compiler bug, reported:
+        // https://developercommunity.visualstudio.com/t/MSVC-1951-x64-O2:-wrong-code-member-s/11199115
         *cur = (NearestEdge) { dist2, other->x, other->y, other->segment };
     }
 }
