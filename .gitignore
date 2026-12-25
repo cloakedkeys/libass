@@ -22,6 +22,7 @@ Makefile.in
 /test/color_headers
 /test/compositor
 /test/deep_colors
+/test/hdr_to_sdr
 /test/renderers
 /test/role_size
 /test/load_file

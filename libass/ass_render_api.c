@@ -199,6 +199,15 @@ void ass_set_selective_style_override(ASS_Renderer *priv, ASS_Style *style)
     ass_reconfigure(priv);
 }
 
+void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable)
+{
+    if (priv->settings.hdr_to_sdr != !!enable) {
+        priv->settings.hdr_to_sdr = enable;
+        // Nothing in the caches depends on it
+        priv->render_id++;
+    }
+}
+
 int ass_fonts_update(ASS_Renderer *render_priv)
 {
     // This is just a stub now!

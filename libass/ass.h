@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705004
+#define LIBASS_VERSION 0x01705005
 
 #ifdef __cplusplus
 extern "C" {
@@ -717,6 +717,40 @@ void ass_set_selective_style_override_enabled(ASS_Renderer *priv, int bits);
  * by the function.
  */
 void ass_set_selective_style_override(ASS_Renderer *priv, ASS_Style *style);
+
+/**
+ * \brief Convert typesetting for HDR to SDR.
+ * The colors of such scripts are meant for PQ or HLG. Applications which don't
+ * know that would display them much too dark and pale. If enabled,
+ * ass_render_frame() converts them to sRGB, see ass_track_color_to_sdr().
+ *
+ * Nothing changes for dialogue, which is always SDR, and for scripts which don't
+ * have "Transfer Function: PQ" or "HLG". "YCbCr Matrix" must not be applied to
+ * scripts which have it.
+ *
+ * On video for HDR, this doesn't match the colors of the video. Use
+ * ASS_Compositor for this, which always gets the original colors.
+ * Available since LIBASS_VERSION 0x01705005.
+ * \param priv renderer handle
+ * \param enable 0 (default) or 1
+ */
+void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
+
+/**
+ * \brief Convert a color of typesetting for HDR to sRGB.
+ * This is what ass_set_hdr_to_sdr() does. It can also be used in a function
+ * for ass_compositor_set_color_func(), but only for colors with
+ * ASS_ROLE_TYPESETTING and ASS_COLOR_SCRIPT. All others already are sRGB.
+ *
+ * Tone mapping is done according to ITU-R BT.2390, from "Peak Luminance"
+ * (default: 1000 cd/m^2) to "Reference White" (default: 203 cd/m^2), which becomes
+ * white. The default for "Color Primaries" is BT.2020. Colors outside of BT.709
+ * are clipped.
+ * Available since LIBASS_VERSION 0x01705005.
+ * \param track track the color is from. Nothing changes if it's not for HDR
+ * \param rgb R, G, B from 0 to 1, will be replaced
+ */
+void ass_track_color_to_sdr(const ASS_Track *track, float rgb[3]);
 
 /**
  * \brief This is a stub and does nothing. Old documentation: Update/build font

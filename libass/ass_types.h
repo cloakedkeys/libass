@@ -283,7 +283,8 @@ typedef enum ASS_YCbCrMatrix {
  *  - If typesetting for HDR has to be converted to SDR without a video for HDR,
  *    e.g. because of a different release, "Peak Luminance" is the luminance which
  *    becomes white. If it's missing, use 1000 cd/m^2. Everything brighter gets
- *    the same color. With a video for HDR, it doesn't matter.
+ *    the same color. With a video for HDR, it doesn't matter. This conversion is
+ *    also available as ass_track_color_to_sdr() and ass_set_hdr_to_sdr().
  */
 
 // "Color Primaries" header
