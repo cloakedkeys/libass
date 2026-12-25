@@ -35,6 +35,12 @@ test_renderers_SOURCES = test/renderers.c
 test_renderers_LDADD = libass/libass.la
 test_renderers_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/event_order
+TESTS += test/event_order$(EXEEXT)
+test_event_order_SOURCES = test/event_order.c
+test_event_order_LDADD = libass/libass.la
+test_event_order_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/hdr_to_sdr
 TESTS += test/hdr_to_sdr$(EXEEXT)
 test_hdr_to_sdr_SOURCES = test/hdr_to_sdr.c

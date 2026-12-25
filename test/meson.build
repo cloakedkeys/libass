@@ -57,6 +57,15 @@ test('deep_colors', executable(
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
 
+test('event_order', executable(
+    'test_event_order',
+    files('event_order.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
 test('hdr_to_sdr', executable(
     'test_hdr_to_sdr',
     files('hdr_to_sdr.c'),
