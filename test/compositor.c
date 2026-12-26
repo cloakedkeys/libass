@@ -1311,6 +1311,12 @@ static void test_border_below(ASS_Library *lib, ASS_Renderer *renderer, const ch
                 n_inside += inside;
                 n_wrong += inside && memcmp(res[0] + offs, res[1] + offs, 4 * sizeof(float));
             }
+        if (!i && !n_inside) {
+            // Not supported by FreeType or HarfBuzz, other tests print a message
+            free(res[0]);
+            free(res[1]);
+            return;
+        }
         CHECK(n_inside > 1000);
         if (n_wrong) {
             printf("%s, '%s': border is visible at %d of %d pixels\n",
@@ -1634,8 +1640,8 @@ int main(int argc, char *argv[])
     }
 
     if (has_colr_font) {
-        test_border_below(lib, renderer, "Test COLR");
         test_text_color(lib, renderer);
+        test_border_below(lib, renderer, "Test COLR");
         test_text_blending(lib, renderer);
         test_tint_text_color(lib, renderer);
     }
