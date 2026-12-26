@@ -980,13 +980,14 @@ static char *select_font(ASS_FontSelector *priv,
  * \param italic font slant value
  * \param index out: font index inside a file
  * \param code: the character that should be present in the font, can be 0
- * \param color_only only look for fonts with inherent colors, regardless of name
+ * \param color_only in: only look for fonts with inherent colors, regardless of name;
+ *                   out: set if nothing else was found
  * \return font file path
 */
 char *ass_font_select(ASS_FontSelector *priv,
                       const ASS_Font *font, int *index, char **postscript_name,
                       int *uid, ASS_FontStream *data, uint32_t code,
-                      bool color_only)
+                      bool *color_only)
 {
     char *res = 0;
     const char *family = font->desc.family.str;  // always zero-terminated
@@ -994,19 +995,24 @@ char *ass_font_select(ASS_FontSelector *priv,
     unsigned italic = font->desc.italic;
     ASS_FontProvider *default_provider = priv->default_provider;
 
-    if (color_only) {
+    // Fonts which have nothing but colors are the last resort, unless requested by name
+    ASS_FontDesc desc = font->desc;
+    if (code)
+        desc.color = 0;
+
+    if (*color_only) {
         res = find_color_font(priv, font, index, postscript_name, uid, data, code);
         if (!res)
             return NULL;    // will be called again without color_only
     }
 
     if (!res && family && *family)
-        res = select_font(priv, family, false, &font->desc, index,
+        res = select_font(priv, family, false, &desc, index,
                 postscript_name, uid, data, code);
 
     if (!res && priv->family_default) {
         res = select_font(priv, priv->family_default, false,
-                &font->desc, index, postscript_name, uid, data, code);
+                &desc, index, postscript_name, uid, data, code);
         if (res)
             ass_msg(priv->library, MSGL_WARN, "fontselect: Using default "
                     "font family: (%s, %d, %d) -> %s, %d, %s",
@@ -1022,14 +1028,16 @@ char *ass_font_select(ASS_FontSelector *priv,
                 default_provider->priv, priv->library, search_family, code);
 
         if (fallback_family) {
-            res = select_font(priv, fallback_family, true, &font->desc,
+            res = select_font(priv, fallback_family, true, &desc,
                     index, postscript_name, uid, data, code);
             free(fallback_family);
         }
     }
 
-    if (!res && font->desc.color && code)
+    if (!res && font->desc.color && code) {
         res = find_color_font(priv, NULL, index, postscript_name, uid, data, code);
+        *color_only = !!res;
+    }
 
     if (!res && priv->path_default) {
         res = priv->path_default;

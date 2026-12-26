@@ -12,6 +12,7 @@ The same glyphs are stored as CBDT in cbdt.ttf and as sbix in sbix.ttf:
   1        same as U+1F44D
   U+2B50   same as U+1F602, turns into a triangle if followed by U+1F3FD
 In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
+text-bold.ttf belongs to the same family, but only has U+2600, U+2602 and U+1F601.
 
 ../colr/colr.ttf has a COLR table:
   A        no colors at all
@@ -19,6 +20,8 @@ In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
   U+1F601  translucent radial gradient
   U+1F602  linear gradient, rotated and without clip box
   U+2764   text color multiplied with a gradient
+  U+2600   linear gradient
+  U+2601   same, but its plain glyph is empty; all until U+260D are the same
   U+1F534  red disc, multiplied with a bar using the text color
   U+1F535  same, but using screen
   U+1F44D  text color outside of a group using source in
@@ -192,7 +195,7 @@ def build(name, path, add_images, images):
     builder.save(path)
 
 
-def build_text():
+def build_text(style, weight, chars, path):
     shapes = {
         ".notdef": [],
         "space": [],
@@ -215,19 +218,18 @@ def build_text():
         glyphs[name] = pen.glyph()
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(list(shapes))
-    builder.setupCharacterMap({0x20: "space", 0x41: "A", 0x42: "B", 0x5D0: "alef",
-                               0x2764: "heart", 0x1F600: "face"})
+    builder.setupCharacterMap(chars)
     builder.setupGlyf(glyphs)
     builder.setupHorizontalMetrics({
         g: (840, builder.font["glyf"][g].xMin if shapes[g] else 0) for g in shapes})
     builder.setupHorizontalHeader(ascent=832, descent=-192)
-    builder.setupNameTable({"familyName": "Test Text", "styleName": "Regular"})
-    builder.setupOS2(sTypoAscender=832, sTypoDescender=-192, usWinAscent=832,
+    builder.setupNameTable({"familyName": "Test Text", "styleName": style})
+    builder.setupOS2(usWeightClass=weight, sTypoAscender=832, sTypoDescender=-192, usWinAscent=832,
                      usWinDescent=192, yStrikeoutPosition=300, yStrikeoutSize=50)
     builder.setupPost(underlinePosition=-100, underlineThickness=50)
     builder.font["head"].created = builder.font["head"].modified = 0
     builder.font.recalcTimestamp = False
-    builder.save("text.ttf")
+    builder.save(path)
 
 
 def build_colr():
@@ -258,6 +260,7 @@ def build_colr():
         "multiply": polygon(circle(500, 320, 480)), "screen": polygon(circle(500, 320, 480)),
         "sweep": polygon(circle(500, 320, 480)), "cone": polygon(circle(500, 320, 480)),
         "touching": polygon(circle(500, 320, 480)), "nested": polygon(circle(500, 320, 480)),
+        "sun": polygon(circle(500, 320, 480)), "cloud": polygon(),
         "disc": polygon(circle(500, 320, 480)),
         "eyes": polygon(circle(330, 450, 90), circle(670, 450, 90),
                         [(250, 200), (750, 200), (750, 100), (250, 100)]),
@@ -291,6 +294,7 @@ def build_colr():
         "star": {"Format": ot.PaintFormat.PaintRotateAroundCenter, "angle": 15,
                  "centerX": 500, "centerY": 320, "Paint": shape("star", fill)},
         "heart": group("multiply", shape("bar", solid(text, 0.7)), shape("disc", fill)),
+        "sun": shape("disc", fill), "cloud": shape("disc", fill),
         "thumb": {"Format": ot.PaintFormat.PaintColrLayers, "Layers": [
             group("src_in", shape("disc", fill), shape("bar", solid(0, 0.8))),
             shape("eyes", solid(text, 0.5))]},
@@ -316,6 +320,7 @@ def build_colr():
     builder.setupGlyphOrder(list(glyphs))
     builder.setupCharacterMap({0x20: "space", 0x41: "A", 0x1F600: "face", 0x1F601: "bubble",
                                0x1F602: "star", 0x2764: "heart", 0x1F44D: "thumb",
+                               0x2600: "sun", **{c: "cloud" for c in range(0x2601, 0x260E)},
                                0x1F534: "multiply", 0x1F535: "screen",
                                0x1F7E0: "sweep", 0x1F7E1: "cone", 0x1F7E2: "touching",
                                0x1F7E3: "nested",
@@ -343,7 +348,9 @@ def main():
               for size in sorted(SIZES)}
     build("Test CBDT", "cbdt.ttf", add_cbdt, images)
     build("Test SBIX", "sbix.ttf", add_sbix, images)
-    build_text()
+    build_text("Regular", 400, {0x20: "space", 0x41: "A", 0x42: "B", 0x5D0: "alef",
+                                0x2764: "heart", 0x1F600: "face"}, "text.ttf")
+    build_text("Bold", 700, {0x2600: "heart", 0x2602: "heart", 0x1F601: "heart"}, "text-bold.ttf")
     build_colr()
 
 

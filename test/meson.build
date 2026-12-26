@@ -112,6 +112,15 @@ test('roles', executable(
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
 
+test('symbols', executable(
+    'test_symbols',
+    files('symbols.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
 test('translucent', executable(
     'test_translucent',
     files('translucent.c') + config_h,

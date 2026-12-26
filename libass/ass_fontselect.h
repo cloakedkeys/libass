@@ -265,7 +265,7 @@ ass_fontselect_init(ASS_Library *library, FT_Library ftlibrary, size_t *num_emfo
 char *ass_font_select(ASS_FontSelector *priv,
                       const ASS_Font *font, int *index, char **postscript_name,
                       int *uid, ASS_FontStream *data, uint32_t code,
-                      bool color_only);
+                      bool *color_only);
 void ass_font_mark_without_color(ASS_FontSelector *priv, int uid);
 void ass_fontselect_free(ASS_FontSelector *priv);
 

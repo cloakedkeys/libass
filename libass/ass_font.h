@@ -55,6 +55,16 @@ struct ass_font {
     FT_Face faces[ASS_FONT_MAX_FACES];
     struct hb_font_t *hb_fonts[ASS_FONT_MAX_FACES];
     int n_faces;
+    // Faces to be searched for text, in this order. These are the same as if
+    // color glyphs were disabled, so some of the others may only be used for emoji.
+    int text_faces[ASS_FONT_MAX_FACES];
+    int n_text_faces;
+    // Faces found for text, only used if color glyphs are enabled. The index is a
+    // hash; not a power of two, as many emoji and symbols only differ in higher bits.
+    struct {
+        uint32_t symbol;
+        int face_index;
+    } text_symbols[1000];
 };
 
 void ass_charmap_magic(ASS_Library *library, FT_Face face);
@@ -78,7 +88,7 @@ typedef enum {
 
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
                        uint32_t symbol, Presentation presentation, int preferred_face,
-                       int *face_index, int *glyph_index);
+                       int *face_index, int *glyph_index, bool *use_color);
 uint32_t ass_font_index_magic(FT_Face face, uint32_t symbol);
 bool ass_font_get_glyph(ASS_Font *font, int face_index, int index,
                         ASS_Hinting hinting);

@@ -1350,6 +1350,7 @@ get_outline_glyph(RenderContext *state, GlyphInfo *info)
         k->size = info->font_size;
         k->face_index = info->face_index;
         k->glyph_index = info->glyph_index;
+        k->use_color = info->use_color;
         k->bold = info->bold;
         k->italic = info->italic;
         k->flags = info->flags;

@@ -411,8 +411,11 @@ typedef enum {
      * and use OutlineColour and BackColour.
      *
      * Emoji are taken from such fonts by default, unless a font requested
-     * by name contains them. If a character is followed by U+FE0F (or U+FE0E),
-     * a glyph with (or without) colors is preferred in any case.
+     * by name contains them. Symbols which Unicode doesn't treat as emoji by
+     * default, e.g. U+2764, look the same as without this feature unless the
+     * requested font has colors for them, or no other font contains them.
+     * If a character is followed by U+FE0F (or U+FE0E), a glyph with (or
+     * without) colors is preferred in any case.
      *
      * This is incompatible with VSFilter and disabled by default.
      *

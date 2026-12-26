@@ -98,6 +98,7 @@ START(glyph, glyph_hash_key)
     GENERIC(ASS_Font *, font)
     GENERIC(int, face_index)
     GENERIC(int, glyph_index)
+    GENERIC(bool, use_color)
     GENERIC(int, bold)
     GENERIC(int, italic)
     GENERIC(unsigned, flags) // glyph decoration flags
