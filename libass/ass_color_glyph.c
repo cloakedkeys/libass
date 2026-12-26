@@ -1229,19 +1229,23 @@ void ass_combine_color_planes(const BitmapEngine *engine, Bitmap *dst,
 }
 
 /**
- * \brief Check whether a square is part of a glyph and more transparent than max_alpha.
+ * \brief Check whether a pixel is part of a glyph and its alpha isn't above a limit.
  */
+static inline bool is_pixel_translucent(const Bitmap *bm, ptrdiff_t offs, int max_alpha)
+{
+    return bm->buffer[offs] == 255 && bm->color[PLANE_TEXT].buffer[offs] +
+        bm->color[PLANE_ALPHA].buffer[offs] <= max_alpha;
+}
+
+// Same for all pixels of a square
 static bool is_area_translucent(const Bitmap *bm, int x, int y, int size, int max_alpha)
 {
     if (x + size > bm->w || y + size > bm->h)
         return false;
     for (int i = y; i < y + size; i++)
-        for (int j = x; j < x + size; j++) {
-            ptrdiff_t offs = i * bm->stride + j;
-            if (bm->buffer[offs] < 255 || bm->color[PLANE_TEXT].buffer[offs] +
-                    bm->color[PLANE_ALPHA].buffer[offs] > max_alpha)
+        for (int j = x; j < x + size; j++)
+            if (!is_pixel_translucent(bm, i * bm->stride + j, max_alpha))
                 return false;
-        }
     return true;
 }
 
@@ -1254,7 +1258,9 @@ bool ass_is_translucent(const Bitmap *bm)
     // Hence, areas which are more transparent than that can be smaller.
     for (int y = 0; y < bm->h; y++)
         for (int x = 0; x < bm->w; x++)
-            if (is_area_translucent(bm, x, y, 2, 175) || is_area_translucent(bm, x, y, 3, 249))
+            // Most pixels are opaque, so don't check them for both sizes
+            if (is_pixel_translucent(bm, y * bm->stride + x, 249) &&
+                    (is_area_translucent(bm, x, y, 2, 175) || is_area_translucent(bm, x, y, 3, 249)))
                 return true;
     return false;
 }
