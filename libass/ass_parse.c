@@ -1338,9 +1338,10 @@ static const char *skip_extradata(const char *text)
 EventMarkers ass_parse_markers(const char *text)
 {
     EventMarkers markers = {0};
-    if (text)
-        text = skip_extradata(text);
-    while (text) {
+    if (!text)
+        return markers;
+    text = skip_extradata(text);
+    while (true) {
         ASS_RegionRole role;
         if (!strncmp(text, "{dialogue}", 10)) {
             role = ASS_ROLE_DIALOGUE;
@@ -1365,7 +1366,6 @@ EventMarkers ass_parse_markers(const char *text)
             markers.role = role;
         }
     }
-    return markers;
 }
 
 static const StyleExtra *get_style_extra(const ASS_Track *track, const ASS_Event *event)

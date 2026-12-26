@@ -699,6 +699,8 @@ static void test_groups(ASS_Renderer *renderer, ASS_Compositor *comp)
         { "", "Sign", "{=1\\b1}{ts}Text", "Dialogue", "", D },
         { "", "Sign", "{=1x{ts}Text", "Dialogue", "", D },
         { "", "Sign", "{=1", "Dialogue", "", D },
+        { "", "Sign", "{=", "Dialogue", "", D },
+        { "", "Sign", "{group:Songs}{=1}{ts}Text", "Songs", "Songs", D },
         { "", "Sign", " {=1}{ts}Text", "Dialogue", "", D },
         { "", "Sign", "{1}{ts}Text", "Dialogue", "", D },
         { "", "Sign", "{group:signs}Text", "Signs", "", D },
@@ -1162,13 +1164,16 @@ static void test_event_role(void)
 
     // Different events in the same track. The first and the last one are signs, so
     // reading the wrong event is noticed.
-    static const int roles[] = { T, D, T, D, T, T };
+    static const int roles[] = { T, D, T, D, T, D, T, D, T };
     enum { N_ROLES = sizeof(roles) / sizeof(roles[0]) };
     track = read_track(INFO "Style Role: Typesetting=Sign\n"
         "[V4+ Styles]\n" STYLE_FORMAT STYLE("Default") STYLE("Sign") "[Events]\n" EVENT_FORMAT
         EVENT("Default", "", POS "Text") EVENT("Default", "", "Text") EVENT("Sign", "", "Text")
         EVENT("Sign", "", "{group:Songs}{dialogue}" POS "Text")
-        EVENT("Default", "", "{group:Dialogue}{ts}Text") EVENT("Default", "", "{\\p1}m 0 0 l 9 9"));
+        EVENT("Default", "", "{group:Dialogue}{ts}Text")
+        // Nothing else in the text
+        EVENT("Default", "", "{=1}") EVENT("Sign", "", "{=1}") EVENT("Sign", "", "{=1}{dialogue}")
+        EVENT("Default", "", "{\\p1}m 0 0 l 9 9"));
     CHECK(track->n_events == N_ROLES);
     static const int invalid[] = { -1, INT_MIN, N_ROLES, INT_MAX };
     for (int hidden = 0; hidden < 2; hidden++) {

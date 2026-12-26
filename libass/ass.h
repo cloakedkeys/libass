@@ -120,8 +120,10 @@ typedef enum {
  * What a part of a frame is used for. The first of these which applies is used:
  *  - The text of the event starts with exactly "{dialogue}" or "{ts}", which
  *    are comments for all other renderers. Only a group can be in front of it,
- *    see ass_track_get_group(), and a single reference to extra data as
- *    written by Aegisub, e.g. "{=1}" or "{=1=23}".
+ *    see ass_track_get_group(). If the text starts with a reference to extra
+ *    data as written by Aegisub, e.g. "{=1}" or "{=1=23}", then whatever comes
+ *    after it counts as the start. This is only possible once, and not after a
+ *    group or role.
  *  - The style of the event has a role, because it's listed in a header of
  *    [Script Info] like "Style Role: Typesetting=Sign,Sign Small".
  *  - Events with explicit positions, clips, drawings or scrolling effects are
@@ -934,7 +936,8 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  * \brief Get the groups of a track, to let users hide some of them.
  * Each event belongs to a single group. The first of these is used:
  *  - The one in the text of the event, if this starts with e.g. "{group:Songs}".
- *    Can be combined with "{dialogue}" or "{ts}" in any order.
+ *    Can be combined with "{dialogue}" or "{ts}" in any order. A reference to
+ *    extra data is only possible in front of all of them, see ASS_RegionRole.
  *  - The one of its style, because of a header of [Script Info] like
  *    "Style Group: Songs=Opening,Ending".
  *  - "Dialogue" or "Signs", depending on the role (see ASS_RegionRole).
