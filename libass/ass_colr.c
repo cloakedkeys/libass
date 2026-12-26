@@ -585,10 +585,11 @@ typedef struct {
  * can't use SIMD otherwise.
  * \param x, y position of the first pixel in font units
  * \param dx, dy difference between pixels
+ * \param n number of pixels which are needed, all others can be undefined
  * \param pos out: NaN if there is no color
  */
 static void get_gradient_pos(const Gradient *g, double x, double y, double dx, double dy,
-                             float pos[BLOCK_SIZE])
+                             int n, float pos[BLOCK_SIZE])
 {
     x -= g->x;
     y -= g->y;
@@ -599,7 +600,7 @@ static void get_gradient_pos(const Gradient *g, double x, double y, double dx, d
         return;
     }
     if (g->type == SWEEP) {
-        for (int i = 0; i < BLOCK_SIZE; i++) {
+        for (int i = 0; i < n; i++) {
             double angle = atan2(y + i * dy, x + i * dx);
             if (angle < 0)
                 angle += 2 * ASS_PI;
@@ -617,8 +618,8 @@ static void get_gradient_pos(const Gradient *g, double x, double y, double dx, d
     if (fabs(a) <= 1e-9 * size) {
         for (int i = 0; i < BLOCK_SIZE; i++) {
             double px = x + i * dx, py = y + i * dy, b = b_start + i * b_step;
-            double res = (px * px + py * py - r * r) / (2 * b);
-            pos[i] = b && r + res * dr >= 0 ? res : NAN;
+            double res = b ? (px * px + py * py - r * r) / (2 * b) : NAN;
+            pos[i] = r + res * dr >= 0 ? res : NAN;
         }
         return;
     }
@@ -664,7 +665,7 @@ static void fill_gradient(Painter *p, const Gradient *g, const ColorLine *line)
             float pos[BLOCK_SIZE];
             double px = rect.x_min + x + 0.5 - t->dx;
             get_gradient_pos(g, (t->yy * px - t->xy * py) * det, (t->xx * py - t->yx * px) * det,
-                             t->yy * det, -t->yx * det, pos);
+                             t->yy * det, -t->yx * det, n, pos);
             for (int i = 0; i < n; i++) {
                 int index = ramp_index(line, pos[i]);
                 if (ass_isnan(pos[i]))
