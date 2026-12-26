@@ -333,6 +333,13 @@ struct ass_renderer {
     double fit_width;           // content frame width without zoom & pan (fit to screen & letterboxed)
     ASS_Track *track;
     long long time;             // frame's timestamp, ms
+    // The last blurred events of the frame
+    struct {
+        ASS_Rect rect;
+        unsigned layer;         // number of overlapping ones before it
+    } blurred[256];
+    size_t n_blurred;
+
     double par_scale_x;        // x scale applied to all glyphs to preserve text aspect ratio
 
     RenderContext state;

@@ -122,6 +122,7 @@ START(filter, filter_desc)
     GENERIC(int, be)
     GENERIC(int, blur_x)
     GENERIC(int, blur_y)
+    GENERIC(int, dither) // rounding of blur, 0 without it
     VECTOR(shadow)
 END(FilterDesc)
 

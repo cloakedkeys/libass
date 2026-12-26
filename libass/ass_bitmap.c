@@ -66,14 +66,15 @@ static void be_blur_post(uint8_t *buf, intptr_t stride, intptr_t width, intptr_t
 }
 
 void ass_synth_blur(const BitmapEngine *engine, Bitmap *bm,
-                    int be, double blur_r2x, double blur_r2y, ASS_ScratchBuffer *scratch)
+                    int be, double blur_r2x, double blur_r2y, int dither,
+                    ASS_ScratchBuffer *scratch)
 {
     if (!bm->buffer)
         return;
 
     // Apply gaussian blur
     if (blur_r2x > 0.001 || blur_r2y > 0.001)
-        ass_gaussian_blur(engine, bm, blur_r2x, blur_r2y, scratch);
+        ass_gaussian_blur(engine, bm, blur_r2x, blur_r2y, dither, scratch);
 
     if (!be)
         return;
