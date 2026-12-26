@@ -117,6 +117,9 @@ Formats and color spaces
 
 Blending always uses 16 bits per component, and only the result is rounded.
 
+Each role can have its own format; see "Dialogue in 8 bits for HDR video" below. Then use
+`ASS_Region.format` instead of `ASS_Frame.format`.
+
 By default, colors are the ones in the file. Use `ass_compositor_set_color_func()`
 to convert them, e.g. to the color space of the video. The function is told where
 each color comes from: those in ASS files depend on `YCbCr Matrix`, while those in
@@ -194,6 +197,20 @@ ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, video_w, video_h);
 Dialogue still uses all pixels of the screen. If the video is smaller than the screen, this is
 also faster. Regions for typesetting then use video pixels, so `(0, 0)` is the video's top-left
 corner, and positions in black bars can be negative. See `ass.h` for how to draw them.
+
+
+### Dialogue in 8 bits for HDR video
+
+Typesetting for HDR video needs `ASS_PIXFMT_RGBA16`, but 8 bits are enough for dialogue in
+sRGB. Its regions then have half the size, and are faster to upload to a GPU:
+
+```c
+ASS_Compositor *comp = ass_compositor_new(renderer, ASS_PIXFMT_RGBA16);
+ass_compositor_set_role_format(comp, ASS_ROLE_DIALOGUE, ASS_PIXFMT_RGBA8);
+```
+
+`ASS_Region.format` is the format of each region. This is available since `LIBASS_VERSION`
+0x01705007, and the function can be called again at any time.
 
 
 Groups

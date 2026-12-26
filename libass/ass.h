@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705006
+#define LIBASS_VERSION 0x01705007
 
 #ifdef __cplusplus
 extern "C" {
@@ -161,7 +161,7 @@ typedef struct ass_region {
     int w, h;                       // Region width/height in pixels
     int stride;                     // Distance between rows in bytes,
                                     // always a multiple of the pixel size
-    const void *bitmap;             // Pixels in the format of the frame,
+    const void *bitmap;             // Pixels in the format given below,
                                     // aligned to at least the pixel size
     int dst_x, dst_y;               // Placement inside the video frame
     uint64_t id;                    // Regions of the same compositor with
@@ -176,6 +176,11 @@ typedef struct ass_region {
                                     // alternating between roles are an exception:
                                     // the last region then contains the rest.
 
+    ASS_PixelFormat format;         // Same as the one of the frame, except for
+                                    // roles with their own format, see
+                                    // ass_compositor_set_role_format().
+                                    // Available since LIBASS_VERSION 0x01705007.
+
     // New fields can be added here in new ABI-compatible library releases.
 } ASS_Region;
 
@@ -183,7 +188,7 @@ typedef struct ass_region {
  * Reference-counted frame produced by ASS_Compositor.
  */
 typedef struct ass_frame {
-    ASS_PixelFormat format;
+    ASS_PixelFormat format;         // The one passed to ass_compositor_new()
     const ASS_Region *regions;      // NULL if there is nothing to draw
 
     // New fields can be added here in new ABI-compatible library releases.
@@ -880,6 +885,32 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
  * or if the size is negative, too large, or only one of w and h is 0
  */
 int ass_compositor_set_role_size(ASS_Compositor *comp, ASS_RegionRole role, int w, int h);
+
+/**
+ * \brief Use another format for everything with a role.
+ *
+ * For example, typesetting for HDR video needs ASS_PIXFMT_RGBA16, but 8 bits are
+ * enough for dialogue in sRGB. Its regions then have half the size, which matters
+ * if they are uploaded to a GPU in the resolution of a large screen.
+ *
+ * The format of each region is ASS_Region.format, while ASS_Frame.format stays the
+ * same. To use the format of the frame again, pass the one the compositor was
+ * created with.
+ *
+ * If there is an absurd number of layers alternating between roles with different
+ * formats, their order can be wrong.
+ *
+ * Only this compositor is affected, but no others using the same renderer. The next
+ * frame reports changed content.
+ * Available since LIBASS_VERSION 0x01705007.
+ * \param comp compositor
+ * \param role role to change
+ * \param format format of all regions with this role
+ * \return 0 if successful, or -1 without changing anything if the role is unknown
+ * or the format is not supported
+ */
+int ass_compositor_set_role_format(ASS_Compositor *comp, ASS_RegionRole role,
+                                   ASS_PixelFormat format);
 
 /**
  * \brief Render a frame.

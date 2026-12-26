@@ -25,6 +25,7 @@ Makefile.in
 /test/event_order
 /test/hdr_to_sdr
 /test/renderers
+/test/role_format
 /test/role_size
 /test/load_file
 /test/rasterizer
