@@ -402,6 +402,7 @@ typedef struct cache_item {
     struct cache_item *next, **prev;
     struct cache_item *queue_next, **queue_prev;
     size_t size, ref_count;
+    unsigned last_use;          // value of n_cuts at that time
 } CacheItem;
 
 struct cache {
@@ -411,6 +412,7 @@ struct cache {
     const CacheDesc *desc;
 
     size_t cache_size;
+    unsigned n_cuts;
 };
 
 #define CACHE_BUCKETS 0x10000
@@ -469,6 +471,7 @@ void *ass_cache_get(Cache *cache, void *key, void *priv)
                 cache->queue_last = &item->queue_next;
                 item->queue_next = NULL;
             }
+            item->last_use = cache->n_cuts;
             desc->key_move_func(NULL, key);
 
             return (char *) item + CACHE_ITEM_SIZE;
@@ -504,6 +507,7 @@ void *ass_cache_get(Cache *cache, void *key, void *priv)
     cache->queue_last = &item->queue_next;
     item->queue_next = NULL;
     item->ref_count = 1;
+    item->last_use = cache->n_cuts;
 
     cache->cache_size += item->size + (item->size == 1 ? 0 : CACHE_ITEM_SIZE);
     return value;
@@ -552,14 +556,20 @@ void ass_cache_dec_ref(void *value)
     destroy_item(item->desc, item);
 }
 
-void ass_cache_cut(Cache *cache, size_t max_size)
+/**
+ * \brief Remove the items which haven't been used for the longest time.
+ * \param keep_used exceed the limit rather than removing items which have been
+ * used since the last call, as they probably are needed again
+ */
+void ass_cache_cut(Cache *cache, size_t max_size, bool keep_used)
 {
+    unsigned cut = cache->n_cuts++;
     if (cache->cache_size <= max_size)
         return;
 
     do {
         CacheItem *item = cache->queue_first;
-        if (!item)
+        if (!item || (keep_used && item->last_use == cut))
             break;
         assert(item->size);
 

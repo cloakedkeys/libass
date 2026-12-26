@@ -936,7 +936,7 @@ void ass_shaper_find_runs(ASS_Shaper *shaper, ASS_Renderer *render_priv,
             ass_font_get_index(render_priv->fontselect, info->font,
                     info->symbol, get_presentation(glyphs, len, i),
                     get_sequence_face(glyphs, i),
-                    &info->face_index, &info->glyph_index);
+                    &info->face_index, &info->glyph_index, &info->use_color);
         }
         if (i > 0) {
             GlyphInfo *last = glyphs + i - 1;

@@ -1170,6 +1170,29 @@ static void test_tint(ASS_Library *lib, ASS_Renderer *renderer)
     free(pixels);
     free(original);
 
+    // Different factors in the same frame don't affect each other
+    static const char *const different[] = { "336699", "000000", "FFFFFF", "0000FF" };
+    enum { N_DIFFERENT = sizeof(different) / sizeof(different[0]) };
+    float *all = NULL, *sum = check_alloc(calloc(N_COMPONENTS, sizeof(*sum)));
+    for (int i = 0; i <= N_DIFFERENT; i++) {
+        // Only one of the glyphs is visible, and all of them at the end
+        char text[200] = "{\\fscx50\\fscy50}";
+        for (int j = 0; j < N_DIFFERENT; j++) {
+            size_t len = strlen(text);
+            snprintf(text + len, sizeof(text) - len, "{\\alpha&H%s&\\mul&H%s&}" FACE,
+                     i == j || i == N_DIFFERENT ? "00" : "FF", different[j]);
+        }
+        all = render_event(lib, renderer, true, text, convert_pq, NULL);
+        if (i == N_DIFFERENT)
+            break;
+        for (int j = 0; j < N_COMPONENTS; j++)
+            sum[j] += all[j];
+        free(all);
+    }
+    CHECK(!memcmp(all, sum, N_COMPONENTS * sizeof(*sum)));
+    free(all);
+    free(sum);
+
     // Without color glyphs, it's an unknown tag like in all other renderers
     ASS_Track *tinted = create_track(lib, ROLE_EVENT("00", "01", "{\\an7\\mul50}A{" TINT "}V{\\t(\\mul&H000000&)}A"));
     ASS_Track *plain = create_track(lib, ROLE_EVENT("00", "01", "{\\an7}AVA"));
@@ -1282,6 +1305,49 @@ static void test_tint_text_color(ASS_Library *lib, ASS_Renderer *renderer)
     if (error > 0.02 / 255) {
         printf("tint changes the color of the text: error of %.3f/255\n", 255 * error);
         failures++;
+    }
+}
+
+/**
+ * \brief Borders must not be visible through translucent glyphs or text.
+ * \param font its glyph for BUBBLE is translucent, but not everywhere the same
+ */
+static void test_border_below(ASS_Library *lib, ASS_Renderer *renderer, const char *font)
+{
+    static const char *const texts[] = { "}" BUBBLE, "\\1a&H80&}" BUBBLE, "\\1a&H80&}" FACE };
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        float *res[2];
+        for (int j = 0; j < 2; j++) {
+            char text[128];
+            snprintf(text, sizeof(text), "{\\fn%s\\bord%d%s", font, 3 * j, texts[i]);
+            res[j] = render_event(lib, renderer, true, text, NULL, NULL);
+        }
+        int n_inside = 0, n_wrong = 0;
+        const int dist = 4;
+        for (int y = dist; y < HEIGHT - dist; y++)
+            for (int x = dist; x < WIDTH - dist; x++) {
+                bool inside = true;
+                for (int k = -dist; k <= dist; k++)
+                    for (int l = -dist; l <= dist; l++)
+                        inside &= res[0][4 * ((y + k) * WIDTH + x + l) + 3] > 0;
+                size_t offs = 4 * (y * WIDTH + x);
+                n_inside += inside;
+                n_wrong += inside && memcmp(res[0] + offs, res[1] + offs, 4 * sizeof(float));
+            }
+        if (!i && !n_inside) {
+            // Not supported by FreeType or HarfBuzz, other tests print a message
+            free(res[0]);
+            free(res[1]);
+            return;
+        }
+        CHECK(n_inside > 1000);
+        if (n_wrong) {
+            printf("%s, '%s': border is visible at %d of %d pixels\n",
+                   font, texts[i], n_wrong, n_inside);
+            failures++;
+        }
+        free(res[0]);
+        free(res[1]);
     }
 }
 
@@ -1535,6 +1601,58 @@ static void test_empty_drawings(ASS_Library *lib, ASS_Renderer *renderer)
     ass_renderer_done(other);
 }
 
+/**
+ * \brief Memory of old frames is reused, which must not be visible.
+ */
+static void test_reused_memory(ASS_Library *lib, ASS_Renderer *renderer, ASS_PixelFormat format)
+{
+    enum { N_FRAMES = 60, N_HELD = 4 };
+    // One region changes its size, one only its color, one never changes, and
+    // one only exists for some time
+    ASS_Track *track = create_track(lib,
+        EVENT("00", "02", "\\t(0,1000,\\fscx20\\fscy250)\\t(1000,2000,\\fscx300\\fscy40)" TOP_BOX)
+        EVENT("00", "03", "\\t(\\1c&H00FF00&\\1a&HC0&)" BOTTOM_BOX)
+        EVENT("00", "03", "\\pos(200,120)}m 0 0 l 90 0 90 30 0 30")
+        EVENT("01", "02", "\\move(200,20,220,40)}m 0 0 l 60 0 0 40"));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, format));
+    const ASS_Frame *held[N_HELD] = {0};
+    float *expected[N_HELD] = {0};
+    for (int i = 0; i < N_FRAMES + N_HELD; i++) {
+        // Hold some frames for a while, and none at all in between
+        int pos = i % N_HELD;
+        if (held[pos]) {
+            float *pixels = flatten(held[pos]);
+            CHECK(!memcmp(pixels, expected[pos], N_COMPONENTS * sizeof(*pixels)));
+            free(pixels);
+            free(expected[pos]);
+            ass_frame_unref(held[pos]);
+            held[pos] = NULL;
+        }
+        if (i >= N_FRAMES)
+            continue;
+
+        ASS_Compositor *fresh = check_alloc(ass_compositor_new(renderer, format));
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(fresh, track, 55 * i, NULL));
+        float *pixels = flatten(frame);
+        ass_frame_unref(frame);
+        ass_compositor_free(fresh);
+
+        frame = check_alloc((void *) ass_compositor_render(comp, track, 55 * i, NULL));
+        float *result = flatten(frame);
+        CHECK(!memcmp(pixels, result, N_COMPONENTS * sizeof(*pixels)));
+        free(result);
+        if (i / 10 % 2) {
+            held[pos] = frame;
+            expected[pos] = pixels;
+        } else {
+            free(pixels);
+            ass_frame_unref(frame);
+        }
+    }
+    ass_compositor_free(comp);
+    ass_free_track(track);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1585,11 +1703,14 @@ int main(int argc, char *argv[])
     test_role_changes(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
+    test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA8);
+    test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA16);
     if (has_color_font) {
         test_color_glyphs(lib, renderer);
         // Everything cached belongs to the old fonts
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
         test_color_glyphs(lib, renderer);
+        test_border_below(lib, renderer, "Test CBDT");
         test_rounding(lib, renderer);
         test_tint(lib, renderer);
         test_role_colors(lib, renderer);
@@ -1597,6 +1718,7 @@ int main(int argc, char *argv[])
 
     if (has_colr_font) {
         test_text_color(lib, renderer);
+        test_border_below(lib, renderer, "Test COLR");
         test_text_blending(lib, renderer);
         test_tint_text_color(lib, renderer);
     }

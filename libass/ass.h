@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705005
+#define LIBASS_VERSION 0x01705006
 
 #ifdef __cplusplus
 extern "C" {
@@ -120,7 +120,10 @@ typedef enum {
  * What a part of a frame is used for. The first of these which applies is used:
  *  - The text of the event starts with exactly "{dialogue}" or "{ts}", which
  *    are comments for all other renderers. Only a group can be in front of it,
- *    see ass_track_get_group().
+ *    see ass_track_get_group(). If the text starts with a reference to extra
+ *    data as written by Aegisub, e.g. "{=1}" or "{=1=23}", then whatever comes
+ *    after it counts as the start. This is only possible once, and not after a
+ *    group or role.
  *  - The style of the event has a role, because it's listed in a header of
  *    [Script Info] like "Style Role: Typesetting=Sign,Sign Small".
  *  - Events with explicit positions, clips, drawings or scrolling effects are
@@ -408,10 +411,14 @@ typedef enum {
      * and use OutlineColour and BackColour.
      *
      * Emoji are taken from such fonts by default, unless a font requested
-     * by name contains them. If a character is followed by U+FE0F (or U+FE0E),
-     * a glyph with (or without) colors is preferred in any case.
+     * by name contains them. Symbols which Unicode doesn't treat as emoji by
+     * default, e.g. U+2764, look the same as without this feature unless the
+     * requested font has colors for them, or no other font contains them.
+     * If a character is followed by U+FE0F (or U+FE0E), a glyph with (or
+     * without) colors is preferred in any case.
      *
-     * This is incompatible with VSFilter and disabled by default.
+     * This is incompatible with VSFilter and disabled by default. It can be
+     * changed between any two frames, e.g. once a line with emoji arrives.
      *
      * COLR requires HarfBuzz 7.0 or newer. If FreeType was compiled without
      * support for PNG, glyphs consisting of bitmaps are missing.
@@ -921,7 +928,8 @@ ASS_Track *ass_new_track(ASS_Library *);
  * headers. (ass_process_chunk() will not change any of the flags.)
  * Additions to ASS_Feature are backward compatible to old libass releases (ABI
  * compatibility).
- * After calling ass_render_frame, changing features is no longer allowed.
+ * After rendering the first frame, changing features is no longer allowed. The
+ * only exception is ASS_FEATURE_COLOR_GLYPHS.
  * \param track track
  * \param feature the specific feature to enable or disable
  * \param enable 0 for disable, any non-0 value for enable
@@ -933,7 +941,8 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  * \brief Get the groups of a track, to let users hide some of them.
  * Each event belongs to a single group. The first of these is used:
  *  - The one in the text of the event, if this starts with e.g. "{group:Songs}".
- *    Can be combined with "{dialogue}" or "{ts}" in any order.
+ *    Can be combined with "{dialogue}" or "{ts}" in any order. A reference to
+ *    extra data is only possible in front of all of them, see ASS_RegionRole.
  *  - The one of its style, because of a header of [Script Info] like
  *    "Style Group: Songs=Opening,Ending".
  *  - "Dialogue" or "Signs", depending on the role (see ASS_RegionRole).
@@ -974,6 +983,20 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
  * empty text.
  */
 int ass_track_is_event_hidden(ASS_Track *track, int eid);
+
+/**
+ * \brief Get the role of an event, see ASS_RegionRole.
+ * This is for applications which have to know it without rendering anything, e.g.
+ * editors. It's the role the event is rendered with, or would be if it's hidden.
+ * No renderer is needed.
+ * Available since LIBASS_VERSION 0x01705006.
+ * \param track track
+ * \param eid index of the event in track->events
+ * \return role of the event. This is ASS_ROLE_DIALOGUE if there is no event with
+ * this index, or if track is NULL. An event without text is treated like one with
+ * an empty text, so it still can have the role of its style.
+ */
+ASS_RegionRole ass_track_get_event_role(const ASS_Track *track, int eid);
 
 /**
  * \brief Deallocate track and all its child objects (styles and events).

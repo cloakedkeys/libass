@@ -166,6 +166,7 @@ typedef struct glyph_info {
     ASS_Font *font;
     int face_index;
     int glyph_index;
+    bool use_color;             // use inherent colors if the glyph has any
     hb_script_t script;
     double font_size;
     ASS_StringView drawing_text;

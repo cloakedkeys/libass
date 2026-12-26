@@ -1311,6 +1311,25 @@ bool ass_is_group(ASS_StringView group, const char *name)
 }
 
 /**
+ * \brief Skip a comment like {=1} or {=1=23} at the start of an event. Aegisub
+ * adds it in front of the text if an automation script has stored something for
+ * the event, so whoever writes a marker can't put it before this.
+ */
+static const char *skip_extradata(const char *text)
+{
+    if (text[0] != '{' || text[1] != '=')
+        return text;
+    const char *p = text + 1;
+    while (*p == '=') {
+        if (!ass_isdigit(*++p))
+            return text;
+        while (ass_isdigit(*p))
+            p++;
+    }
+    return *p == '}' ? p + 1 : text;
+}
+
+/**
  * \brief Parse markers like {ts} or {group:Songs} at the start of an event.
  * These are comments for all other renderers. They can have any order, and end
  * with whatever isn't exactly one of them. The first one of each kind wins.
@@ -1319,7 +1338,10 @@ bool ass_is_group(ASS_StringView group, const char *name)
 EventMarkers ass_parse_markers(const char *text)
 {
     EventMarkers markers = {0};
-    while (text) {
+    if (!text)
+        return markers;
+    text = skip_extradata(text);
+    while (true) {
         ASS_RegionRole role;
         if (!strncmp(text, "{dialogue}", 10)) {
             role = ASS_ROLE_DIALOGUE;
@@ -1344,7 +1366,6 @@ EventMarkers ass_parse_markers(const char *text)
             markers.role = role;
         }
     }
-    return markers;
 }
 
 static const StyleExtra *get_style_extra(const ASS_Track *track, const ASS_Event *event)

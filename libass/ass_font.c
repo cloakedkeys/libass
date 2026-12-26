@@ -532,6 +532,14 @@ FT_Face ass_face_stream(ASS_Library *lib, FT_Library ftlib, const char *name,
     return face;
 }
 
+static void add_text_face(ASS_Font *font, int face_index)
+{
+    for (int i = 0; i < font->n_text_faces; i++)
+        if (font->text_faces[i] == face_index)
+            return;
+    font->text_faces[font->n_text_faces++] = face_index;
+}
+
 /**
  * \brief Select a face with the given charcode and add it to ASS_Font
  * \param color_only only look for fonts with inherent colors
@@ -552,7 +560,7 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
         return -1;
 
     path = ass_font_select(fontsel, font, &index,
-            &postscript_name, &uid, &stream, ch, color_only);
+            &postscript_name, &uid, &stream, ch, &color_only);
 
     if (!path)
         return -1;
@@ -561,6 +569,8 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
         if (font->faces_uid[i] == uid) {
             ass_msg(font->library, MSGL_INFO,
                     "Got a font face that already is available! Skipping.");
+            if (!color_only)
+                add_text_face(font, i);
             return i;
         }
     }
@@ -600,6 +610,8 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
     }
 
     ret = font->n_faces++;
+    if (!color_only)
+        add_text_face(font, ret);
 
 fail:
     return ret;
@@ -627,6 +639,8 @@ size_t ass_font_construct(void *key, void *value, void *priv)
     font->library = render_priv->library;
     font->ftlibrary = render_priv->ftlibrary;
     font->n_faces = 0;
+    font->n_text_faces = 0;
+    memset(font->text_symbols, 0, sizeof(font->text_symbols));
     font->desc.family = desc->family;
     font->desc.bold = desc->bold;
     font->desc.italic = desc->italic;
@@ -882,6 +896,20 @@ static bool get_color_index(ASS_FontSelector *fontsel, ASS_Font *font,
 }
 
 /**
+ * \brief Check whether there's nothing to be drawn without colors of the font.
+ * The plain glyphs of fonts with COLR can be empty.
+ */
+static bool needs_color(const ASS_Font *font, int face_index, int glyph_index)
+{
+    FT_Face face = font->faces[face_index];
+    if (ass_face_has_color_bitmaps(face))
+        return true;
+    return ass_colr_has_glyph(font, face_index, glyph_index) &&
+        (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) ||
+         face->glyph->format != FT_GLYPH_FORMAT_OUTLINE || !face->glyph->outline.n_contours);
+}
+
+/**
  * \brief Find a glyph using the other charmaps of a face
  * The charmap of a face is used for all of its text, including what will be
  * rendered later. So add a copy of the face for the glyph instead of changing it.
@@ -912,59 +940,28 @@ static int find_in_charmaps(ASS_FontSelector *fontsel, ASS_Font *font,
 }
 
 /**
- * \brief Get glyph and face index
- * Finds a face that has the requested codepoint and returns both face
- * and glyph index.
- * \param preferred_face face to be used if it has a color glyph, or -1
+ * \brief Find a glyph like if color glyphs were disabled. If there is none, or
+ * only an empty one, get one with colors if they are enabled.
+ * \return glyph index, or 0 if there is none
  */
-int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
-                       uint32_t symbol, Presentation presentation, int preferred_face,
-                       int *face_index, int *glyph_index)
+static int find_text_glyph(ASS_FontSelector *fontsel, ASS_Font *font,
+                           uint32_t symbol, int *face_index)
 {
     int index = 0;
     int i;
     FT_Face face = 0;
 
-    *glyph_index = 0;
-
-    if (symbol < 0x20) {
-        *face_index = 0;
-        return 0;
-    }
-    if (font->n_faces == 0) {
-        *face_index = 0;
-        return 0;
-    }
-
-    if (font->desc.color && presentation != PRESENTATION_TEXT &&
-            preferred_face >= 0 && preferred_face < font->n_faces) {
-        *glyph_index = get_color_glyph(font, preferred_face, symbol);
-        if (*glyph_index) {
-            *face_index = preferred_face;
-            return 1;
-        }
-    }
-
-    if (!font->desc.color)
-        presentation = PRESENTATION_TEXT;
-    else if (presentation == PRESENTATION_DEFAULT && is_emoji(symbol) &&
-             !(is_requested_font(font) && get_glyph_index(font->faces[0], symbol)))
-        presentation = PRESENTATION_COLOR;
-    if (presentation == PRESENTATION_COLOR &&
-            get_color_index(fontsel, font, symbol, face_index, glyph_index))
-        return 1;
-
-    for (i = 0; i < font->n_faces && index == 0; ++i) {
-        face = font->faces[i];
-        // Use it for text only if it has been requested explicitly
-        if (i && font->desc.color && presentation == PRESENTATION_TEXT &&
-                ass_face_has_color(face))
-            continue;
+    for (i = 0; i < font->n_text_faces && index == 0; ++i) {
+        int face_idx = font->text_faces[i];
+        face = font->faces[face_idx];
         index = ass_font_index_magic(face, symbol);
         if (index)
             index = FT_Get_Char_Index(face, index);
+        // Other fonts may have a glyph that doesn't need its colors
+        if (face_idx && index && font->desc.color && needs_color(font, face_idx, index))
+            index = 0;
         if (index)
-            *face_index = i;
+            *face_index = face_idx;
     }
 
     if (index == 0) {
@@ -995,7 +992,68 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
 
     // FIXME: make sure we have a valid face_index. this is a HACK.
     *face_index  = FFMAX(*face_index, 0);
-    *glyph_index = index;
+    return index;
+}
+
+/**
+ * \brief Get glyph and face index
+ * Finds a face that has the requested codepoint and returns both face
+ * and glyph index.
+ * \param preferred_face face to be used if it has a color glyph, or -1
+ * \param use_color out: whether to use inherent colors if the glyph has any
+ */
+int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
+                       uint32_t symbol, Presentation presentation, int preferred_face,
+                       int *face_index, int *glyph_index, bool *use_color)
+{
+    *glyph_index = 0;
+    *use_color = font->desc.color;
+
+    if (symbol < 0x20) {
+        *face_index = 0;
+        return 0;
+    }
+    if (font->n_faces == 0) {
+        *face_index = 0;
+        return 0;
+    }
+    if (!font->desc.color) {
+        *glyph_index = find_text_glyph(fontsel, font, symbol, face_index);
+        return 1;
+    }
+
+    int color_face = 0, color_index = 0;
+    if (presentation != PRESENTATION_TEXT &&
+            preferred_face >= 0 && preferred_face < font->n_faces) {
+        color_face = preferred_face;
+        color_index = get_color_glyph(font, preferred_face, symbol);
+    }
+    if (presentation == PRESENTATION_DEFAULT && is_emoji(symbol) &&
+            !(is_requested_font(font) && get_glyph_index(font->faces[0], symbol)))
+        presentation = PRESENTATION_COLOR;
+    if (!color_index && presentation == PRESENTATION_COLOR)
+        get_color_index(fontsel, font, symbol, &color_face, &color_index);
+
+    // Fonts which are added for one character are also used for others, so this
+    // has to include emoji. Doing it only once saves time if nothing is found.
+    size_t hash = symbol % (sizeof(font->text_symbols) / sizeof(font->text_symbols[0]));
+    if (font->text_symbols[hash].symbol != symbol) {
+        *glyph_index = find_text_glyph(fontsel, font, symbol, face_index);
+        font->text_symbols[hash].symbol = symbol;
+        font->text_symbols[hash].face_index = *face_index;
+        font->text_symbols[hash].needs_color = needs_color(font, *face_index, *glyph_index);
+    } else if (!color_index) {
+        *face_index = font->text_symbols[hash].face_index;
+        *glyph_index = get_glyph_index(font->faces[*face_index], symbol);
+    }
+
+    if (color_index) {
+        *face_index = color_face;
+        *glyph_index = color_index;
+    } else {
+        *use_color = font->text_symbols[hash].needs_color ||
+            (!*face_index && presentation != PRESENTATION_TEXT);
+    }
 
     return 1;
 }

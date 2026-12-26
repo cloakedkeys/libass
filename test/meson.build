@@ -30,6 +30,16 @@ test('rasterizer', executable(
     link_with: libass_link_with,
 ))
 
+test('cache', executable(
+    'test_cache',
+    files('cache.c') + config_h,
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    objects: libass.extract_all_objects(recursive: true),
+    link_with: libass_link_with,
+))
+
 test('load_file', executable(
     'test_load_file',
     files('load_file.c'),
@@ -101,6 +111,25 @@ test('roles', executable(
     dependencies: deps,
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
+test('symbols', executable(
+    'test_symbols',
+    files('symbols.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
+test('translucent', executable(
+    'test_translucent',
+    files('translucent.c') + config_h,
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    objects: libass.extract_all_objects(recursive: true),
+    link_with: libass_link_with,
+))
 
 test('stacked_blur', executable(
     'test_stacked_blur',

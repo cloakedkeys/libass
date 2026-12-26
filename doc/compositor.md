@@ -153,8 +153,15 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}Aligned with the sign belo
 Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
 ```
 
+If an automation script stores data for a line, Aegisub adds something like `{=1}` at the very
+start of its text when saving. This doesn't matter, so `{=1}{ts}Sign` works as well. The same
+applies to groups, see below.
+
 Other programs ignore all of this. In particular, Aegisub keeps the header, but can't open
 files with additional columns for styles.
+
+`ass_track_get_event_role()` returns the role of a single event without rendering it. This is
+useful for editors, for example.
 
 The role also decides about selective style overrides: with
 `ass_set_selective_style_override_enabled()`, dialogue gets the style of the user, and
@@ -301,6 +308,12 @@ Color glyphs are disabled by default, as VSFilter doesn't support them. If
   or newer is needed for `COLR`.
 - Emoji fonts of the system are found with Fontconfig, DirectWrite and Core Text.
   Attached fonts are preferred.
+- Symbols which Unicode doesn't show as emoji by default, like ❤ ☎ ✈, look exactly the same
+  as without this feature: they use the same font, in the color of the text. They only have
+  colors if a font containing them was requested by name, if they're part of an emoji
+  sequence, or if there's nothing else to be drawn. The latter also applies if the plain
+  glyph of an emoji font is empty, like in newer versions of Noto Color Emoji.
+- `U+FE0F` after a character asks for colors, `U+FE0E` for the color of the text.
 - Borders, shadows, blur, clips, fades, karaoke and transforms work as usual.
   `\1c` only affects parts of glyphs which use the color of the text.
 - `\mul&HBBGGRR&` multiplies the other colors of glyphs, e.g. to match the light of a scene.

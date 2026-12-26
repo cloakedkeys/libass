@@ -585,6 +585,148 @@ function mix_colors_neon, export=1
 endfunc
 
 /*
+ * void add_converted_colors(uint16_t *dst, const uint8_t *const src[4],
+ *                           const uint16_t *table, const ColorPositions *positions,
+ *                           size_t width);
+ */
+
+// Red, green and blue, see get_color_position()
+const position_steps, align=4
+    .word 33 * 33, 33, 1, 0
+endconst
+
+// x1: first entry, w14-w16: positions, uses w17. Returns v0.
+.macro interpolate_color
+    // Go along the axes in the order of decreasing distance: w14, w17, w16
+    cmp w14, w15
+    csel w17, w14, w15, hi
+    csel w15, w15, w14, hi
+    cmp w17, w16
+    csel w14, w17, w16, hi
+    csel w16, w16, w17, hi
+    cmp w15, w16
+    csel w17, w15, w16, hi
+    csel w16, w16, w15, hi
+    add x1, x2, x1, lsl 3
+    ldr d0, [x1]
+    ldr d3, [x1, 8 * (33 * 33 + 33 + 1)]
+    add x1, x1, w14, uxth 3
+    ldr d1, [x1]
+    add x1, x1, w17, uxth 3
+    ldr d2, [x1]
+    // Weights are the differences between 1, all of the fractions, and 0
+    lsr w14, w14, 16
+    lsr w17, w17, 16
+    lsr w16, w16, 16
+    mov w15, 1 << 14
+    sub w15, w15, w14
+    sub w14, w14, w17
+    sub w17, w17, w16
+    fmov s4, w15
+    fmov s5, w14
+    fmov s6, w17
+    fmov s7, w16
+    umull v0.4s, v0.4h, v4.h[0]
+    umlal v0.4s, v1.4h, v5.h[0]
+    umlal v0.4s, v2.4h, v6.h[0]
+    umlal v0.4s, v3.4h, v7.h[0]
+    rshrn v0.4h, v0.4s, 14
+.endm
+
+function add_converted_colors_neon, export=1
+    cbz x4, 4f
+    ldp x5, x6, [x1]            // alpha, red
+    ldp x7, x8, [x1, 16]        // green, blue
+    movrel x9, position_steps
+    ldr q20, [x9]
+    mov w9, 52430
+    dup v21.4h, w9
+    mov w9, 104855 & 0xFFFF
+    movk w9, 104855 >> 16, lsl 16
+    dup v22.4s, w9
+    // Offsets within ColorPositions
+    add x9, x3, 8 * 256         // opaque
+    add x10, x9, 8 * 256
+    add x11, x10, 8 * 256       // root
+    add x12, x11, 2 * 256
+    add x13, x12, 2 * 256
+
+0:
+    ldrb w1, [x5], 1
+    ldrb w14, [x6], 1
+    ldrb w15, [x7], 1
+    ldrb w16, [x8], 1
+    cbz w1, 3f
+    cmp w1, 255
+    b.ne 1f
+    // Entries of the table are in the upper halves, nothing is carried into them
+    ldr x14, [x3, x14, lsl 3]
+    ldr x15, [x9, x15, lsl 3]
+    ldr x16, [x10, x16, lsl 3]
+    add x1, x14, x15
+    add x1, x1, x16
+    lsr x1, x1, 32
+    interpolate_color
+    b 2f
+
+1:  // Divide by alpha: root * inverse_root, limited to 65535
+    add x15, x12, x15, lsl 1
+    add x16, x13, x16, lsl 1
+    add x17, x13, 2 * 256       // inverse_root
+    add x17, x17, x1, lsl 1
+    orr w1, w1, w1, lsl 8       // equivalent to w1 * 257
+    dup v19.4h, w1
+    ldr h0, [x11, x14, lsl 1]
+    ld1 {v0.h}[1], [x15]
+    ld1 {v0.h}[2], [x16]
+    ld1r {v1.4h}, [x17]
+    umull v0.4s, v0.4h, v1.4h
+    uqrshrn v0.4h, v0.4s, 12
+
+    // root * (root + 1) >> 16 if root >= 32768, otherwise root
+    umull v1.4s, v0.4h, v0.4h
+    uaddw v1.4s, v1.4s, v0.4h
+    shrn v1.4h, v1.4s, 16
+    sshr v2.4h, v0.4h, 15
+    bif v1.8b, v0.8b, v2.8b
+
+    umull v1.4s, v1.4h, v21.4h
+    ushr v1.4s, v1.4s, 13
+    sxtl v2.4s, v2.4h
+    and v2.16b, v2.16b, v22.16b
+    add v1.4s, v1.4s, v2.4s
+
+    // The largest position belongs to the last cell, although its fraction is 1
+    ushr v2.4s, v1.4s, 19
+    sub v2.4s, v1.4s, v2.4s
+    ushr v2.4s, v2.4s, 14
+    shl v1.4s, v1.4s, 16
+    shl v3.4s, v2.4s, 30
+    sub v1.4s, v1.4s, v3.4s
+    orr v1.16b, v1.16b, v20.16b
+    mul v2.4s, v2.4s, v20.4s
+    addv s2, v2.4s
+    fmov w1, s2
+    mov w14, v1.s[0]
+    mov w15, v1.s[1]
+    mov w16, v1.s[2]
+    interpolate_color
+    umull v6.4s, v0.4h, v19.4h
+    div_65535 0, 6
+
+2:
+    ldr d1, [x0]
+    add v0.4h, v0.4h, v1.4h
+    str d0, [x0]
+3:
+    add x0, x0, 8
+    subs x4, x4, 1
+    b.ne 0b
+4:
+    ret
+endfunc
+
+/*
  * void blend_pixels(uint16_t *dst, const uint16_t *src,
  *                   const uint16_t *opacity, size_t width);
  */
