@@ -266,8 +266,8 @@ int main(int argc, char *argv[])
     res &= check(all, "Test COLR", PLAIN, CLOUD UMBRELLA "\xE2\x98\x83\xE2\x98\x84\xE2\x98\x85"
                  "\xE2\x98\x86\xE2\x98\x87\xE2\x98\x88\xE2\x98\x89\xE2\x98\x8A\xE2\x98\x8B"
                  "\xE2\x98\x8C\xE2\x98\x8D", HEART, SAME);
-    // Both use the same place in a hash table
-    res &= check(all, "Test Text", PLAIN, HEART, "T", SAME);
+    // U+1F534 and U+A5 use the same place in a hash table
+    res &= check(all, "Test COLR", PLAIN, "\xF0\x9F\x94\xB4", "\xC2\xA5", SAME);
 
     // Bitmaps have no plain glyphs, so anything else is better
     const char *bitmaps = "font1.ttf color/cbdt.ttf";

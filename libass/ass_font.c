@@ -906,7 +906,7 @@ static bool needs_color(const ASS_Font *font, int face_index, int glyph_index)
         return true;
     return ass_colr_has_glyph(font, face_index, glyph_index) &&
         (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) ||
-         !face->glyph->outline.n_contours);
+         face->glyph->format != FT_GLYPH_FORMAT_OUTLINE || !face->glyph->outline.n_contours);
 }
 
 /**
@@ -1037,21 +1037,22 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
     // Fonts which are added for one character are also used for others, so this
     // has to include emoji. Doing it only once saves time if nothing is found.
     size_t hash = symbol % (sizeof(font->text_symbols) / sizeof(font->text_symbols[0]));
-    if (font->text_symbols[hash].symbol == symbol) {
-        *face_index = font->text_symbols[hash].face_index;
-        *glyph_index = get_glyph_index(font->faces[*face_index], symbol);
-    } else {
+    if (font->text_symbols[hash].symbol != symbol) {
         *glyph_index = find_text_glyph(fontsel, font, symbol, face_index);
         font->text_symbols[hash].symbol = symbol;
         font->text_symbols[hash].face_index = *face_index;
+        font->text_symbols[hash].needs_color = needs_color(font, *face_index, *glyph_index);
+    } else if (!color_index) {
+        *face_index = font->text_symbols[hash].face_index;
+        *glyph_index = get_glyph_index(font->faces[*face_index], symbol);
     }
 
     if (color_index) {
         *face_index = color_face;
         *glyph_index = color_index;
     } else {
-        *use_color = (!*face_index && presentation != PRESENTATION_TEXT) ||
-            needs_color(font, *face_index, *glyph_index);
+        *use_color = font->text_symbols[hash].needs_color ||
+            (!*face_index && presentation != PRESENTATION_TEXT);
     }
 
     return 1;
