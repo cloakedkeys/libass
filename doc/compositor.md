@@ -153,6 +153,9 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}Aligned with the sign belo
 Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
 ```
 
+If an automation script stores data for a line, Aegisub adds something like `{=1}` in front of
+its text when saving. This doesn't matter, so `{=1}{ts}Sign` works as well.
+
 Other programs ignore all of this. In particular, Aegisub keeps the header, but can't open
 files with additional columns for styles.
 

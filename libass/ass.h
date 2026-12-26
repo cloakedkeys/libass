@@ -120,7 +120,8 @@ typedef enum {
  * What a part of a frame is used for. The first of these which applies is used:
  *  - The text of the event starts with exactly "{dialogue}" or "{ts}", which
  *    are comments for all other renderers. Only a group can be in front of it,
- *    see ass_track_get_group().
+ *    see ass_track_get_group(), and a single reference to extra data as
+ *    written by Aegisub, e.g. "{=1}" or "{=1=23}".
  *  - The style of the event has a role, because it's listed in a header of
  *    [Script Info] like "Style Role: Typesetting=Sign,Sign Small".
  *  - Events with explicit positions, clips, drawings or scrolling effects are
