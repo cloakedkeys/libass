@@ -43,6 +43,17 @@ min_depth:    times 8 dd -1024
 max_gradient: times 8 dd 1447
 min_gradient: times 8 dd -1447
 
+%if ARCH_X86_64
+; Red, green and blue, see get_color_position()
+position_steps:  dd 33 * 33, 33, 1, 0
+position_factor: times 4 dd 52430
+position_offset: times 4 dd 104855
+dd_2048:         times 4 dd 1 << 11
+dd_8192:         times 4 dd 1 << 13
+dd_32767:        times 4 dd 32767
+dd_32768:        times 4 dd 32768
+%endif
+
 SECTION .text
 
 ;------------------------------------------------------------------------------
@@ -919,6 +930,204 @@ INIT_XMM sse2
 MIX_COLORS
 INIT_YMM avx2
 MIX_COLORS
+
+;------------------------------------------------------------------------------
+; ADD_CONVERTED_COLORS
+; void add_converted_colors(uint16_t *dst, const uint8_t *const src[4],
+;                           const uint16_t *table, const ColorPositions *positions,
+;                           size_t width);
+; Handles single pixels, as loading from many addresses at once isn't faster
+;------------------------------------------------------------------------------
+
+%if ARCH_X86_64
+
+; Sort two values such that %1 >= %2, uses t0
+%macro SORT_PAIR 2
+    mov t0d, %1
+    cmp %1, %2
+    cmovb %1, %2
+    cmovb %2, t0d
+%endmacro
+
+; Get the color between entries of the table, returns it in the lower half of m0.
+; m6: 0x8000 in each word
+%macro INTERPOLATE_COLOR 0
+    ; Go along the axes in the order of decreasing distance
+    SORT_PAIR rd, gd
+    SORT_PAIR rd, bd
+    SORT_PAIR gd, bd
+    lea indexq, [tableq + 8 * indexq]
+    movzx tmpd, rw
+    movq m0, [indexq]
+    movq m3, [indexq + 8 * (33 * 33 + 33 + 1)]
+    lea indexq, [indexq + 8 * tmpq]
+    movzx tmpd, gw
+    movq m1, [indexq]
+    movq m2, [indexq + 8 * tmpq]
+
+    ; Weights are the differences between 1, all of the fractions, and 0
+    shr rd, 16
+    shr gd, 16
+    shr bd, 16
+    mov tmpd, 1 << 14
+    sub tmpd, rd
+    sub rd, gd
+    sub gd, bd
+    shl rd, 16
+    shl bd, 16
+    or tmpd, rd
+    or gd, bd
+    movd m4, tmpd
+    movd m5, gd
+    pshufd m4, m4, q0000
+    pshufd m5, m5, q0000
+
+    ; Subtracting 32768 from all of the colors does the same to the result
+    punpcklwd m0, m1
+    punpcklwd m2, m3
+    pxor m0, m6
+    pxor m2, m6
+    pmaddwd m0, m4
+    pmaddwd m2, m5
+    paddd m0, m2
+    paddd m0, [dd_8192]
+    psrad m0, 14
+    packssdw m0, m0
+    pxor m0, m6
+%endmacro
+
+%macro ADD_CONVERTED_COLORS 0
+cglobal add_converted_colors, 5,13,8, dst, red, table, pos, x, green, blue, alpha, r, g, b, index, tmp
+    DECLARE_REG_TMP 12
+    ; Offsets within ColorPositions
+    %define opaque(i) posq + 8 * 256 * i
+    %define root(i) posq + 3 * 8 * 256 + 2 * 256 * i
+    %define inverse_root root(3)
+
+    mov greenq, [redq + 2 * gprsize]
+    mov blueq,  [redq + 3 * gprsize]
+    mov alphaq, [redq]
+    mov redq,   [redq + 1 * gprsize]
+    lea dstq, [dstq + 8 * xq]
+    REPX {add x, xq}, redq, greenq, blueq, alphaq
+    neg xq
+    jz .end
+    pcmpeqw m6, m6
+    psllw m6, 15
+    LOAD_7FFF 7
+
+.loop:
+    movzx tmpd, byte [alphaq + xq]
+    cmp tmpd, 255
+    jne .not_opaque
+    movzx rd, byte [redq + xq]
+    movzx gd, byte [greenq + xq]
+    movzx bd, byte [blueq + xq]
+    mov indexd, [opaque(0) + 8 * rq + 4]
+    add indexd, [opaque(1) + 8 * gq + 4]
+    add indexd, [opaque(2) + 8 * bq + 4]
+    mov rd, [opaque(0) + 8 * rq]
+    mov gd, [opaque(1) + 8 * gq]
+    mov bd, [opaque(2) + 8 * bq]
+    INTERPOLATE_COLOR
+.add:
+    movq m1, [dstq + 8 * xq]
+    paddw m0, m1
+    movq [dstq + 8 * xq], m0
+.next:
+    inc xq
+    jl .loop
+    RET
+
+.not_opaque:
+    test tmpd, tmpd
+    jz .empty
+    ; Divide by alpha: root * inverse_root, limited to 65535
+    movzx rd, byte [redq + xq]
+    movzx gd, byte [greenq + xq]
+    movzx bd, byte [blueq + xq]
+    movzx rd, word [root(0) + 2 * rq]
+    movd m0, rd
+    pinsrw m0, [root(1) + 2 * gq], 1
+    pinsrw m0, [root(2) + 2 * bq], 2
+    movzx rd, word [inverse_root + 2 * tmpq]
+    movd m1, rd
+    pshuflw m1, m1, q0000
+    pmulhuw m2, m0, m1
+    pmullw m0, m1
+    punpcklwd m0, m2
+    paddd m0, [dd_2048]
+    psrld m0, 12
+    psubd m0, [dd_32768]
+    packssdw m0, m0
+    pxor m0, m6
+
+    ; root * (root + 1) >> 16 if root >= 32768, otherwise root
+    pmulhuw m2, m0, m0
+    pmullw m1, m0, m0
+    punpcklwd m1, m2
+    pxor m3, m3
+    punpcklwd m0, m3
+    paddd m1, m0
+    psrld m1, 16
+    pcmpgtd m3, m0, [dd_32767]
+    pand m1, m3
+    pandn m2, m3, m0
+    por m1, m2
+
+    pmulhuw m2, m1, [position_factor]
+    pmullw m1, [position_factor]
+    pslld m2, 16
+    por m1, m2
+    psrld m1, 13
+    pand m3, [position_offset]
+    paddd m1, m3
+
+    ; The largest position belongs to the last cell, although its fraction is 1
+    psrld m3, m1, 19
+    psubd m2, m1, m3
+    psrld m2, 14
+    pslld m1, 16
+    pslld m3, m2, 30
+    psubd m1, m3
+    por m1, [position_steps]
+    pmaddwd m2, [position_steps]
+    pshufd m3, m2, q1032
+    paddd m2, m3
+    pshufd m3, m2, q0001
+    paddd m2, m3
+    movd indexd, m2
+    movd rd, m1
+    pshufd m2, m1, q0001
+    pshufd m1, m1, q0002
+    movd gd, m2
+    movd bd, m1
+    INTERPOLATE_COLOR
+
+    movzx tmpd, byte [alphaq + xq]
+    imul tmpd, 257
+    movd m1, tmpd
+    pshuflw m1, m1, q0000
+    MUL_16BIT 0, 1, 2, 3, 7
+    jmp .add
+
+.empty:
+    cmp xq, -8
+    jg .next
+    cmp qword [alphaq + xq], 0
+    jne .next
+    add xq, 8
+    jl .loop
+.end:
+    RET
+%endmacro
+
+INIT_XMM sse2
+ADD_CONVERTED_COLORS
+INIT_XMM avx2
+ADD_CONVERTED_COLORS
+
+%endif
 
 ;------------------------------------------------------------------------------
 ; BLEND_PIXELS
