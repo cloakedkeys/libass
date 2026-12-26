@@ -59,6 +59,12 @@ test_stacked_blur_SOURCES = test/stacked_blur.c
 test_stacked_blur_LDADD = libass/libass.la
 test_stacked_blur_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/role_format
+TESTS += test/role_format$(EXEEXT)
+test_role_format_SOURCES = test/role_format.c
+test_role_format_LDADD = libass/libass.la
+test_role_format_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/role_size
 TESTS += test/role_size$(EXEEXT)
 test_role_size_SOURCES = test/role_size.c

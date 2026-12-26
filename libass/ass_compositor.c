@@ -81,7 +81,8 @@ typedef struct {
 
 struct ass_compositor {
     ASS_Renderer *renderer;
-    ASS_PixelFormat format;
+    ASS_PixelFormat format;             // the default one
+    ASS_PixelFormat role_formats[N_ROLES];
     ASS_Vector role_sizes[N_ROLES];     // 0 if it's the same as usual
     void (*convert)(float rgb[3], ASS_ColorSource source, ASS_RegionRole role, void *data);
     void *convert_data;
@@ -177,13 +178,15 @@ static Rect screen_rect(const ASS_Renderer *renderer, ASS_RegionRole role, const
     };
 }
 
-static bool has_role_size(const FrameGeometry *frames)
+static bool can_mix_roles(const ASS_Compositor *comp)
 {
+    const FrameGeometry *frames = comp->renderer->role_frames;
     for (int role = 0; role < N_ROLES; role++)
         if (frames[role].scale_x != 1 || frames[role].scale_y != 1 ||
-                frames[role].offset_x || frames[role].offset_y)
-            return true;
-    return false;
+                frames[role].offset_x || frames[role].offset_y ||
+                comp->role_formats[role] != comp->role_formats[0])
+            return false;
+    return true;
 }
 
 static bool is_covered(const ASS_Renderer *renderer, const Batch *batch,
@@ -196,14 +199,14 @@ static bool is_covered(const ASS_Renderer *renderer, const Batch *batch,
 
 /**
  * \brief Add an image to one of the batches, or as a new one.
- * \param renderer for the geometry of each role
  * \param area total area of all batches, will be updated
  * \return index of the batch
  */
 static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
-                          const ASS_Renderer *renderer, const ASS_Image *img,
+                          const ASS_Compositor *comp, const ASS_Image *img,
                           int64_t *area, int64_t max_area)
 {
+    const ASS_Renderer *renderer = comp->renderer;
     Rect rect = image_rect(img);
     ASS_RegionRole role = ((const ASS_ImagePriv *) img)->role;
 
@@ -222,7 +225,7 @@ static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
         // together they are never larger than the limit and one more frame.
         *area = max_area;
         pos = *n_batches - 1;
-        if (has_role_size(renderer->role_frames)) {
+        if (!can_mix_roles(comp)) {
             // Different pixels can't be mixed, so use the last one of each role
             // instead. Roles always alternate, so only the first can be missing.
             if (batches[pos].role != role)
@@ -455,7 +458,7 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
                          (int64_t) frames[role].width * frames[role].height);
     for (const ASS_Image *img = images; img; img = img->next)
         if (!is_empty(img))
-            index[n_images++] = batch_image(batches, &n_batches, comp->renderer, img, &area, max_area);
+            index[n_images++] = batch_image(batches, &n_batches, comp, img, &area, max_area);
 
     size_t pos[MAX_FRAME_REGIONS];
     for (size_t i = 0, first = 0; i < n_batches; i++) {
@@ -501,6 +504,7 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
         region->result.dst_x = region->x = rects[i].x0;
         region->result.dst_y = region->y = rects[i].y0;
         region->result.role = roles[i];
+        region->result.format = comp->role_formats[roles[i]];
         if (comp->role_sizes[roles[i]].x) {
             region->result.dst_x -= frames[roles[i]].left_margin;
             region->result.dst_y -= frames[roles[i]].top_margin;
@@ -581,7 +585,7 @@ static void convert_color(const ASS_Compositor *comp, float rgb[3],
     if (comp->convert)
         comp->convert(rgb, source, role, comp->convert_data);
 
-    bool bgr = comp->format == ASS_PIXFMT_BGRA8;
+    bool bgr = comp->role_formats[role] == ASS_PIXFMT_BGRA8;
     for (int i = 0; i < 3; i++) {
         // Written such that NaN becomes 0
         float val = rgb[i] > 0 ? FFMIN(rgb[i], 1) : 0;
@@ -744,7 +748,7 @@ static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
         { PLANE_TEXT, PLANE_ALPHA, PLANE_RED,  PLANE_GREEN, PLANE_BLUE },
         { PLANE_TEXT, PLANE_ALPHA, PLANE_BLUE, PLANE_GREEN, PLANE_RED  },
     };
-    const bool bgr = comp->format == ASS_PIXFMT_BGRA8;
+    const bool bgr = comp->role_formats[role] == ASS_PIXFMT_BGRA8;
     const uint8_t *order = orders[bgr];
     const uint16_t mul[3] = { priv->mul[bgr ? 2 : 0], priv->mul[1], priv->mul[bgr ? 0 : 2] };
     const bool tinted = (mul[0] & mul[1] & mul[2]) != 0xFFFF;
@@ -831,7 +835,7 @@ static PixelBuffer *blend_region(ASS_Compositor *comp, const RegionPriv *region,
 {
     const BitmapEngine *engine = &comp->renderer->engine;
     const int w = region->result.w, h = region->result.h;
-    bool deep = comp->format == ASS_PIXFMT_RGBA16;
+    bool deep = region->result.format == ASS_PIXFMT_RGBA16;
     PixelBuffer *pixels = alloc_pixels(comp, &region->result, deep ? 8 : 4, deep);
     if (!pixels)
         return NULL;
@@ -886,18 +890,23 @@ void ass_frame_unref(const ASS_Frame *frame)
     free(priv);
 }
 
+static bool is_supported(ASS_PixelFormat format)
+{
+    return format == ASS_PIXFMT_RGBA8 || format == ASS_PIXFMT_BGRA8 ||
+           format == ASS_PIXFMT_RGBA16;
+}
+
 ASS_Compositor *ass_compositor_new(ASS_Renderer *renderer, ASS_PixelFormat format)
 {
-    if (!renderer)
-        return NULL;
-    if (format != ASS_PIXFMT_RGBA8 && format != ASS_PIXFMT_BGRA8 &&
-            format != ASS_PIXFMT_RGBA16)
+    if (!renderer || !is_supported(format))
         return NULL;
     ASS_Compositor *comp = calloc(1, sizeof(*comp));
     if (!comp)
         return NULL;
     comp->renderer = renderer;
     comp->format = format;
+    for (int role = 0; role < N_ROLES; role++)
+        comp->role_formats[role] = format;
     return comp;
 }
 
@@ -966,6 +975,21 @@ int ass_compositor_set_role_size(ASS_Compositor *comp, ASS_RegionRole role, int 
     if (size->x != w || size->y != h) {
         *size = (ASS_Vector) { w, h };
         // Even the same pixels would be somewhere else
+        forget_frame(comp);
+    }
+    return 0;
+}
+
+int ass_compositor_set_role_format(ASS_Compositor *comp, ASS_RegionRole role,
+                                   ASS_PixelFormat format)
+{
+    if ((int) role < 0 || (int) role >= N_ROLES || !is_supported(format))
+        return -1;
+    if (comp->role_formats[role] != format) {
+        comp->role_formats[role] = format;
+        // It uses the order of the components
+        free(comp->color_tables[role]);
+        comp->color_tables[role] = NULL;
         forget_frame(comp);
     }
     return 0;
