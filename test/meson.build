@@ -30,6 +30,16 @@ test('rasterizer', executable(
     link_with: libass_link_with,
 ))
 
+test('cache', executable(
+    'test_cache',
+    files('cache.c') + config_h,
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    objects: libass.extract_all_objects(recursive: true),
+    link_with: libass_link_with,
+))
+
 test('load_file', executable(
     'test_load_file',
     files('load_file.c'),

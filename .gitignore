@@ -28,6 +28,7 @@ Makefile.in
 /test/role_size
 /test/load_file
 /test/rasterizer
+/test/cache
 /test/roles
 /test/stacked_blur
 /compare/compare

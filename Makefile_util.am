@@ -17,6 +17,12 @@ test_rasterizer_SOURCES = test/rasterizer.c
 test_rasterizer_LDADD = libass/libass_internal.la
 test_rasterizer_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/cache
+TESTS += test/cache$(EXEEXT)
+test_cache_SOURCES = test/cache.c
+test_cache_LDADD = libass/libass_internal.la
+test_cache_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/load_file
 TESTS += test/load_file$(EXEEXT)
 test_load_file_SOURCES = test/load_file.c

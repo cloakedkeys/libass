@@ -231,3 +231,7 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(330,210)\fad(1000,0)\bor
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(5,280)\b1\i1}A😀😁😂❤👍
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(400,270)\fnCOLRv1 Static Test Glyphs}😀😂
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\pos(500,270)\fnCOLRv1 Static Test Glyphs}😀️❤️
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\pos(5,5)\fs160}🟠🟡🟢🟣
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\pos(5,175)\fs60}🟠🟡🟢🟣
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\pos(170,290)\an5\fs90\frz-20\fscx80}🟠🟡🟢🟣
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\pos(480,260)\an5\fs130\1c&HFF8000&\1a&H50&}🟢🟣

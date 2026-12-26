@@ -3372,11 +3372,15 @@ ass_render_event(RenderContext *state, ASS_Event *event,
  */
 static void check_cache_limits(ASS_Renderer *priv, CacheStore *cache)
 {
-    ass_cache_cut(cache->composite_cache, cache->composite_max_size);
-    ass_cache_cut(cache->bitmap_cache, cache->bitmap_max_size);
-    ass_cache_cut(cache->distance_field_cache, cache->bitmap_max_size / DISTANCE_FIELD_CACHE_RATIO);
-    ass_cache_cut(cache->color_source_cache, cache->bitmap_max_size / COLOR_SOURCE_CACHE_RATIO);
-    ass_cache_cut(cache->outline_cache, cache->glyph_max);
+    ass_cache_cut(cache->composite_cache, cache->composite_max_size, false);
+    ass_cache_cut(cache->bitmap_cache, cache->bitmap_max_size, false);
+    // Unlike bitmaps, these can be used again for glyphs which move or rotate.
+    // Creating them is slow, and all of them are needed at once for a frame anyway.
+    ass_cache_cut(cache->distance_field_cache,
+                  cache->bitmap_max_size / DISTANCE_FIELD_CACHE_RATIO, true);
+    ass_cache_cut(cache->color_source_cache,
+                  cache->bitmap_max_size / COLOR_SOURCE_CACHE_RATIO, true);
+    ass_cache_cut(cache->outline_cache, cache->glyph_max, false);
 }
 
 static void setup_shaper(ASS_Shaper *shaper, ASS_Renderer *render_priv)
