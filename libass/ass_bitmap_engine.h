@@ -170,6 +170,11 @@ typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
  * most there. Hence, positions from 0 to 1 within a table follow the square
  * root of a component until 1/4, and continue as a straight line with the same
  * slope: 0.8 * sqrt(val) if val < 1/4, otherwise 0.8 * val + 0.2.
+ *
+ * x86/color.asm and aarch64/color.S contain the size of the table and the offsets
+ * within ColorPosition and ColorPositions as numbers, so always change them as
+ * well. On AArch64, both parts of a ColorPosition are loaded as a single value,
+ * so their order matters too. checkasm fails if anything doesn't match.
  */
 #define COLOR_TABLE_SIZE 33     // entries per component
 
