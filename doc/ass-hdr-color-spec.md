@@ -409,6 +409,7 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 ## 7. Public C API & ABI Contract
 
 - **Version progression (`LIBASS_VERSION` / `ass_library_version()`):**
+  *(Note: the incremental micro-version constants `0x01705002`–`0x01705006` reflect the `cloakedkeys/libass` reference fork progression and will map to upstream `libass` release version numbers upon merge.)*
   - `0x01705002`: `ASS_Track.PeakLuminance`, `ass_track_get_group()`, `ass_track_set_group_hidden()`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705002` before reading `track->PeakLuminance` at runtime.
   - `0x01705003`: `ass_track_is_event_hidden()` and hidden-event skipping in `ass_step_sub()`.
   - `0x01705004`: `ass_compositor_set_role_size()`.
@@ -428,8 +429,8 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 
 Three conformance profiles are defined and verified by `conformance/`:
 
-1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), leading extra data and `ass_track_get_event_role()` (`15`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`), and group syntax/API (`11`).
-2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
+1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), leading extra data and `ass_track_get_event_role()` (`15`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), and `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`).
+2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group syntax/API, hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
 3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-mapping translucent HDR/SDR signs, 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
 
 See [`conformance/README.md`](../conformance/README.md) and [`conformance/manifest.json`](../conformance/manifest.json) for build and execution instructions.

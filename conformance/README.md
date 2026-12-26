@@ -18,9 +18,12 @@ This directory contains the standalone conformance test vectors, machine-readabl
 
 ## Building & Running the Conformance Runner
 
+*(The `conformance/` directory and specification live on the `spec/ass-hdr-color-conformance` branch; check out that branch before running the commands below.)*
+
 ### Against a local Meson build of `libass`
 
 ```sh
+git checkout spec/ass-hdr-color-conformance
 meson setup build -Ddefault_library=static
 ninja -C build libass/libass.a
 cc -std=c99 -O2 -Wall -Wextra -Werror \
@@ -44,7 +47,7 @@ cc -std=c99 -O2 -Wall -Wextra -Werror \
 
 Vector `12_color_glyph_mul_tint.ass` automatically loads `color/cbdt.ttf` (or `cbdt.ttf`) from the same directory as `<font-path>` (e.g., `compare/test/color/cbdt.ttf`) and skips cleanly if no CBDT font or FreeType PNG support is available.
 
-Vector `16_emoji_presentation.ass` does the same with `colr/colr.ttf` and `color/text.ttf`, and needs HarfBuzz 7.0 or newer. Vector `15_extradata_markers.ass` requires `LIBASS_VERSION >= 0x01705006` and is skipped with older headers. A note is printed for each skipped vector.
+Vector `16_emoji_presentation.ass` does the same with `colr/colr.ttf` and `color/text.ttf`, and needs HarfBuzz 7.0 or newer. Vector `15_extradata_markers.ass` requires `LIBASS_VERSION >= 0x01705006` and is skipped with older headers. A note is printed for each skipped vector. On a full build (FreeType with PNG support, HarfBuzz >= 7.0, and `LIBASS_VERSION >= 0x01705006`), the runner executes all 505 checks with 0 skips.
 
 The exit code is `0` when all conformance checks pass, and `1` if any check fails.
 
