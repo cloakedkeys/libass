@@ -1170,6 +1170,29 @@ static void test_tint(ASS_Library *lib, ASS_Renderer *renderer)
     free(pixels);
     free(original);
 
+    // Different factors in the same frame don't affect each other
+    static const char *const different[] = { "336699", "000000", "FFFFFF", "0000FF" };
+    enum { N_DIFFERENT = sizeof(different) / sizeof(different[0]) };
+    float *all = NULL, *sum = check_alloc(calloc(N_COMPONENTS, sizeof(*sum)));
+    for (int i = 0; i <= N_DIFFERENT; i++) {
+        // Only one of the glyphs is visible, and all of them at the end
+        char text[200] = "{\\fscx50\\fscy50}";
+        for (int j = 0; j < N_DIFFERENT; j++) {
+            size_t len = strlen(text);
+            snprintf(text + len, sizeof(text) - len, "{\\alpha&H%s&\\mul&H%s&}" FACE,
+                     i == j || i == N_DIFFERENT ? "00" : "FF", different[j]);
+        }
+        all = render_event(lib, renderer, true, text, convert_pq, NULL);
+        if (i == N_DIFFERENT)
+            break;
+        for (int j = 0; j < N_COMPONENTS; j++)
+            sum[j] += all[j];
+        free(all);
+    }
+    CHECK(!memcmp(all, sum, N_COMPONENTS * sizeof(*sum)));
+    free(all);
+    free(sum);
+
     // Without color glyphs, it's an unknown tag like in all other renderers
     ASS_Track *tinted = create_track(lib, ROLE_EVENT("00", "01", "{\\an7\\mul50}A{" TINT "}V{\\t(\\mul&H000000&)}A"));
     ASS_Track *plain = create_track(lib, ROLE_EVENT("00", "01", "{\\an7}AVA"));

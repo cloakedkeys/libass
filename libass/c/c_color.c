@@ -184,6 +184,47 @@ void ass_mix_colors_c(uint16_t *restrict dst, const uint8_t *const src[5],
     }
 }
 
+void ass_add_converted_colors_c(uint16_t *restrict dst, const uint8_t *const src[4],
+                                const uint16_t *restrict table,
+                                const ColorPositions *restrict positions, size_t width)
+{
+    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    for (size_t x = 0; x < width; x++) {
+        uint32_t alpha = src[0][x];
+        if (!alpha)
+            continue;
+
+        uint32_t index = 0, axes[3];
+        for (int i = 0; i < 3; i++) {
+            ColorPosition pos = positions->opaque[i][src[1 + i][x]];
+            if (alpha < 255) {
+                uint32_t root = (uint32_t) positions->root[i][src[1 + i][x]] *
+                    positions->inverse_root[alpha];
+                pos = get_color_position(FFMIN((root + (1 << 11)) >> 12, 65535), steps[i]);
+            }
+            index += pos.index;
+            axes[i] = pos.frac_step;
+        }
+
+        // Go along the axes in the order of decreasing distance
+        uint32_t min = FFMIN(axes[0], axes[1]), max = FFMAX(axes[0], axes[1]);
+        uint32_t first = FFMAX(max, axes[2]), last = FFMIN(min, axes[2]);
+        uint32_t second = FFMAX(min, FFMIN(max, axes[2]));
+        const uint16_t *a = table + 4 * index;
+        const uint16_t *b = a + 4 * (first & 0xFFFF);
+        const uint16_t *c = b + 4 * (second & 0xFFFF);
+        const uint16_t *d = a + 4 * (steps[0] + steps[1] + steps[2]);
+        first >>= 16;
+        second >>= 16;
+        last >>= 16;
+        for (int i = 0; i < 3; i++) {
+            uint32_t val = ((1 << 14) - first) * a[i] + (first - second) * b[i] +
+                           (second - last) * c[i] + last * d[i];
+            dst[4 * x + i] += mul_16bit((val + (1 << 13)) >> 14, 257 * alpha);
+        }
+    }
+}
+
 void ass_blend_pixels_c(uint16_t *restrict dst, const uint16_t *restrict src,
                         const uint16_t *restrict opacity, size_t width)
 {

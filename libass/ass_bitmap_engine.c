@@ -193,6 +193,8 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     engine.tile_order = mask & ASS_FLAG_LARGE_TILES ? 5 : 4;
     SAMPLE_FUNCTIONS(c)
     COLOR_FUNCTIONS(c)
+    AddConvertedColorsFunc ass_add_converted_colors_c;
+    GENERIC_FUNCTION(add_converted_colors, c)
 
 #if CONFIG_ASM
     unsigned flags = ass_get_cpu_flags(mask);
