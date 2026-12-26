@@ -105,14 +105,14 @@
       "file": "vectors/15_extradata_markers.ass",
       "profile": "A",
       "spec_sections": ["3.1", "3.3", "7"],
-      "description": "Markers after a reference to extra data as written by Aegisub ({=1}{ts}), which is only skipped once, only at the start, and only with the exact syntax; ass_track_get_event_role() for all events and invalid arguments, and the same role in ass_compositor_render()."
+      "description": "Markers after an Aegisub extradata reference ({=1}{ts}), skipped only once, only at byte 0, and only with exact syntax; ass_track_get_event_role() across all events and invalid arguments, matching ass_compositor_render()."
     },
     {
       "id": "16_emoji_presentation",
       "file": "vectors/16_emoji_presentation.ass",
       "profile": "B",
       "spec_sections": ["5", "5.2"],
-      "description": "Which characters are drawn in color: emoji by default, symbols like U+2764 identical to the feature being disabled, U+FE0F and U+FE0E, fonts requested by name, skin tones, and switching ASS_FEATURE_COLOR_GLYPHS between frames with detect_change=2."
+      "description": "Color glyph selection rules: emoji by default, symbols like U+2764 identical to having the feature disabled, U+FE0F and U+FE0E, fonts requested by name, skin tones, and toggling ASS_FEATURE_COLOR_GLYPHS between frames with detect_change=2."
     }
   ]
 }

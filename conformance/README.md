@@ -1,4 +1,4 @@
-# ASS HDR, Role Separation, Groups & 16-Bit Color Conformance Package
+# ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Conformance Package
 
 This directory contains the standalone conformance test vectors, machine-readable manifest, and C99 verification harness for the [ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification](../doc/ass-hdr-color-spec.md) (v1.3).
 
@@ -44,15 +44,15 @@ cc -std=c99 -O2 -Wall -Wextra -Werror \
 
 Vector `12_color_glyph_mul_tint.ass` automatically loads `color/cbdt.ttf` (or `cbdt.ttf`) from the same directory as `<font-path>` (e.g., `compare/test/color/cbdt.ttf`) and skips cleanly if no CBDT font or FreeType PNG support is available.
 
-Vector `16_emoji_presentation.ass` does the same with `colr/colr.ttf` and `color/text.ttf`, and needs HarfBuzz 7.0 or newer. Vector `15_extradata_markers.ass` needs `LIBASS_VERSION >= 0x01705006`, and is skipped with older headers. A note is printed for everything that is skipped.
+Vector `16_emoji_presentation.ass` does the same with `colr/colr.ttf` and `color/text.ttf`, and needs HarfBuzz 7.0 or newer. Vector `15_extradata_markers.ass` requires `LIBASS_VERSION >= 0x01705006` and is skipped with older headers. A note is printed for each skipped vector.
 
-Exit code is `0` when all conformance checks pass, and `1` if any check fails.
+The exit code is `0` when all conformance checks pass, and `1` if any check fails.
 
 ## Legacy Fallback Verification
 
 Every vector in `vectors/` that uses `\1hc`..`\4hc`, `\mul`, `Style *:` headers, `{dialogue}`/`{ts}`/`{group:...}`, or `[Script Info]` color headers is designed to degrade gracefully on legacy `libass`, Aegisub, and VSFilter:
 
 - `[Script Info]` color and `Style *:` headers are preserved by Aegisub on save and ignored without errors by legacy renderers.
-- `{dialogue}`, `{ts}`, and `{group:...}` are treated as ordinary ASS comments with no layout change. The same applies to `{=1}`, which Aegisub writes itself.
+- `{dialogue}`, `{ts}`, and `{group:...}` are treated as ordinary ASS comments with no layout change. The same applies to `{=1}`, which Aegisub writes automatically.
 - `\1hc`..`\4hc` and `\mul` tags are ignored without colliding with `\1c`..`\4c` or `\c`, preserving 8-bit fallback colors.
 - Optional `*Colour16` style columns (`06`) are skipped by legacy `Format:` parsers (note: unmodified Aegisub only accepts standard 23-column `[V4+ Styles]` lines, so `[Script Info]` `Style *Colour16:` headers are recommended).
