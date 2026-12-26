@@ -1,0 +1,41 @@
+[Script Info]
+; Conformance Vector 16: Which characters are drawn in color
+; Spec sections: 5, 5.2
+; "Test COLR" has colors for all of them, "Test Text" has U+2764 and U+1F600 without colors
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Other,No Such Font,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
+Style: Requested,Test Text,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
+Style: Color,Test COLR,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; t=0.0s: U+1F601 is an emoji by default -> colors
+Dialogue: 0,0:00:00.00,0:00:01.00,Other,,0,0,0,,😁
+; t=1.0s: U+2764 isn't -> identical to the feature being disabled
+Dialogue: 0,0:00:01.00,0:00:02.00,Other,,0,0,0,,❤
+; t=2.0s: U+2764 with U+FE0F -> colors
+Dialogue: 0,0:00:02.00,0:00:03.00,Other,,0,0,0,,❤️
+; t=3.0s: U+1F601 with U+FE0E -> color of the text
+Dialogue: 0,0:00:03.00,0:00:04.00,Other,,0,0,0,,😁︎
+; t=4.0s: the requested font has its own U+1F600 without colors -> identical
+Dialogue: 0,0:00:04.00,0:00:05.00,Requested,,0,0,0,,😀
+; t=5.0s: same with U+FE0F -> colors
+Dialogue: 0,0:00:05.00,0:00:06.00,Requested,,0,0,0,,😀️
+; t=6.0s: the requested font has colors for U+2764 -> colors
+Dialogue: 0,0:00:06.00,0:00:07.00,Color,,0,0,0,,❤
+; t=7.0s: same with U+FE0E -> color of the text
+Dialogue: 0,0:00:07.00,0:00:08.00,Color,,0,0,0,,❤︎
+; t=8.0s: U+1F44D with a skin tone -> colors
+Dialogue: 0,0:00:08.00,0:00:09.00,Other,,0,0,0,,👍🏽
+; t=9.0s: U+2764 after an emoji in the same line -> only the emoji has colors
+Dialogue: 0,0:00:09.00,0:00:10.00,Other,,0,0,0,,😁❤
+; t=10.0s: a skin tone after a character of the requested font -> one font with colors for both
+Dialogue: 0,0:00:10.00,0:00:11.00,Requested,,0,0,0,,😀🏽
+; t=11.0s: "Test Text" also replaces the missing font, but wasn't requested -> colors
+Dialogue: 0,0:00:11.00,0:00:12.00,Other,,0,0,0,,😀

@@ -1,8 +1,8 @@
 # ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification
 
-**Version:** 1.2 (Draft)  
-**Status:** Experimental Reference Specification — currently implemented only in the `cloakedkeys` reference forks (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`), not yet upstream  
-**Date:** 2026-12-25  
+**Version:** 1.3 (Draft)  
+**Status:** Experimental Reference Specification — currently implemented only in the `cloakedkeys` reference forks (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`, `cloakedkeys/Aegisub`), not yet upstream  
+**Date:** 2026-12-26  
 
 ---
 
@@ -14,8 +14,9 @@ This specification defines a backward-compatible extension suite for SubStation 
 2. **Dialogue vs. typesetting role separation** (`{dialogue}`, `{ts}`, `[Script Info]` `Style Role:`, and automatic classification) integrated with selective style overrides while preserving layout and stacking order.
 3. **Toggleable event content groups** (`{group:...}`, `[Script Info]` `Style Group:`, `ass_track_get_group()`, `ass_track_set_group_hidden()`, `ass_track_is_event_hidden()`, and hidden-aware `ass_step_sub()`).
 4. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags, Aegisub-safe `[Script Info]` `Style *Colour16:` headers, and optional `PrimaryColour16`..`BackColour16` style columns), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
-5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management.
+5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management, and rules for which characters are drawn in color.
 6. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, split-resolution typesetting (`ass_compositor_set_role_size()`), pre-color-management blending for both HDR and color-managed SDR typesetting (ICC profiles, LUTs, gamut/transfer conversion), exact multi-layer dialogue overlap, and normative HDR→SDR adaptation (`ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()`).
+7. **Guidance for editors**, so that markers, headers and 16-bit colors survive editing (Section 9).
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119.
 
@@ -134,11 +135,22 @@ Every composited region carries an `ASS_RegionRole`:
 
 ### 3.1 Event Markers & Role Classification Rules
 
-An event's `Text` MAY begin at byte offset 0 with zero or more consecutive marker blocks in any order:
+An event's `Text` MAY begin at byte offset 0 with zero or more consecutive marker blocks in any order, optionally preceded by a single reference to extra data:
 
 ```abnf
+event-start     = [ extradata ] leading-markers
+extradata       = "{" 1*( "=" 1*DIGIT ) "}"
 leading-markers = *( "{dialogue}" / "{ts}" / "{group:" group-name "}" )
 ```
+
+**Extra data:** If an automation script stores data for a line, Aegisub writes a comment like `{=1}` or `{=1=23}` at the very start of `Text` when saving. Neither authors nor scripts can put a marker in front of it. Hence, one such comment at byte offset 0 MUST be skipped before scanning for markers. It MUST NOT be skipped a second time, or after a marker, and anything else than exactly this syntax is an ordinary comment:
+
+| Start of `Text` | Markers found |
+|---|---|
+| `{=1}{ts}`, `{=1=23}{group:Songs}{ts}` | all of them |
+| `{=1}{=2}{ts}` | none |
+| `{ts}{=1}{group:Songs}` | only `{ts}` |
+| `{=}{ts}`, `{=1 }{ts}`, `{=a}{ts}` | none |
 
 Marker scanning stops immediately at the first byte sequence that is not an exact valid marker. If the same marker kind (role or group) appears more than once among leading markers, the **first** valid marker of that kind MUST win.
 
@@ -147,6 +159,8 @@ For each `ASS_Event`, role classification MUST proceed in this exact order:
 1. Leading `{dialogue}` marker → `ASS_ROLE_DIALOGUE`; leading `{ts}` marker → `ASS_ROLE_TYPESETTING`.
 2. Style role set via `[Script Info]` `Style Role: <Dialogue|Typesetting>=<styles>` (or `ass_process_force_style()` `<Style>.Role=<Dialogue|Typesetting|empty>`).
 3. Automatic heuristic: `ASS_ROLE_TYPESETTING` if `state->explicit` is true (explicit positioning `\pos`/`\move`/`\org`, `\clip`/`\iclip`, drawings `\p`/`\pbo`, or scrolling effects), and `ASS_ROLE_DIALOGUE` otherwise.
+
+`ass_track_get_event_role(track, index)` (`LIBASS_VERSION >= 0x01705006`) returns this role without rendering anything, also for hidden events. It MUST return `ASS_ROLE_DIALOGUE` if `track == NULL` or `index` is invalid. An event with `Text == NULL` MUST be treated like empty text, so its style and effect still decide.
 
 **Strictness & selective style overrides:**
 - Case variants (`{TS}`, `{Dialogue}`), interior whitespace (`{ts }`, `{ ts}`), prefixes (`{tsk}`, `{dialogues}`), mixed blocks (`{ts\b1}`, `{\b1}{ts}`), and mid-line occurrences (`Te{ts}xt`) are ordinary ASS comments and MUST NOT trigger markers.
@@ -252,12 +266,13 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
 
 ## 5. Color Glyphs (`ASS_FEATURE_COLOR_GLYPHS`) & RGB Tinting (`\mul`)
 
-When `ASS_FEATURE_COLOR_GLYPHS` is enabled on an `ASS_Track` (off by default to preserve legacy compatibility):
+When `ASS_FEATURE_COLOR_GLYPHS` is enabled on an `ASS_Track` (off by default in the library to preserve legacy compatibility; players drawing with `ASS_Compositor` SHOULD enable it by default, see Section 6.2):
 
 1. **Supported OpenType tables:** `CBDT`/`CBLC` (PNG bitmap strikes), `sbix` (PNG bitmap strikes), `COLR`v0 (layered palette glyphs), and `COLR`v1 (paint graph with linear/radial/sweep gradients, transforms, clips, all 28 Porter-Duff/separable/non-separable blend modes, and `0xFFFF` foreground text color).
 2. **Color source tagging:** Inherent font colors are always sRGB (`ASS_COLOR_FONT`) and MUST NOT be subject to `YCbCr Matrix` color mangling. Script-colored text, borders, shadows, and COLR `0xFFFF` layers remain `ASS_COLOR_SCRIPT` (except inside non-linear COLRv1 blend modes, where `0xFFFF` blends in sRGB prior to player color conversion).
 3. **Unicode emoji handling:** Variation selectors `U+FE0E` (monochrome text preference) and `U+FE0F` (emoji color preference), ZWJ sequences, Fitzpatrick skin-tone modifiers, regional indicator flags, and keycap sequences MUST be kept intact across shaping runs (including emoji-only lines).
 4. **Legacy API:** `ass_render_frame()` continues to return monochrome masks only; color glyphs require `ASS_Compositor`.
+5. **Switching:** Unlike other features, `ASS_FEATURE_COLOR_GLYPHS` MAY be enabled or disabled between any two frames, e.g. once a line with emoji arrives during playback. Each frame MUST look the same as if the feature had never been changed, and a frame which looks different because of the change MUST report `detect_change = 2`.
 
 ### 5.1 Inherent Color Multiplication Tag (`\mul`)
 
@@ -271,6 +286,25 @@ color8-exact = [ "&" ("H" / "h") ] 6HEXDIG [ "&" ]
 2. **Semantics:** Multiplies inherent glyph RGB channels (`PLANE_RED`, `PLANE_GREEN`, `PLANE_BLUE`) by the tag's BGR factor (white `&HFFFFFF&` = identity default). It MUST NOT affect alpha, `\1c` text, borders, shadows, or pure `0xFFFF` text-colored COLR parts (for non-linear COLRv1 blend modes where text color is baked into inherent planes, `\mul` affects the blended result).
 3. **Pre-conversion sRGB order:** Multiplication MUST occur in **sRGB before** applying the player's `ass_compositor_set_color_func()` / `33³` color LUT, so emoji fade to black at the same visual rate as text even on PQ or linear-light output.
 4. **Reset, animation & errors:** Empty `\mul` and `\r` MUST reset the factor to white (`0xFFFF, 0xFFFF, 0xFFFF`). `\t(..., \mul...)` MUST interpolate in 16-bit precision. Malformed arguments MUST be ignored with a rate-limited warning. Region keys MUST include the tint factor only when inherent colors are present (`detect_change = 2` on animated tint of color glyphs, `0` on monochrome text).
+
+### 5.2 Which Characters Are Drawn in Color
+
+The first matching row decides:
+
+| Character | Result |
+|---|---|
+| followed by `U+FE0F` | A glyph **with** colors is preferred, whatever the character is |
+| followed by `U+FE0E` | A glyph **without** colors is preferred, whatever the character is |
+| part of a sequence with ZWJ, a skin tone or a keycap (`U+FE0F U+20E3`) | One font **with** colors for the whole sequence, as it can't be combined otherwise |
+| contained in the font requested by name | The glyph of this font, with colors if it has any |
+| `Emoji_Presentation=Yes`, e.g. 😀 `U+1F600`, ⭐ `U+2B50`, and flags | An emoji font, **with** colors |
+| everything else, e.g. ❤ `U+2764`, ★ `U+2605`, ♪ `U+266A` | **Identical** to the feature being disabled: same font, color of the text |
+
+1. **Symbols don't change:** Many existing scripts use symbols like `★`, `♥` or `♪` in complex signs. For the last row, fonts MUST be searched in the same order as without the feature, also if an emoji font already is in use because of another character.
+2. **Never invisible:** If the glyph chosen this way has no visible shape without its colors, or if there is no other glyph, the one with colors MUST be used, even with `U+FE0E`. This applies to bitmap fonts, and to `COLR` fonts with empty plain glyphs, like newer versions of Noto Color Emoji.
+3. **Requested font:** This only counts if the font really exists. A substitute for a missing font isn't requested by name. Hence, `Fontname: DejaVu Sans` keeps the plain 😀 of DejaVu Sans, while a font without this character gets one in color.
+4. **Range for other emoji:** Renderers MAY treat all of `U+1F1E6`..`U+1FAFF` like `Emoji_Presentation=Yes`. The reference implementation does, as the others are commonly shown as emoji as well, or hardly found in emoji fonts.
+5. **Players which only use the compositor for some scripts** (Section 6.2) have to look for exactly the characters of the fifth row, and for `U+FE0F`. A broader search, e.g. for all symbols, would affect complex signs without any benefit.
 
 ---
 
@@ -287,16 +321,29 @@ color8-exact = [ "&" ("H" / "h") ] 6HEXDIG [ "&" ]
 | Script | Video | `ASS_ROLE_TYPESETTING` | `ASS_ROLE_DIALOGUE` |
 |---|---|---|---|
 | **HDR (`PQ`/`HLG`)** | **HDR (`PQ`/`HLG`)** | Convert to video's primaries & transfer (16-bit `RGBA16`); blend **before tone/gamut mapping** and **after peak detection** & scaling. | Keep SDR (`sRGB`), anchored to script `Reference White` (or player `--sub-hdr-peak`, default 203 cd/m²); draw **after tone mapping**. |
-| **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 with **knee offset `1.0`** ($k_s = \max(2m - 1, 0)$, Section 6.5), source peak `max(PeakLuminance or 1000, ReferenceWhite)`, and output white `ReferenceWhite` (default `203`, floored `>= 1.0` cd/m²). Players MAY apply perceptual gamut mapping (e.g., `libplacebo` IPT/ICtCp) or direct BT.709 clipping (`ass_track_color_to_sdr()`). | Treated as standard SDR dialogue. |
+| **HDR (`PQ`/`HLG`)** | **SDR** | Tone-map to video SDR space using ITU-R BT.2390 with **knee offset `1.0`** ($k_s = \max(2m - 1, 0)$, Section 6.5), source peak `max(PeakLuminance or 1000, ReferenceWhite)`, and output white `ReferenceWhite` (default `203`, floored `>= 1.0` cd/m²). Players MAY apply perceptual gamut mapping (e.g., `libplacebo` IPT/ICtCp) or direct BT.709 clipping (`ass_track_color_to_sdr()`). | Always `sRGB`: MUST be converted from BT.709 to the primaries of the video. MUST NOT be converted between SDR transfer curves, so that dialogue is as bright as in scripts for SDR. Nothing changes for video with BT.709 primaries. |
 | **SDR (declared headers)** | **HDR** | Render in declared SDR primaries/transfer anchored to `Reference White` (or player override). | Same as typesetting (SDR). |
 | **SDR (untagged / `Video`)** | **SDR** | **MUST NOT convert** due to color headers (legacy VSFilter / `YCbCr Matrix` behavior unchanged). Match video's effective transfer (including `srgb_input_trc` for sRGB-tagged video). Blend **before color management** whenever a display ICC profile, `--lut`/`--target-lut`, or differing video/output primaries or transfer functions are active. | Same color space; drawn as normal overlays. |
 | **SDR (`Color Match: Generic`)** | **SDR** | Convert from declared script color space to video SDR color space (or to sRGB for outputs that expect sRGB subtitles). *(Supported in the `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, and `cloakedkeys/vlc` forks — not upstream; `cloakedkeys/vlc` converts to sRGB.)* | Same. |
 
-Outputs that only accept SDR subtitles MAY convert HDR typesetting with `ass_track_color_to_sdr()` instead (as in the `cloakedkeys/vlc` fork's Step 1 integration; not upstream); bright or saturated signs then remain visually accurate without matching HDR video peaks.
+Outputs that only accept SDR subtitles MAY convert HDR typesetting with `ass_track_color_to_sdr()` instead, as in the `cloakedkeys/vlc` fork (not upstream): it hands over all subtitles as `sRGB`, so bright or saturated signs look right by themselves, but don't match the peaks of HDR video.
+
+**Font colors (`ASS_COLOR_FONT`):** Colors of emoji always are `sRGB`, in all rows of this table and for both roles. In HDR video, they're converted to the color space of the video in typesetting regions, with white as bright as in dialogue, and stay `sRGB` in dialogue regions. In SDR video, they MUST be converted from BT.709 to the primaries of the video, even if the script itself MUST NOT be converted: a script can be made for a certain video, a font can't. Otherwise, emoji are too saturated in BT.2020 or Display P3 video.
+
+**SDR transfer curves:** Between two SDR color spaces, primaries matter much more than curves. Players SHOULD treat `sRGB`, `BT.1886` and the curve of SDR video as the same (`Linear` always has to be converted). For font colors and `Color Match: Generic`, they MAY convert between them as well. *(The `cloakedkeys/FFmpeg` fork doesn't, the `cloakedkeys/mpv` fork does. On BT.709 video, the results differ by at most 2 of 255, and only for values below 32.)*
 
 **Chromatic adaptation:** When converting between color spaces whose reference white points differ (for example, D65 script primaries onto DCI-P3 / SMPTE 431, BT.470M / Illuminant C, or SMPTE 428 / Illuminant E video), players SHOULD apply chromatic adaptation (RECOMMENDED: Bradford) so that neutral white `(1, 1, 1)` stays neutral in the destination color space.
 
-Players SHOULD default their compositor mode to `auto`: automatically activating `ASS_Compositor` whenever a script declares HDR (`Transfer Function: PQ` or `HLG`), `Color Match: Generic`, or `Reference White`, and — in burn-in pipelines without a separate SDR overlay path (such as the `cloakedkeys/FFmpeg` fork; not upstream) — whenever the video stream itself is HDR, while leaving untagged SDR-on-SDR rendering bit-identical to legacy behavior.
+**When to use `ASS_Compositor`:** Players SHOULD use it by default wherever it changes the result: for scripts which declare HDR (`Transfer Function: PQ` or `HLG`), `Color Match: Generic` or `Reference White`, for text with emoji (Section 5.2), and — in burn-in pipelines without a separate SDR overlay path — for all HDR video. Whether to use it for all other scripts depends on where the player blends:
+
+| Player blends | Recommended default | Reason | Reference forks (not upstream) |
+|---|---|---|---|
+| on the CPU | always | More accurate, and usually faster than blending each image | `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`, `cloakedkeys/Aegisub` |
+| on the GPU, one mask per image | only where needed, see above | Uploading large regions can take longer than letting the GPU blend masks | `cloakedkeys/mpv` |
+
+- Lines can arrive during playback, e.g. from Matroska. Players of the second kind have to check each new line for emoji, and MAY keep using the compositor for the rest of the track.
+- `ass_render_frame()` itself MUST stay bit-identical to legacy behavior for scripts without any of these extensions. Drawing them with the compositor instead isn't bit-identical, but only because it's more exact: blending each image with 8 bits adds up rounding errors, by up to 5 of 255 in the `cloakedkeys/FFmpeg` fork. The compositor stays within 0.5 of a result with 16 bits there.
+- Players SHOULD offer options to disable the compositor, and the colors of fonts.
 
 ### 6.3 Exact Multi-Layer Z-Order When Pre-Mapped Typesetting Covers Dialogue
 
@@ -366,6 +413,7 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
   - `0x01705003`: `ass_track_is_event_hidden()` and hidden-event skipping in `ass_step_sub()`.
   - `0x01705004`: `ass_compositor_set_role_size()`.
   - `0x01705005`: `ass_track_color_to_sdr()` and `ass_set_hdr_to_sdr()`.
+  - `0x01705006`: `ass_track_get_event_role()`.
 - **ABI-extensible structs** (new fields appended at end only): `ASS_Track` (`ColorPrimaries`, `TransferFunction`, `ColorMatch`, `ReferenceWhite`, `PeakLuminance`), `ASS_Region` (`role`), `ASS_Frame`, `ASS_Image`.
 - **ABI-frozen array element structs** (`sizeof` MUST NOT change): `ASS_Style`, `ASS_Event`.
 - **Multi-renderer track reuse:** Each `ASS_Renderer` MUST carry an atomically allocated `renderer_id` unique within its `ASS_Library` so reusing an `ASS_Track` across sequential or concurrent renderers never reuses stale cached collision positions (`event->render_priv`).
@@ -380,8 +428,47 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 
 Three conformance profiles are defined and verified by `conformance/`:
 
-1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`), and group syntax/API (`11`).
-2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), split-resolution typesetting via `ass_compositor_set_role_size()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
+1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), extra data in front of them and `ass_track_get_event_role()` (`15`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`), and group syntax/API (`11`).
+2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
 3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-mapping translucent HDR/SDR signs, 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
 
 See [`conformance/README.md`](../conformance/README.md) and [`conformance/manifest.json`](../conformance/manifest.json) for build and execution instructions.
+
+---
+
+## 9. Guidance for Editors
+
+Editors keep most of these extensions without knowing them, as they are ordinary comments, unknown tags and unknown `[Script Info]` headers. The following is needed so that they still work after editing. The `cloakedkeys/Aegisub` fork (not upstream) implements all of it, except where noted.
+
+### 9.1 Text of Events
+
+1. **Insert after markers:** New override tags MUST be inserted after the extra data and all leading markers (Section 3.1). `{\pos(1,2)}{ts}Sign` isn't a marked sign anymore. This also applies to visual tools, karaoke timing, and anything replacing the text of a line.
+2. **Insert markers first:** New markers MUST be inserted right after the extra data if there is any, or at byte offset 0. If a marker of the same kind already exists, replace it.
+3. **Write colors in pairs:** For a 16-bit color, write the nearest 8-bit color right before it: `\1c&H80A0C0&\1hc&H8012A034C056&` (Section 4.2).
+4. **Replace colors in pairs:** If only an 8-bit color is chosen, an existing `\1hc` after the old `\1c` MUST be removed. It would be used instead of the new color otherwise. `\c` and `\1c` are the same tag. Tags in front of an `\r` in the same block have no effect, so don't change those. If only alpha changes, keep all 16 bits.
+
+### 9.2 Styles
+
+1. **No additional columns:** Use the headers of Section 2.7 for role, group and 16-bit colors. Other editors can't open files with additional columns in `[V4+ Styles]`.
+2. **Keep headers and styles together:** If a style is renamed, copied, imported or deleted, its name MUST be changed in, added to or removed from all `Style <Property>:` headers. Both changes SHOULD be a single step for undo.
+3. **Outdated colors:** If the RGB of an 8-bit style color changes, but not its header, the header MUST be removed for this style. It MAY stay if it still fits, i.e. if the new 8-bit color is the 16-bit color either rounded or without its lower 8 bits. This also applies to changes by automation scripts.
+4. **Leave the rest alone:** Only write lines again that have to change. Keep unknown and invalid headers, and their order.
+
+*(Known gap: if an automation script renames a style in the reference fork, its headers keep the old name.)*
+
+### 9.3 Roles
+
+1. Editors SHOULD get the role from `ass_track_get_event_role()` instead of guessing it from the text.
+2. In scripts for HDR, only typesetting uses the declared color space. Color pickers and eyedroppers for dialogue MUST use `sRGB`, also in such scripts.
+3. If the role of a line or style changes in a script for HDR, its colors mean something else. Editors SHOULD offer to convert them, and MUST NOT do so silently.
+
+### 9.4 Script Properties
+
+1. **Matching a video:** Set `Color Primaries` and `Transfer Function` to those of the video, and `Color Match: Video`. For HDR, set `YCbCr Matrix: None`, whatever matrix the video uses.
+2. **`Peak Luminance` comes from the signs:** Use the brightest color which really is visible in typesetting, rounded up, not the peak of the video or of the mastering display. A color doesn't count if nothing is drawn with it, like the secondary color without karaoke, or the color of a border without a width. Leave the header as it is if there are no signs.
+3. **Changing the transfer function** to or from HDR doesn't convert any colors by itself. Editors SHOULD ask first if the script already has signs.
+
+### 9.5 Preview
+
+1. Signs in scripts for HDR SHOULD be blended into HDR video before tone mapping (Section 6.2), so that a sign with a color of the video can't be seen.
+2. An eyedropper for signs SHOULD read the original samples of the video with all their bits, before tone mapping and without subtitles.
