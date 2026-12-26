@@ -57,6 +57,17 @@ void ass_combine_color_planes(const BitmapEngine *engine, Bitmap *dst,
                               const BitmapRef *bitmaps, size_t n_bitmaps);
 
 /**
+ * \brief Find out how much of each pixel is covered, regardless of translucency.
+ * Pixels at an edge are only recognizable as being partly covered
+ * because they are more transparent than their neighbors.
+ * Within a glyph, this is just a change of its translucency.
+ * Isolated pixels are ignored: Apple Color Emoji uses barely visible ones in
+ * the corners to mark the extents, which must not get a border.
+ * \param pixels first one of a source, surrounded by an empty pixel on each side
+ */
+void ass_detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h);
+
+/**
  * \brief Check for glyphs which are translucent themselves, e.g. of a bubble.
  */
 bool ass_is_translucent(const Bitmap *bm);

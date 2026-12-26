@@ -31,6 +31,7 @@ Makefile.in
 /test/cache
 /test/roles
 /test/stacked_blur
+/test/translucent
 /compare/compare
 /profile/profile
 /fuzz/fuzz
