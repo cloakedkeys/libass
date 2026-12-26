@@ -102,6 +102,16 @@ test('roles', executable(
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
 
+test('translucent', executable(
+    'test_translucent',
+    files('translucent.c') + config_h,
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    objects: libass.extract_all_objects(recursive: true),
+    link_with: libass_link_with,
+))
+
 test('stacked_blur', executable(
     'test_stacked_blur',
     files('stacked_blur.c'),

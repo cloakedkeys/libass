@@ -1286,6 +1286,49 @@ static void test_tint_text_color(ASS_Library *lib, ASS_Renderer *renderer)
 }
 
 /**
+ * \brief Borders must not be visible through translucent glyphs or text.
+ * \param font its glyph for BUBBLE is translucent, but not everywhere the same
+ */
+static void test_border_below(ASS_Library *lib, ASS_Renderer *renderer, const char *font)
+{
+    static const char *const texts[] = { "}" BUBBLE, "\\1a&H80&}" BUBBLE, "\\1a&H80&}" FACE };
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        float *res[2];
+        for (int j = 0; j < 2; j++) {
+            char text[128];
+            snprintf(text, sizeof(text), "{\\fn%s\\bord%d%s", font, 3 * j, texts[i]);
+            res[j] = render_event(lib, renderer, true, text, NULL, NULL);
+        }
+        int n_inside = 0, n_wrong = 0;
+        const int dist = 4;
+        for (int y = dist; y < HEIGHT - dist; y++)
+            for (int x = dist; x < WIDTH - dist; x++) {
+                bool inside = true;
+                for (int k = -dist; k <= dist; k++)
+                    for (int l = -dist; l <= dist; l++)
+                        inside &= res[0][4 * ((y + k) * WIDTH + x + l) + 3] > 0;
+                size_t offs = 4 * (y * WIDTH + x);
+                n_inside += inside;
+                n_wrong += inside && memcmp(res[0] + offs, res[1] + offs, 4 * sizeof(float));
+            }
+        if (!i && !n_inside) {
+            // Not supported by FreeType or HarfBuzz, other tests print a message
+            free(res[0]);
+            free(res[1]);
+            return;
+        }
+        CHECK(n_inside > 1000);
+        if (n_wrong) {
+            printf("%s, '%s': border is visible at %d of %d pixels\n",
+                   font, texts[i], n_wrong, n_inside);
+            failures++;
+        }
+        free(res[0]);
+        free(res[1]);
+    }
+}
+
+/**
  * \brief Test glyphs of a COLR table, parts of which use the text color.
  * pixel = font color + text part * text color
  */
@@ -1590,6 +1633,7 @@ int main(int argc, char *argv[])
         // Everything cached belongs to the old fonts
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
         test_color_glyphs(lib, renderer);
+        test_border_below(lib, renderer, "Test CBDT");
         test_rounding(lib, renderer);
         test_tint(lib, renderer);
         test_role_colors(lib, renderer);
@@ -1597,6 +1641,7 @@ int main(int argc, char *argv[])
 
     if (has_colr_font) {
         test_text_color(lib, renderer);
+        test_border_below(lib, renderer, "Test COLR");
         test_text_blending(lib, renderer);
         test_tint_text_color(lib, renderer);
     }
