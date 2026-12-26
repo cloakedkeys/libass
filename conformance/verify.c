@@ -814,38 +814,44 @@ static void render_to_canvas(ASS_Compositor *comp, ASS_Track *t, long long ts, f
     ass_frame_unref(f);
 }
 
+/* Add a font from a folder next to the font given by the user */
+static bool add_test_font(ASS_Library *lib, const char *font_path, const char *name)
+{
+    char path[4096];
+    int folder = 0;
+    for (int i = 0; font_path[i]; i++) {
+        if (font_path[i] == '/')
+            folder = i + 1;
+#ifdef _WIN32
+        if (font_path[i] == '\\')
+            folder = i + 1;
+#endif
+    }
+    snprintf(path, sizeof(path), "%.*s%s", folder, font_path, name);
+    FILE *fp = fopen(path, "rb");
+    if (!fp)
+        return false;
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    char *buf = size > 0 ? malloc((size_t) size) : NULL;
+    bool ok = buf && fread(buf, 1, (size_t) size, fp) == (size_t) size;
+    if (ok)
+        ass_add_font(lib, name, buf, (int) size);
+    free(buf);
+    fclose(fp);
+    return ok;
+}
+
 static void verify_12_mul_tint(ASS_Library *lib, ASS_Compositor *comp,
                                const char *dir, const char *font_path)
 {
     const char *v = "12_color_glyph_mul_tint";
-    char cbdt_path[4096];
-    const char *slash = strrchr(font_path, '/');
-    FILE *fp = NULL;
-    static const char *const rels[] = { "color/cbdt.ttf", "cbdt.ttf" };
-    for (size_t i = 0; i < 2 && !fp; i++) {
-        if (slash)
-            snprintf(cbdt_path, sizeof(cbdt_path), "%.*s/%s",
-                     (int) (slash - font_path), font_path, rels[i]);
-        else
-            snprintf(cbdt_path, sizeof(cbdt_path), "%s", rels[i]);
-        fp = fopen(cbdt_path, "rb");
-    }
-    if (!fp) {
-        printf("NOTE [%s]: '%s' not found, skipping CBDT \\mul checks\n", v, cbdt_path);
+    if (!add_test_font(lib, font_path, "color/cbdt.ttf") &&
+        !add_test_font(lib, font_path, "cbdt.ttf")) {
+        printf("NOTE [%s]: 'color/cbdt.ttf' or 'cbdt.ttf' not found, skipping CBDT \\mul checks\n", v);
         return;
     }
-    fseek(fp, 0, SEEK_END);
-    long sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    char *buf = sz > 0 ? malloc((size_t) sz) : NULL;
-    if (!buf || fread(buf, 1, (size_t) sz, fp) != (size_t) sz) {
-        free(buf);
-        fclose(fp);
-        return;
-    }
-    fclose(fp);
-    ass_add_font(lib, "cbdt.ttf", buf, (int) sz);
-    free(buf);
 
     ASS_Track *t = load_vector(lib, dir, "12_color_glyph_mul_tint.ass");
     if (!t)
@@ -1247,28 +1253,6 @@ static void verify_15_extradata(ASS_Library *lib, ASS_Compositor *comp, const ch
     (void) dir;
     printf("NOTE [%s]: skipped, needs LIBASS_VERSION 0x01705006 or newer\n", v);
 #endif
-}
-
-/* Add a font from a folder next to the font given by the user */
-static bool add_test_font(ASS_Library *lib, const char *font_path, const char *name)
-{
-    char path[4096];
-    const char *slash = strrchr(font_path, '/');
-    snprintf(path, sizeof(path), "%.*s%s",
-             slash ? (int) (slash - font_path + 1) : 0, font_path, name);
-    FILE *fp = fopen(path, "rb");
-    if (!fp)
-        return false;
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    char *buf = size > 0 ? malloc((size_t) size) : NULL;
-    bool ok = buf && fread(buf, 1, (size_t) size, fp) == (size_t) size;
-    if (ok)
-        ass_add_font(lib, name, buf, (int) size);
-    free(buf);
-    fclose(fp);
-    return ok;
 }
 
 /* All text is white, so the color of the text is as opaque as it is bright */
