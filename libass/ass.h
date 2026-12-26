@@ -820,10 +820,15 @@ void ass_compositor_free(ASS_Compositor *comp);
  * ass_compositor_render(), but not for each pixel, and must not call libass
  * functions using the same renderer.
  *
- * Blending is done with the converted values. Hence, it is done in linear light
- * if the function returns linear values. The frames then contain linear values
- * too, and have to be drawn onto the video in linear light. Use
- * ASS_PIXFMT_RGBA16 in this case, as 8 bits are not enough for linear values.
+ * Blending is done with the converted values. For HDR typesetting (PQ or HLG)
+ * and pre-color-management SDR blending, convert to the video's transfer
+ * encoding and use ASS_PIXFMT_RGBA16 rather than linear light: because glyph
+ * and blur masks are 8-bit, linear-light blending of bright HDR colors jumps
+ * noticeably at alpha = 1/255 (e.g. 0 to 3.92 nits for a 1000-nit glow), and
+ * 16-bit linear light at 10000 cd/m^2 loses precision in dark tones. If the
+ * function returns linear values for SDR output, the frames contain linear
+ * values too, must be drawn onto the video in linear light, and require
+ * ASS_PIXFMT_RGBA16 (8 bits are not enough for linear values).
  * By default colors are left unchanged, which is what ASS files expect.
  *
  * The function also gets the role of the region the color is used in, and can

@@ -113,7 +113,7 @@ Formats and color spaces
 |---|---|
 | `ASS_PIXFMT_RGBA8` | Usual choice |
 | `ASS_PIXFMT_BGRA8` | Same, for APIs that prefer this order |
-| `ASS_PIXFMT_RGBA16` | Output with more than 8 bits, or linear light |
+| `ASS_PIXFMT_RGBA16` | Output with more than 8 bits (e.g. PQ/HLG or pre-color-management blending) |
 
 Blending always uses 16 bits per component, and only the result is rounded.
 
@@ -292,9 +292,11 @@ Style PrimaryColour16: &H8012A034C056&=Sign,Sign Small
 
 16-bit colors are independent of HDR and work with any headers.
 
-For typesetting with PQ, use `ASS_PIXFMT_RGBA16`. Linear light with a white level of
-10000 cd/m² isn't suitable: even with 16 bits, dark colors get less precise than PQ
-with 8 bits.
+For HDR typesetting (`PQ` or `HLG`) and pre-color-management SDR blending, use
+`ASS_PIXFMT_RGBA16` and blend in the video's transfer encoding rather than linear light.
+Because glyph and blur masks are 8-bit, linear-light blending of a 1000-nit glow jumps from
+0 to 3.92 nits at `alpha = 1/255`, and 16-bit linear light at 10000 cd/m² loses precision
+in dark colors compared to 8-bit PQ.
 
 
 Color glyphs
