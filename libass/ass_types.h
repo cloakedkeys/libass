@@ -273,10 +273,11 @@ typedef enum ASS_YCbCrMatrix {
  *
  *  - If both script and video are SDR, colors must not be converted because of
  *    these headers, even if they differ. Otherwise, colors matching the video
- *    could be broken by nothing but imprecise tags. The only exception are
+ *    could be broken by nothing but imprecise tags. The only exception is
  *    scripts with "Color Match: Generic".
- *  - If the transfer function is PQ or HLG and "YCbCr Matrix" is missing, that
- *    should be treated as "None". No old VSFilter has to be emulated for these.
+ *  - If the transfer function is PQ or HLG, or "Color Match" is "Generic",
+ *    and "YCbCr Matrix" is missing, it should be treated as "None". No old
+ *    VSFilter has to be emulated for these.
  *  - Typesetting of a script for HDR uses the declared color space. If the
  *    video uses the same, it should be displayed just like the video, including
  *    any tone mapping. Dialogue is always SDR, see ASS_RegionRole in ass.h.
