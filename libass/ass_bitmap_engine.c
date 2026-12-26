@@ -121,6 +121,13 @@
     GENERIC_FUNCTION(round_to_8bit,    suffix)
 
 
+#define CONVERSION_PROTOTYPE(suffix) \
+    AddConvertedColorsFunc ass_add_converted_colors_ ## suffix;
+
+#define CONVERSION_FUNCTION(suffix) \
+    GENERIC_FUNCTION(add_converted_colors, suffix)
+
+
 #define ALL_PROTOTYPES(alignment, suffix) \
     RASTERIZER_PROTOTYPES(16, suffix) \
     RASTERIZER_PROTOTYPES(32, suffix) \
@@ -193,6 +200,8 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     engine.tile_order = mask & ASS_FLAG_LARGE_TILES ? 5 : 4;
     SAMPLE_FUNCTIONS(c)
     COLOR_FUNCTIONS(c)
+    CONVERSION_PROTOTYPE(c)
+    CONVERSION_FUNCTION(c)
 
 #if CONFIG_ASM
     unsigned flags = ass_get_cpu_flags(mask);
@@ -204,12 +213,20 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
         SAMPLE_FUNCTIONS(avx2)
         COLOR_PROTOTYPES(avx2)
         COLOR_FUNCTIONS(avx2)
+#if ARCH_X86_64
+        CONVERSION_PROTOTYPE(avx2)
+        CONVERSION_FUNCTION(avx2)
+#endif
         return engine;
     } else if (flags & ASS_CPU_FLAG_X86_SSE2) {
         ALL_PROTOTYPES(16, sse2)
         ALL_FUNCTIONS(4, 16, sse2)
         COLOR_PROTOTYPES(sse2)
         COLOR_FUNCTIONS(sse2)
+#if ARCH_X86_64
+        CONVERSION_PROTOTYPE(sse2)
+        CONVERSION_FUNCTION(sse2)
+#endif
         if (flags & ASS_CPU_FLAG_X86_SSSE3) {
             ALL_PROTOTYPES(16, ssse3)
             RASTERIZER_FUNCTION(fill_generic, ssse3)
@@ -228,6 +245,8 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
         SAMPLE_FUNCTIONS(neon)
         COLOR_PROTOTYPES(neon)
         COLOR_FUNCTIONS(neon)
+        CONVERSION_PROTOTYPE(neon)
+        CONVERSION_FUNCTION(neon)
         return engine;
     }
 #endif

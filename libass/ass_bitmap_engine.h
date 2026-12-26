@@ -163,6 +163,61 @@ typedef void BlendMaskFunc(uint16_t *restrict dst, ptrdiff_t dst_stride,
 typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
                            const uint16_t color[4], size_t width);
 
+/*
+ * Tables for converting colors. Transfer functions like PQ are extremely steep
+ * for dark colors, so these need more entries. Bright ones shouldn't lose too
+ * many though, as others like the one from sRGB to linear light are curved the
+ * most there. Hence, positions from 0 to 1 within a table follow the square
+ * root of a component until 1/4, and continue as a straight line with the same
+ * slope: 0.8 * sqrt(val) if val < 1/4, otherwise 0.8 * val + 0.2.
+ *
+ * x86/color.asm and aarch64/color.S contain the size of the table and the offsets
+ * within ColorPosition and ColorPositions as numbers, so always change them as
+ * well. On AArch64, both parts of a ColorPosition are loaded as a single value,
+ * so their order matters too. checkasm fails if anything doesn't match.
+ */
+#define COLOR_TABLE_SIZE 33     // entries per component
+
+// Position of a component between two entries of a table
+typedef struct {
+    uint32_t frac_step;         // fraction of up to 2^14, and distance to the
+                                // second entry in the lower 16 bits
+    uint32_t index;             // of the first entry
+} ColorPosition;
+
+/**
+ * \param root square root of the component, from 0 to 65535
+ * \param step distance between two entries which only differ in this component
+ */
+static inline ColorPosition get_color_position(uint32_t root, uint32_t step)
+{
+    // With 14 fractional bits, the last constant makes 65535 the last entry
+    uint32_t pos = root < 0x8000 ? root * 52430 >> 13 :
+        ((root * (root + 1) >> 16) * 52430 >> 13) + 104855;
+    uint32_t cell = pos >> 14;
+    if (cell > COLOR_TABLE_SIZE - 2)
+        cell = COLOR_TABLE_SIZE - 2;
+    return (ColorPosition) { (pos - (cell << 14)) << 16 | step, cell * step };
+}
+
+// Colors have to be divided by alpha before the conversion. As the square root
+// of the result is needed, both can be looked up separately.
+typedef struct {
+    ColorPosition opaque[3][256];
+    uint16_t root[3][256];      // from 0 to 65535, already includes any factors
+    uint16_t inverse_root[256]; // sqrt(255 / alpha) with 12 fractional bits
+} ColorPositions;
+
+/**
+ * \brief Convert premultiplied colors using a table, and add them to pixels.
+ * Uses tetrahedral interpolation. The alpha component of dst isn't changed.
+ * \param src alpha, red, green, blue
+ * \param table entries consist of a color in the order of dst, followed by 0
+ */
+typedef void AddConvertedColorsFunc(uint16_t *restrict dst, const uint8_t *const src[4],
+                                    const uint16_t *restrict table,
+                                    const ColorPositions *restrict positions, size_t width);
+
 /**
  * \brief Blend premultiplied 16-bit pixels.
  * \param opacity one value from 0 to 65535 for each pixel
@@ -212,6 +267,7 @@ typedef struct {
     AddColorPlanesFunc *add_color_planes;
     BlendMaskFunc *blend_mask;
     MixColorsFunc *mix_colors;
+    AddConvertedColorsFunc *add_converted_colors;
     BlendPixelsFunc *blend_pixels;
     RoundTo8BitFunc *round_to_8bit;
 } BitmapEngine;
