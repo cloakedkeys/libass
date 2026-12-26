@@ -89,6 +89,7 @@ static bool same_color(Color a, Color b)
 
 /**
  * \brief Compare with results of libplacebo, without its gamut mapping.
+ * Those for very dark white are calculated separately, as libplacebo makes dark colors black.
  */
 static void test_values(void)
 {
@@ -108,6 +109,14 @@ static void test_values(void)
         { PQ, ASS_PRIMARIES_BT2020, 203, 1000, { 0.50f, 0.45f, 0.40f }, { 190, 130, 100 } },
         { PQ, ASS_PRIMARIES_BT2020, 203, 1000, { 0.40f, 0.20f, 0.20f }, { 139, 0, 24 } },
         { PQ, ASS_PRIMARIES_BT2020, 203, 1000, { 0.25f, 0.30f, 0.72f }, { 0, 18, 255 } },
+        // 203 and 10000 cd/m^2
+        { PQ, ASS_PRIMARIES_BT2020, 203, 10000, { 0.5807f, 0.5807f, 0.5807f }, { 161, 161, 161 } },
+        { PQ, ASS_PRIMARIES_BT2020, 203, 10000, { 0.45f, 0.40f, 0.38f }, { 125, 83, 76 } },
+        { PQ, ASS_PRIMARIES_BT2020, 203, 10000, { 0.25f, 0.30f, 0.72f }, { 0, 12, 219 } },
+        // Very dark white
+        { PQ, ASS_PRIMARIES_BT2020, 48, 10000, { 0.40f, 0.35f, 0.30f }, { 141, 91, 66 } },
+        { PQ, ASS_PRIMARIES_BT2020, 1, 10000, { 0.10f, 0.09f, 0.05f }, { 60, 46, 14 } },
+        { PQ, ASS_PRIMARIES_BT2020, 1, 10000, { 0.5807f, 0.50f, 0.40f }, { 255, 151, 86 } },
         // Every component depends on the luminance of all
         { HLG, ASS_PRIMARIES_BT2020, 203, 1000, { 0.75f, 0.75f, 0.75f }, { 212, 212, 212 } },
         { HLG, ASS_PRIMARIES_BT2020, 203, 1000, { 0.75f, 0.10f, 0.10f }, { 249, 0, 0 } },
@@ -208,6 +217,44 @@ static void test_curve(void)
             valid &= last > 0.9999f;
         if (!valid) {
             printf("transfer %d, white %g, peak %g: wrong curve\n", t, white, peak);
+            failures++;
+        }
+    }
+}
+
+static float luminance_to_pq(double val)
+{
+    double x = pow(val / 10000, 2610 / 16384.);
+    return pow((3424 / 4096. + 2413 / 128. * x) / (1 + 2392 / 128. * x), 2523 / 32.);
+}
+
+/**
+ * \brief Only the peak becomes white, even if white is extremely dark compared to it.
+ * All components of a color get brighter until then, not only the largest one.
+ */
+static void test_dark_white(void)
+{
+    static const double lum[][2] = {
+        { 1, 10000 }, { 1, 1000 }, { 1, 100 }, { 5, 10000 }, { 10, 10000 }, { 14, 10000 },
+        { 16, 10000 }, { 48, 10000 }, { 203, 1000 }, { 203, 10000 },
+    };
+    for (size_t i = 0; i < sizeof(lum) / sizeof(*lum); i++) {
+        const double white = lum[i][0], peak = lum[i][1];
+        Color last = { { -1, -1, -1 } };
+        bool valid = true;
+        for (int k = 0; k <= 50; k++) {
+            // The same hue, with primaries for which it isn't converted
+            const double val = peak * pow(k / 50., 3);
+            Color color = convert(ASS_TRANSFER_PQ, ASS_PRIMARIES_BT709, white, peak,
+                                  luminance_to_pq(val), luminance_to_pq(val / 2),
+                                  luminance_to_pq(val / 10));
+            for (int c = 0; c < 3; c++)
+                valid &= color.c[c] > last.c[c];
+            valid &= k == 50 ? color.c[0] > 0.9999f : color.c[0] < 1;
+            last = color;
+        }
+        if (!valid) {
+            printf("white %g, peak %g: not all colors get brighter\n", white, peak);
             failures++;
         }
     }
@@ -450,6 +497,7 @@ int main(int argc, char *argv[])
     test_values();
     test_arguments();
     test_curve();
+    test_dark_white();
 
     // Automake doesn't support arguments, but sets srcdir
     const char *srcdir = getenv("srcdir");
