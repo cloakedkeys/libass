@@ -6,7 +6,7 @@ application has to blend them, often hundreds per frame. `ASS_Compositor` does
 this instead and returns a few regions with premultiplied RGBA pixels. It's also
 needed for emoji and other glyphs with colors of their own.
 
-This is an overview, see `ass.h` for all details.
+This is an overview; see `ass.h` for all details.
 
 
 Example
@@ -89,7 +89,7 @@ Frames
 - Colors are **premultiplied**: `result = region + background * (1 - alpha)`.
   On a GPU, this is the blend function `(ONE, ONE_MINUS_SRC_ALPHA)`.
 - Regions have to be drawn in the order of the list, as they can overlap. Currently,
-  there are at most 128, and usually less than 10, but don't rely on this.
+  there are at most 128, and usually fewer than 10, but don't rely on this.
 - Frames never change and are independent of everything else. They can be
   passed to another thread, and released after the library has been freed.
   Each frame returned has to be released by `ass_frame_unref()`.
@@ -112,23 +112,23 @@ Formats and color spaces
 | Format | Use |
 |---|---|
 | `ASS_PIXFMT_RGBA8` | Usual choice |
-| `ASS_PIXFMT_BGRA8` | Same, for APIs which prefer this order |
+| `ASS_PIXFMT_BGRA8` | Same, for APIs that prefer this order |
 | `ASS_PIXFMT_RGBA16` | Output with more than 8 bits, or linear light |
 
 Blending always uses 16 bits per component, and only the result is rounded.
 
 By default, colors are the ones in the file. Use `ass_compositor_set_color_func()`
-to convert them, e.g. to the color space of the video. The function gets to know
-where a color is from: those in ASS files depend on `YCbCr Matrix`, while those in
-fonts are always sRGB. It also gets the role of the region, see below.
+to convert them, e.g. to the color space of the video. The function is told where
+each color comes from: those in ASS files depend on `YCbCr Matrix`, while those in
+fonts are always sRGB. It also receives the role of the region; see below.
 
 
 Dialogue and typesetting
 ------------------------
 
-Each region has a `role`, and never contains anything with the other one:
+Each region has a `role` and never mixes the two roles:
 
-- `ASS_ROLE_TYPESETTING`: signs etc. which should look like a part of the video
+- `ASS_ROLE_TYPESETTING`: signs, etc., that should look like part of the video
 - `ASS_ROLE_DIALOGUE`: everything else, to be displayed like a user interface
 
 By default, events with explicit positions, clips, drawings or scrolling effects are
@@ -140,12 +140,12 @@ Style Role: Dialogue=Top
 ```
 
 - The header can be repeated. If a style is listed several times, the last one wins. Spaces
-  around names are ignored, and there is a warning about styles which don't exist.
+  around names are ignored, and there is a warning about styles that don't exist.
 - `\r` doesn't matter, only the style of the event itself.
 - Positioned signs using a style for dialogue become dialogue too, unless they are marked
   as described below.
 
-A single event can start with exactly `{ts}` or `{dialogue}`, which is more important than
+A single event can start with exactly `{ts}` or `{dialogue}`, which overrides
 the style:
 
 ```
@@ -154,8 +154,8 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{dialogue}{\pos(960,900)}Hello!
 ```
 
 If an automation script stores data for a line, Aegisub adds something like `{=1}` at the very
-start of its text when saving. This doesn't matter, so `{=1}{ts}Sign` works as well. The same
-applies to groups, see below.
+start of its text when saving. This is skipped automatically, so `{=1}{ts}Sign` works as well.
+The same applies to groups; see below.
 
 Other programs ignore all of this. In particular, Aegisub keeps the header, but can't open
 files with additional columns for styles.
@@ -163,28 +163,28 @@ files with additional columns for styles.
 `ass_track_get_event_role()` returns the role of a single event without rendering it. This is
 useful for editors, for example.
 
-The role also decides about selective style overrides: with
-`ass_set_selective_style_override_enabled()`, dialogue gets the style of the user, and
+The role also controls selective style overrides: with
+`ass_set_selective_style_override_enabled()`, dialogue gets the user's style, and
 typesetting doesn't. It never affects the layout: dialogue with an explicit position or clip
-gets the font and colors of the user, but not the alignment and margins. Without overrides,
-`ass_render_frame()` returns the same for all roles.
+gets the user's font and colors, but not the alignment and margins. Without overrides,
+`ass_render_frame()` returns the same result for all roles.
 
 - Renderers don't start without any overrides: `ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE` is set.
   With it, `ass_set_font_scale()` only affects dialogue.
 - The order of drawing is the same as without roles, so typesetting can be above
   dialogue. Drawing one role completely before the other can look wrong.
-- Regions for HDR video can use a different color space for each role: the function
-  for converting colors can e.g. return PQ for typesetting, and sRGB for dialogue.
-- To limit the use of memory, files alternating between roles again and again within
-  the same area can get a last region with everything left. It's treated as if all of
-  it had the role of this region, and the order is still right.
+- Regions for HDR video can use a different color space for each role: the color
+  conversion function can, for example, return PQ for typesetting and sRGB for dialogue.
+- To limit memory use, files that repeatedly alternate between roles in the same
+  area may merge the remaining layers into one final region. Everything in it uses
+  that region's role, while draw order stays intact.
 
 
-### Signs in the resolution of the video
+### Signs at video resolution
 
 Signs often consist of several shapes next to each other. If the video is scaled, their
-edges are usually between two pixels of the screen, and what is behind them shines through.
-To avoid this, let the compositor render typesetting in the size of the video, and scale
+edges usually fall between two screen pixels, and the background bleeds through.
+To avoid this, let the compositor render typesetting at the video's resolution, and scale
 the result like the video:
 
 ```c
@@ -192,7 +192,7 @@ ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, video_w, video_h);
 ```
 
 Dialogue still uses all pixels of the screen. If the video is smaller than the screen, this is
-also faster. Regions for typesetting then use pixels of the video, so `(0, 0)` is its top left
+also faster. Regions for typesetting then use video pixels, so `(0, 0)` is the video's top-left
 corner, and positions in black bars can be negative. See `ass.h` for how to draw them.
 
 
@@ -203,9 +203,9 @@ Applications can let users hide parts of a file, e.g. translated signs or songs.
 doesn't need `ASS_Compositor`.
 
 - By default, dialogue belongs to the group `Dialogue`, and typesetting to `Signs`. This
-  also works for existing files, as good as roles are guessed.
-- Others can be set for a style, or at the start of an event, together with a role if needed.
-  Those of events are more important:
+  also works for existing files, as accurately as roles can be guessed.
+- Other groups can be set for a style, or at the start of an event, together with a role if
+  needed. Event markers take precedence:
 
 ```
 [Script Info]
@@ -215,25 +215,25 @@ Style Group: Songs=Opening,Ending
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{ts}{group:Logos}Some Studio
 ```
 
-- Each event only has a single group. If `Dialogue` is hidden, lines with `{group:Songs}`
-  still are displayed.
-- Any name can be used, as long as it isn't empty and doesn't contain `=`, `\` or `}`. ASCII
-  letters can be upper or lower case. For something common, use `Dialogue`, `Signs`,
-  `Songs` or `Logos`, so that the choice of a user works for many files.
+- Each event belongs to a single group. If `Dialogue` is hidden, lines with `{group:Songs}`
+  are still displayed.
+- Any name can be used, as long as it isn't empty and doesn't contain `=`, `\` or `}`.
+  Matching is ASCII case-insensitive. For common categories, use `Dialogue`, `Signs`,
+  `Songs` or `Logos`, so that a user's preference works across files.
 - The header has the same rules as `Style Role`.
 
 `ass_track_get_group()` returns all names, and `ass_track_set_group_hidden()` hides a group.
-With Matroska, groups of styles are known from the beginning, but those only used by events
+With Matroska, style groups are known from the beginning, whereas event-only groups
 aren't. Groups can also be hidden before they are known.
 
-`ass_step_sub()` skips hidden events as well. An application which uses the text or timing
-of events itself, e.g. to print it, can check each of them with `ass_track_is_event_hidden()`.
+`ass_step_sub()` skips hidden events as well. An application that uses the text or timing
+of events itself, e.g. to print it, can check each one with `ass_track_is_event_hidden()`.
 
 
 HDR
 ---
 
-A script can describe its colors in `[Script Info]`. All of these are optional, and
+A script can describe its colors in `[Script Info]`. All of these are optional
 experimental extensions of this fork:
 
 | Header | Values | Field of `ASS_Track` |
@@ -244,19 +244,19 @@ experimental extensions of this fork:
 | `Peak Luminance` | Luminance of the brightest color in cd/m², up to 10000 | `PeakLuminance` |
 | `Color Match` | `Video` or `Generic` | `ColorMatch` |
 
-libass only parses them. The application has to convert colors, see `ass_types.h`
-for how to do this without breaking scripts which match the colors of SDR video.
+libass only parses them. The application has to convert colors; see `ass_types.h`
+for how to do this without breaking scripts that match the colors of SDR video.
 
-`Peak Luminance` is only needed if signs for HDR are displayed on SDR video: brighter colors
-all become the same white, but a higher value also makes the rest darker. Hence, use the
-brightest color of the signs, not what the display for mastering was capable of. Without
+`Peak Luminance` is only needed if HDR signs are displayed on SDR video: brighter colors
+all clip to the same white, and a higher value makes the rest darker. Hence, use the
+brightest color of the signs, not the mastering display's peak luminance. Without
 it, 1000 cd/m² should be assumed.
 
-### Colors with 16 bits
+### 16-bit colors
 
-With 8 bits per component, steps of PQ are visible, and most colors of 10-bit video
-can't be matched exactly. These optional tags, and headers of `[Script Info]` for styles, have
-16 bits, which is enough for all values of PQ and HLG with 10 or 12 bits:
+With 8 bits per component, PQ steps are visible, and most colors of 10-bit video
+can't be matched exactly. These optional tags and `[Script Info]` style headers use
+16 bits per channel, which is enough for all values of 10- or 12-bit PQ and HLG:
 
 | Tag | Header | Same color with 8 bits |
 |---|---|---|
@@ -273,23 +273,24 @@ Style PrimaryColour16: &H8012A034C056&=Sign,Sign Small
 - The value is `&HBBBBGGGGRRRR&`: exactly 12 hexadecimal digits, in the order blue, green,
   red. The `&H` and the `&` at the end are optional. Anything else is ignored, with a warning
   for the first tag.
-- To convert a full range value with 10 bits, use `round(value * 65535 / 1023)`.
-- Other renderers ignore them, so put the closest color with 8 bits before it:
+- To convert a 10-bit full-range value, use `round(value * 65535 / 1023)`.
+- Other renderers ignore these tags, so put the closest 8-bit color before each one:
   `{\1c&H80A0C0&\1hc&H8012A034C056&}`. The last one wins, so the order matters.
 - `\t` interpolates with 16 bits. Within the same `\t`, `\1hc` replaces a `\1c` before it, so
   `{\t(\1c&HFFFFFF&\1hc&HFFFFFFFFFFFF&)}` is only animated once.
-- Without a value, `\1hc` is the color of the style again, as is `\1c`.
+- With no value, `\1hc` resets to the style's color, just like `\1c`.
 - Alpha is still set by `\1a` etc. and the regular columns.
-- The headers have the same rules as `Style Role`. Styles still need the closest color with 8
-  bits for all other programs. If it's changed there, the header has to be changed as well.
-- There also are columns of `[V4+ Styles]` with the names of the headers, but without `Style `.
+- The headers follow the same rules as `Style Role`. Styles still need the closest 8-bit
+  color for other programs. If it's changed there, the header has to be changed as well.
+- There are also `[V4+ Styles]` columns with the same names as the headers, minus `Style `.
   Headers are better: Aegisub can't open files with additional columns, and the default of
-  `ScaledBorderAndShadow` is different in libass if the `Format:` line isn't the standard one.
-  Columns have to be after all others, and can be empty. If a style has both, the header is used.
-- `ass_render_frame()` uses the closest color with 8 bits. `ASS_Style` only has the regular colors:
-  if the application changes one of them, it's used instead of the one with 16 bits.
+  `ScaledBorderAndShadow` changes in libass if the `Format:` line isn't the standard one.
+  Optional columns must come after the standard ones and can be empty. If a style has both,
+  the header is used.
+- `ass_render_frame()` uses the closest 8-bit color. `ASS_Style` only has the regular colors:
+  if the application changes one of them, it's used instead of the 16-bit color.
 
-These colors have nothing to do with HDR by themselves, and work with all headers.
+16-bit colors are independent of HDR and work with any headers.
 
 For typesetting with PQ, use `ASS_PIXFMT_RGBA16`. Linear light with a white level of
 10000 cd/m² isn't suitable: even with 16 bits, dark colors get less precise than PQ
@@ -306,21 +307,21 @@ Color glyphs are disabled by default, as VSFilter doesn't support them. If
   version 0 or 1). `SVG ` isn't supported.
 - FreeType has to be built with support for PNG for bitmaps, and HarfBuzz 7.0
   or newer is needed for `COLR`.
-- Emoji fonts of the system are found with Fontconfig, DirectWrite and Core Text.
+- System emoji fonts are found with Fontconfig, DirectWrite and Core Text.
   Attached fonts are preferred.
-- Symbols which Unicode doesn't show as emoji by default, like ❤ ☎ ✈, look exactly the same
-  as without this feature: they use the same font, in the color of the text. They only have
+- Symbols that Unicode doesn't show as emoji by default, like ❤ ☎ ✈, look exactly the same
+  as without this feature: they use the same font, in the text color. They only have
   colors if a font containing them was requested by name, if they're part of an emoji
-  sequence, or if there's nothing else to be drawn. The latter also applies if the plain
-  glyph of an emoji font is empty, like in newer versions of Noto Color Emoji.
-- `U+FE0F` after a character asks for colors, `U+FE0E` for the color of the text.
+  sequence, or if nothing else can be drawn. The latter also applies if the plain
+  glyph of an emoji font is empty, as in newer versions of Noto Color Emoji.
+- `U+FE0F` after a character requests colors; `U+FE0E` requests the text color.
 - Borders, shadows, blur, clips, fades, karaoke and transforms work as usual.
-  `\1c` only affects parts of glyphs which use the color of the text.
-- `\mul&HBBGGRR&` multiplies the other colors of glyphs, e.g. to match the light of a scene.
-  It can be animated, so everything can fade to black with
+  `\1c` only affects parts of glyphs that use the text color.
+- `\mul&HBBGGRR&` multiplies the inherent colors of glyphs, e.g. to match the lighting of a
+  scene. It can be animated, so everything can fade to black with
   `{\t(0,500,\1c&H000000&\3c&H000000&\mul&H000000&)}`. The value needs exactly 6 hexadecimal
-  digits, anything else is ignored with a warning. Without a value, and after `\r`, it's white,
-  which doesn't change anything. This is done in sRGB, before the function set by
+  digits; anything else is ignored with a warning. With no value, and after `\r`, it resets to
+  white, which doesn't change anything. This is done in sRGB, before the function set by
   `ass_compositor_set_color_func()` is called. Other renderers ignore this tag.
 - If `COLR` version 1 uses the color of the text in a blend mode like multiply, the
   glyph is rendered again for each color, and `\mul` affects all of it. This is done in
@@ -328,7 +329,7 @@ Color glyphs are disabled by default, as VSFilter doesn't support them. If
   changes the color of such a glyph, blending uses the one at its center. Emoji fonts don't
   do this.
 - `ass_render_frame()` never returns inherent colors. It uses the shapes of these
-  glyphs with the color of the text.
+  glyphs with the text color.
 
 
 Performance
@@ -336,12 +337,12 @@ Performance
 
 Functions processing pixels have versions for AVX2 and NEON, which are selected
 when creating the renderer. Older x86 CPUs use SSE2 for blending, and C for sampling
-color glyphs. All versions return exactly the same.
+color glyphs. All versions produce identical output.
 
-Average and maximum time per frame in milliseconds, for 20 different emoji of
-Twemoji (`COLR` version 0) with size 72 unless noted, animated for 8 seconds. This
-includes blending with `ASS_PIXFMT_RGBA8` on a single thread. "C" only refers to
-color glyphs and blending, everything else uses SIMD in both cases.
+Average and maximum time per frame in milliseconds, for 20 different Twemoji
+(`COLR` version 0) emoji at size 72 unless noted, animated for 8 seconds. This
+includes blending with `ASS_PIXFMT_RGBA8` on a single thread. "C" refers only to
+color glyphs and blending; everything else uses SIMD in both cases.
 
 AMD Ryzen 9 9900X, GCC 15:
 
@@ -363,13 +364,13 @@ Apple M1, Apple Clang 21:
 | 3D rotation through the camera | 33 / 114 | 19 / 75 | 108 / 419 | 66 / 276 |
 | Size 300, animated color | 14 / 243 | 6.4 / 196 | 57 / 933 | 25 / 755 |
 
-- The maximum usually is the first frame, when glyphs have to be loaded and
-  rendered. Without any animation, following frames take about 0.01 ms.
-- Glyphs are rendered once for a few sizes, so changing colors, alpha or the
+- The maximum is usually the first frame, when glyphs have to be loaded and
+  rendered. Without animation, following frames take about 0.01 ms.
+- Glyphs are rendered once for a few sizes, so changing colors, alpha or
   position is much cheaper than transforms.
-- Detailed fonts take longer to load: 20 emoji of Segoe UI Emoji take about twice
-  as long as those of Twemoji for the first frame.
-- Many glyphs much larger than usual remain expensive, in particular with
+- Detailed fonts take longer to load: 20 Segoe UI Emoji glyphs take about twice
+  as long as Twemoji on the first frame.
+- Many unusually large glyphs remain expensive, in particular with
   animated transforms.
 
 Use `checkasm --test=color --bench` to measure individual functions.
