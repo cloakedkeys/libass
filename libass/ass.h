@@ -417,7 +417,8 @@ typedef enum {
      * If a character is followed by U+FE0F (or U+FE0E), a glyph with (or
      * without) colors is preferred in any case.
      *
-     * This is incompatible with VSFilter and disabled by default.
+     * This is incompatible with VSFilter and disabled by default. It can be
+     * changed between any two frames, e.g. once a line with emoji arrives.
      *
      * COLR requires HarfBuzz 7.0 or newer. If FreeType was compiled without
      * support for PNG, glyphs consisting of bitmaps are missing.
@@ -927,7 +928,8 @@ ASS_Track *ass_new_track(ASS_Library *);
  * headers. (ass_process_chunk() will not change any of the flags.)
  * Additions to ASS_Feature are backward compatible to old libass releases (ABI
  * compatibility).
- * After calling ass_render_frame, changing features is no longer allowed.
+ * After rendering the first frame, changing features is no longer allowed. The
+ * only exception is ASS_FEATURE_COLOR_GLYPHS.
  * \param track track
  * \param feature the specific feature to enable or disable
  * \param enable 0 for disable, any non-0 value for enable

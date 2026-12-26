@@ -113,8 +113,7 @@ static void done(Context *c)
  * \brief Render white text
  * \param before text which is rendered first, but outside of the frame
  */
-static void render(Context *c, const char *font, const char *before, const char *text,
-                   bool enable, uint8_t pixels[H][W][4])
+static ASS_Track *create_track(Context *c, const char *font, const char *before, const char *text)
 {
     char script[1024];
     int size = snprintf(script, sizeof(script),
@@ -124,18 +123,35 @@ static void render(Context *c, const char *font, const char *before, const char 
         "Format: Layer, Start, End, Style, Text\n"
         "Dialogue: 0,0:00:00.00,0:00:01.00,Default,{\\pos(-900,-900)}%s\n"
         "Dialogue: 0,0:00:00.00,0:00:01.00,Default,{\\pos(9,9)}%s\n", W, H, font, before, text);
+    return ass_read_memory(c->lib, script, size, NULL);
+}
+
+/**
+ * \return whether something has changed since the last frame
+ */
+static int render_track(Context *c, ASS_Track *track, bool enable, uint8_t pixels[H][W][4])
+{
+    int change = 0;
     memset(pixels, 0, W * H * 4);
-    ASS_Track *track = ass_read_memory(c->lib, script, size, NULL);
     if (!track)
-        return;
+        return 0;
     ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, enable);
-    const ASS_Frame *frame = ass_compositor_render(c->comp, track, 0, NULL);
+    const ASS_Frame *frame = ass_compositor_render(c->comp, track, 0, &change);
     for (const ASS_Region *r = frame ? frame->regions : NULL; r; r = r->next)
         for (int y = 0; y < r->h; y++)
             memcpy(pixels[r->dst_y + y][r->dst_x],
                    (const char *) r->bitmap + y * (ptrdiff_t) r->stride, 4 * r->w);
     ass_frame_unref(frame);
-    ass_free_track(track);
+    return change;
+}
+
+static void render(Context *c, const char *font, const char *before, const char *text,
+                   bool enable, uint8_t pixels[H][W][4])
+{
+    ASS_Track *track = create_track(c, font, before, text);
+    render_track(c, track, enable, pixels);
+    if (track)
+        ass_free_track(track);
 }
 
 static bool is_colored(uint8_t pixels[H][W][4])
@@ -196,6 +212,49 @@ static bool check(const char *fonts, const char *fallback, const char *font,
         printf("'%s' after '%s' using %s, %s: %s\n", text, before, font,
                fallback ? fallback : "no fallback", error);
     return !error;
+}
+
+/**
+ * \brief Check that colors can be switched on and off for a track in use, with
+ * the same results as for a new one.
+ */
+static bool check_switching(const char *fonts, const char *fallback, const char *font,
+                            const char *text)
+{
+    static uint8_t expected[2][H][W][4], pixels[H][W][4];
+    bool res = true;
+    for (int i = 0; i < 2; i++) {
+        Context c = {0};
+        if (init(&c, fonts, fallback))
+            render(&c, font, "", text, i, expected[i]);
+        done(&c);
+    }
+    bool is_different = memcmp(expected[0], expected[1], sizeof(pixels));
+
+    static const bool steps[] = { false, true, true, false, false, true, false };
+    Context c = {0};
+    if (init(&c, fonts, fallback)) {
+        ASS_Track *track = create_track(&c, font, "", text);
+        for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+            int change = render_track(&c, track, steps[i], pixels);
+            if (memcmp(pixels, expected[steps[i]], sizeof(pixels))) {
+                printf("'%s' using %s: wrong after switching, step %d\n", text, font, (int) i);
+                res = false;
+            }
+            // Frames can count as changed even if they look the same after switching
+            if (i && (steps[i] == steps[i - 1] ? change : is_different && !change)) {
+                printf("'%s' using %s: change is %d in step %d\n", text, font, change, (int) i);
+                res = false;
+            }
+        }
+        if (track)
+            ass_free_track(track);
+    } else {
+        printf("initialization failed\n");
+        res = false;
+    }
+    done(&c);
+    return res;
 }
 
 int main(int argc, char *argv[])
@@ -269,6 +328,11 @@ int main(int argc, char *argv[])
     // U+1F534 and U+A5 use the same place in a hash table
     res &= check(all, "Test COLR", PLAIN, "\xF0\x9F\x94\xB4", "\xC2\xA5", SAME);
 
+    res &= check_switching(all, "Test Text", PLAIN, "A" EMOJI HEART);
+    res &= check_switching(all, "Test COLR", PLAIN, EMOJI CLOUD SUN);
+    res &= check_switching(all, NULL, "Test COLR", HEART);
+    res &= check_switching(all, "Test Text", PLAIN, HEART "A");
+
     // Bitmaps have no plain glyphs, so anything else is better
     const char *bitmaps = "font1.ttf color/cbdt.ttf";
     c = (Context) {0};
@@ -282,6 +346,7 @@ int main(int argc, char *argv[])
         res &= check("color/text.ttf color/cbdt.ttf", "Test Text", "Test CBDT", "", HEART, COLOR);
         res &= check("font1.ttf colr/colr.ttf color/cbdt.ttf", "Test CBDT", PLAIN, "", HEART, WHITE);
         res &= check("font1.ttf color/cbdt.ttf color/text.ttf", "Test Text", PLAIN, EMOJI, HEART, SAME);
+        res &= check_switching("font1.ttf color/cbdt.ttf color/text.ttf", "Test Text", PLAIN, "A" EMOJI HEART);
     } else {
         printf("Color glyphs are missing, FreeType may lack support for PNG\n");
     }
