@@ -41,9 +41,6 @@
 // Rows blended at once for output with 8 bits, few enough to stay in the cache
 #define STRIP_HEIGHT 64
 
-// Entries per component of the table used for converting inherent colors
-#define COLOR_TABLE_SIZE 33
-
 // Pixels of a region, shared by all frames in which it looks the same
 typedef struct {
     ASS_RefCount ref_count;
@@ -87,7 +84,9 @@ struct ass_compositor {
     ASS_Vector role_sizes[N_ROLES];     // 0 if it's the same as usual
     void (*convert)(float rgb[3], ASS_ColorSource source, ASS_RegionRole role, void *data);
     void *convert_data;
-    uint16_t (*color_tables[N_ROLES])[3];   // created when needed, NULL if outdated
+    uint16_t *color_tables[N_ROLES];    // created when needed, NULL if outdated
+    ColorPositions *positions;  // for looking up colors, NULL if not needed yet
+    uint16_t positions_mul[3];  // factors they include
     uint64_t last_id;
     Bitmap strip;               // reused buffer, width in bytes
 
@@ -569,18 +568,7 @@ static void get_color(const ASS_Compositor *comp, const ASS_Image *img,
     out[3] = 65535;
 }
 
-/*
- * Transfer functions like PQ are extremely steep for dark colors, so these need
- * more entries. Bright ones shouldn't lose too many though, as others like the
- * one from sRGB to linear light are curved the most there. Hence, positions
- * from 0 to 1 within the table follow the square root of a component until 1/4,
- * and continue as a straight line with the same slope.
- */
-static inline float color_to_table(float val)
-{
-    return val < 0.25f ? 0.8f * sqrtf(val) : 0.8f * val + 0.2f;
-}
-
+// Inverse of the positions described in ass_bitmap_engine.h
 static inline float table_to_color(float pos)
 {
     return pos < 0.4f ? 1.5625f * pos * pos : 1.25f * pos - 0.25f;
@@ -591,7 +579,7 @@ static bool init_color_table(ASS_Compositor *comp, ASS_RegionRole role)
     if (comp->color_tables[role])
         return true;
     const int size = COLOR_TABLE_SIZE;
-    uint16_t (*table)[3] = ass_realloc_array(NULL, size * size * size, sizeof(*table));
+    uint16_t *table = ass_realloc_array(NULL, size * size * size, 4 * sizeof(*table));
     if (!table)
         return false;
     for (int i = 0; i < size * size * size; i++) {
@@ -600,7 +588,8 @@ static bool init_color_table(ASS_Compositor *comp, ASS_RegionRole role)
             table_to_color(i / size % size   / (size - 1.f)),
             table_to_color(i % size          / (size - 1.f)),
         };
-        convert_color(comp, rgb, ASS_COLOR_FONT, role, table[i]);
+        convert_color(comp, rgb, ASS_COLOR_FONT, role, table + 4 * i);
+        table[4 * i + 3] = 0;
     }
     comp->color_tables[role] = table;
     return true;
@@ -615,55 +604,37 @@ static void free_color_tables(ASS_Compositor *comp)
 }
 
 /**
- * \brief Look up a color using tetrahedral interpolation.
- * \param rgb components from 0 to 1
+ * \brief Set up everything needed for converting inherent colors.
+ * \param mul factors for red, green and blue, applied before converting
  */
-static void lookup_color(const uint16_t (*table)[3], const float rgb[3], float out[3])
+static bool init_conversion(ASS_Compositor *comp, ASS_RegionRole role, const uint16_t mul[3])
 {
-    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
-    int pos = 0, order[3] = { 0, 1, 2 };
-    float frac[3];
-    for (int i = 0; i < 3; i++) {
-        float val = color_to_table(rgb[i]) * (COLOR_TABLE_SIZE - 1);
-        int cell = FFMIN((int) val, COLOR_TABLE_SIZE - 2);
-        frac[i] = val - cell;
-        pos += cell * steps[i];
-    }
-    // Go along the axes in the order of decreasing distance
-    for (int i = 0; i < 3; i++) {
-        int j = i % 2;
-        if (frac[order[j]] < frac[order[j + 1]]) {
-            int tmp = order[j];
-            order[j] = order[j + 1];
-            order[j + 1] = tmp;
-        }
-    }
-    float weight = 1 - frac[order[0]];
-    for (int i = 0; i < 3; i++)
-        out[i] = weight * table[pos][i];
-    for (int i = 0; i < 3; i++) {
-        pos += steps[order[i]];
-        weight = frac[order[i]] - (i < 2 ? frac[order[i + 1]] : 0);
-        for (int j = 0; j < 3; j++)
-            out[j] += weight * table[pos][j];
-    }
-}
+    if (!init_color_table(comp, role))
+        return false;
 
-/**
- * \brief Get premultiplied 16-bit components of an inherent color.
- * \param rgb premultiplied by alpha
- * \param mul factors from 0 to 1, in the color space of the font
- */
-static inline void convert_inherent_color(const uint16_t (*table)[3], const uint8_t rgb[3],
-                                          uint8_t alpha, const float mul[3], uint16_t out[3])
-{
-    // Conversion isn't linear, so it has to be done without alpha
-    float color[3], res[3];
-    for (int i = 0; i < 3; i++)
-        color[i] = rgb[i] / (float) alpha * mul[i];
-    lookup_color(table, color, res);
-    for (int i = 0; i < 3; i++)
-        out[i] = FFMIN(res[i] * (alpha / 255.f) + 0.5f, 257 * alpha);
+    ColorPositions *positions = comp->positions;
+    if (!positions) {
+        positions = malloc(sizeof(*positions));
+        if (!positions)
+            return false;
+        positions->inverse_root[0] = 0;
+        for (int alpha = 1; alpha < 256; alpha++)
+            positions->inverse_root[alpha] = sqrtf(255.f / alpha) * (1 << 12) + 0.5f;
+    }
+
+    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    for (int i = 0; i < 3; i++) {
+        if (comp->positions && comp->positions_mul[i] == mul[i])
+            continue;
+        for (int val = 0; val < 256; val++) {
+            uint16_t root = sqrtf(val / 255.f * (mul[i] / 65535.f)) * 65535 + 0.5f;
+            positions->root[i][val] = root;
+            positions->opaque[i][val] = get_color_position(root, steps[i]);
+        }
+        comp->positions_mul[i] = mul[i];
+    }
+    comp->positions = positions;
+    return true;
 }
 
 /**
@@ -685,32 +656,16 @@ static const Bitmap *get_source(const ASS_Image *img, ptrdiff_t *offset, int *cl
 }
 
 /**
- * \brief Same as MixColorsFunc, but also multiplies and converts inherent colors.
- * \param mul factors for red, green and blue, applied before converting
+ * \brief Same as MixColorsFunc, but also multiplies inherent colors.
+ * \param mul factors in the order of the output format
  */
-static void mix_converted_colors(const ASS_Compositor *comp, ASS_RegionRole role,
-                                 uint16_t *dst, const uint8_t *const src[N_COLOR_PLANES],
-                                 const uint16_t text_color[4], const uint16_t mul[3], int width)
+static void mix_tinted_colors(uint16_t *dst, const uint8_t *const src[N_COLOR_PLANES],
+                              const uint16_t text_color[4], const uint16_t mul[3], int width)
 {
-    const uint16_t (*table)[3] =
-        comp->convert ? (const uint16_t (*)[3]) comp->color_tables[role] : NULL;
-    const float factors[3] = { mul[0] / 65535.f, mul[1] / 65535.f, mul[2] / 65535.f };
-    int red = comp->format == ASS_PIXFMT_BGRA8 ? 4 : 2;
     for (int x = 0; x < width; x++, dst += 4) {
         uint32_t text = src[0][x], alpha = src[1][x];
-        dst[0] = dst[1] = dst[2] = 0;
-        if (alpha) {
-            const uint8_t rgb[3] = { src[red][x], src[3][x], src[6 - red][x] };
-            if (table) {
-                convert_inherent_color(table, rgb, alpha, factors, dst);
-            } else {
-                dst[red - 2] = mul_16bit(257 * rgb[0], mul[0]);
-                dst[1]       = mul_16bit(257 * rgb[1], mul[1]);
-                dst[4 - red] = mul_16bit(257 * rgb[2], mul[2]);
-            }
-        }
         for (int i = 0; i < 3; i++)
-            dst[i] += mul_16bit(257 * text, text_color[i]);
+            dst[i] = mul_16bit(257 * src[2 + i][x], mul[i]) + mul_16bit(257 * text, text_color[i]);
         dst[3] = 257 * (text + alpha);
     }
 }
@@ -757,9 +712,12 @@ static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
         { PLANE_TEXT, PLANE_ALPHA, PLANE_RED,  PLANE_GREEN, PLANE_BLUE },
         { PLANE_TEXT, PLANE_ALPHA, PLANE_BLUE, PLANE_GREEN, PLANE_RED  },
     };
-    const uint8_t *order = orders[comp->format == ASS_PIXFMT_BGRA8];
-    const bool tinted = (priv->mul[0] & priv->mul[1] & priv->mul[2]) != 0xFFFF;
+    const bool bgr = comp->format == ASS_PIXFMT_BGRA8;
+    const uint8_t *order = orders[bgr];
+    const uint16_t mul[3] = { priv->mul[bgr ? 2 : 0], priv->mul[1], priv->mul[bgr ? 0 : 2] };
+    const bool tinted = (mul[0] & mul[1] & mul[2]) != 0xFFFF;
     enum { MAX_WIDTH = 64 };
+    static const uint8_t empty[MAX_WIDTH];
     uint16_t src[4 * MAX_WIDTH], k[MAX_WIDTH];
     for (int i = 0; i < MAX_WIDTH; i++)
         k[i] = opacity;
@@ -772,10 +730,18 @@ static void blend_color_image(const ASS_Compositor *comp, ASS_RegionRole role,
                 planes[i] = bm->color[order[i]].buffer + offset + y * bm->stride + x;
             if (clip)
                 get_clip(priv, x, y + clip_row, width, opacity, k);
-            if (comp->convert || tinted)
-                mix_converted_colors(comp, role, src, planes, text_color, priv->mul, width);
-            else
+            if (comp->convert) {
+                const uint8_t *const text[] = { planes[0], planes[1], empty, empty, empty };
+                engine->mix_colors(src, text, text_color, width);
+                const uint8_t *const colors[] =
+                    { planes[1], planes[bgr ? 4 : 2], planes[3], planes[bgr ? 2 : 4] };
+                engine->add_converted_colors(src, colors, comp->color_tables[role],
+                                             comp->positions, width);
+            } else if (tinted) {
+                mix_tinted_colors(src, planes, text_color, mul, width);
+            } else {
                 engine->mix_colors(src, planes, text_color, width);
+            }
             engine->blend_pixels(dst + 4 * x, src, k, width);
         }
         dst += dst_stride;
@@ -808,7 +774,8 @@ static bool blend_rows(ASS_Compositor *comp, const RegionPriv *region,
         uint16_t *dst = buf + (top - first_row) * stride + 4 * x;
 
         if (has_inherent_colors(img)) {
-            if (comp->convert && !init_color_table(comp, role))
+            if (comp->convert &&
+                    !init_conversion(comp, role, ((const ASS_ImagePriv *) img)->mul))
                 return false;
             blend_color_image(comp, role, dst, stride, img, top - y, height);
             continue;
@@ -919,6 +886,7 @@ void ass_compositor_free(ASS_Compositor *comp)
         return;
     forget_frame(comp);
     free_color_tables(comp);
+    free(comp->positions);
     ass_free_bitmap(&comp->strip);
     free(comp);
 }

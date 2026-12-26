@@ -301,6 +301,61 @@ static void check_mix_colors(MixColorsFunc func)
     report("mix_colors");
 }
 
+static void check_add_converted_colors(AddConvertedColorsFunc func)
+{
+    enum { TABLE_SIZE = COLOR_TABLE_SIZE * COLOR_TABLE_SIZE * COLOR_TABLE_SIZE };
+    static uint16_t table[4 * TABLE_SIZE];
+    static ColorPositions positions;
+    uint8_t src[4][MAX_WIDTH + 1];
+    uint16_t dst_ref[4 * (MAX_WIDTH + 2)], dst_new[4 * (MAX_WIDTH + 2)];
+    const uint8_t *in[4];
+    for (int i = 0; i < 4; i++)
+        in[i] = src[i] + 1;
+    declare_func(void,
+                 uint16_t *dst, const uint8_t *const *src, const uint16_t *table,
+                 const ColorPositions *positions, size_t width);
+
+    // Usually, most pixels are either opaque or empty
+    static const char *const names[] = {
+        "add_converted_colors", "add_converted_colors_opaque", "add_converted_colors_empty",
+    };
+    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    for (int type = 0; type < 3; type++) {
+        if (check_func(func, "%s", names[type])) {
+            for (int round = 0; round < 10 * ROUNDS; round++) {
+                if (round % 20 == 0) {
+                    fill_random_16bit(table, 4 * TABLE_SIZE);
+                    for (int i = 0; i < TABLE_SIZE; i++)
+                        table[4 * i + 3] = 0;
+                    fill_random_16bit(positions.root[0], 3 * 256);
+                    fill_random_16bit(positions.inverse_root, 256);
+                    for (int i = 0; i < 3 * 256; i++)
+                        positions.opaque[i / 256][i % 256] =
+                            get_color_position(positions.root[i / 256][i % 256], steps[i / 256]);
+                }
+                fill_random(src, sizeof(src));
+                // Same fractions, and pixels which are handled differently
+                if (round % 3 == 0)
+                    memcpy(src[1 + round % 2], src[3], sizeof(src[3]));
+                for (int x = 0; x < MAX_WIDTH + 1; x++)
+                    if (type || (rnd() & 1))
+                        src[0][x] = type ? type == 1 ? 255 : 0 : rnd() & 1 ? 255 : 0;
+                fill_random_16bit(dst_ref, 4 * (MAX_WIDTH + 2));
+                memcpy(dst_new, dst_ref, sizeof(dst_ref));
+                size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
+                call_ref(dst_ref + 4, in, table, &positions, width);
+                call_new(dst_new + 4, in, table, &positions, width);
+                if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
+                    fail();
+                    break;
+                }
+            }
+            bench_new(dst_new, in, table, &positions, 64);
+        }
+    }
+    report("add_converted_colors");
+}
+
 static void check_blend_pixels(BlendPixelsFunc func)
 {
     uint16_t src[4 * (MAX_WIDTH + 1)], opacity[MAX_WIDTH + 1];
@@ -363,6 +418,7 @@ void checkasm_check_color(unsigned cpu_flag)
     check_add_color_planes(engine.add_color_planes);
     check_blend_mask(engine.blend_mask);
     check_mix_colors(engine.mix_colors);
+    check_add_converted_colors(engine.add_converted_colors);
     check_blend_pixels(engine.blend_pixels);
     check_round_to_8bit(engine.round_to_8bit);
 }
