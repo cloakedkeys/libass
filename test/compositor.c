@@ -1601,6 +1601,58 @@ static void test_empty_drawings(ASS_Library *lib, ASS_Renderer *renderer)
     ass_renderer_done(other);
 }
 
+/**
+ * \brief Memory of old frames is reused, which must not be visible.
+ */
+static void test_reused_memory(ASS_Library *lib, ASS_Renderer *renderer, ASS_PixelFormat format)
+{
+    enum { N_FRAMES = 60, N_HELD = 4 };
+    // One region changes its size, one only its color, one never changes, and
+    // one only exists for some time
+    ASS_Track *track = create_track(lib,
+        EVENT("00", "02", "\\t(0,1000,\\fscx20\\fscy250)\\t(1000,2000,\\fscx300\\fscy40)" TOP_BOX)
+        EVENT("00", "03", "\\t(\\1c&H00FF00&\\1a&HC0&)" BOTTOM_BOX)
+        EVENT("00", "03", "\\pos(200,120)}m 0 0 l 90 0 90 30 0 30")
+        EVENT("01", "02", "\\move(200,20,220,40)}m 0 0 l 60 0 0 40"));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, format));
+    const ASS_Frame *held[N_HELD] = {0};
+    float *expected[N_HELD] = {0};
+    for (int i = 0; i < N_FRAMES + N_HELD; i++) {
+        // Hold some frames for a while, and none at all in between
+        int pos = i % N_HELD;
+        if (held[pos]) {
+            float *pixels = flatten(held[pos]);
+            CHECK(!memcmp(pixels, expected[pos], N_COMPONENTS * sizeof(*pixels)));
+            free(pixels);
+            free(expected[pos]);
+            ass_frame_unref(held[pos]);
+            held[pos] = NULL;
+        }
+        if (i >= N_FRAMES)
+            continue;
+
+        ASS_Compositor *fresh = check_alloc(ass_compositor_new(renderer, format));
+        const ASS_Frame *frame = check_alloc((void *) ass_compositor_render(fresh, track, 55 * i, NULL));
+        float *pixels = flatten(frame);
+        ass_frame_unref(frame);
+        ass_compositor_free(fresh);
+
+        frame = check_alloc((void *) ass_compositor_render(comp, track, 55 * i, NULL));
+        float *result = flatten(frame);
+        CHECK(!memcmp(pixels, result, N_COMPONENTS * sizeof(*pixels)));
+        free(result);
+        if (i / 10 % 2) {
+            held[pos] = frame;
+            expected[pos] = pixels;
+        } else {
+            free(pixels);
+            ass_frame_unref(frame);
+        }
+    }
+    ass_compositor_free(comp);
+    ass_free_track(track);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1651,6 +1703,8 @@ int main(int argc, char *argv[])
     test_role_changes(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
+    test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA8);
+    test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA16);
     if (has_color_font) {
         test_color_glyphs(lib, renderer);
         // Everything cached belongs to the old fonts
