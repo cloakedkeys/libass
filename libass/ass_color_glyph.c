@@ -66,21 +66,32 @@ static inline int total_alpha(const uint8_t *pix)
     return FFMIN(pix[SRC_ALPHA] + pix[SRC_TEXT], 255);
 }
 
+// Ignore what is hardly visible, e.g. noise
+#define MIN_ALPHA 8
+
 /**
- * \brief Find out how much of each pixel is covered, regardless of translucency.
- * Pixels at an edge are only recognizable as being partly covered
- * because they are more transparent than their neighbors.
- * Isolated pixels are ignored: Apple Color Emoji uses barely visible ones in
- * the corners to mark the extents, which must not get a border.
+ * \brief Check whether there is nothing empty near a pixel.
+ * Edges can be up to 2 pixels wide, in particular those of bitmaps.
  */
-static void detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
+static bool is_within_glyph(const uint8_t *pix, ptrdiff_t stride, int x, int y, int w, int h)
 {
-    const int min_alpha = 8;    // ignore what is hardly visible, e.g. noise
+    const int dist = 2;
+    if (x < dist || y < dist || x >= w - dist || y >= h - dist)
+        return false;
+    for (int i = -dist; i <= dist; i++)
+        for (int j = -dist; j <= dist; j++)
+            if (total_alpha(pix + i * stride + j * SRC_SIZE) < MIN_ALPHA)
+                return false;
+    return true;
+}
+
+void ass_detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
+{
     for (int y = 0; y < h; y++) {
         uint8_t *pix = pixels + y * stride;
         for (int x = 0; x < w; x++, pix += SRC_SIZE) {
             int alpha = total_alpha(pix), max = 0;
-            if (alpha < min_alpha || alpha == 255) {
+            if (alpha < MIN_ALPHA || alpha == 255) {
                 pix[SRC_SHAPE] = alpha == 255 ? 255 : 0;
                 continue;
             }
@@ -88,12 +99,15 @@ static void detect_shape(uint8_t *pixels, ptrdiff_t stride, int w, int h)
                 for (int j = -1; j <= 1; j++)
                     if (i || j)
                         max = FFMAX(max, total_alpha(pix + i * stride + j * SRC_SIZE));
-            if (max < min_alpha) {
+            if (max < MIN_ALPHA) {
                 pix[SRC_SHAPE] = 0;
                 continue;
             }
             max = FFMAX(max, alpha);
-            pix[SRC_SHAPE] = (255 * alpha + max / 2) / max;
+            if (alpha == max || is_within_glyph(pix, stride, x, y, w, h))
+                pix[SRC_SHAPE] = 255;
+            else
+                pix[SRC_SHAPE] = (255 * alpha + max / 2) / max;
         }
     }
 }
@@ -143,8 +157,8 @@ static size_t alloc_source(ColorSource *src)
  */
 static void finish_source(ColorSource *src)
 {
-    detect_shape(src->levels[0] + level_stride(src, 0) + SRC_SIZE,
-                 level_stride(src, 0), src->w, src->h);
+    ass_detect_shape(src->levels[0] + level_stride(src, 0) + SRC_SIZE,
+                     level_stride(src, 0), src->w, src->h);
     for (int i = 1; i < src->n_levels; i++) {
         ptrdiff_t dst_stride = level_stride(src, i);
         halve_level(src->levels[i] + dst_stride + SRC_SIZE, dst_stride,
@@ -1214,19 +1228,34 @@ void ass_combine_color_planes(const BitmapEngine *engine, Bitmap *dst,
     }
 }
 
+/**
+ * \brief Check whether a square is part of a glyph and more transparent than max_alpha.
+ */
+static bool is_area_translucent(const Bitmap *bm, int x, int y, int size, int max_alpha)
+{
+    if (x + size > bm->w || y + size > bm->h)
+        return false;
+    for (int i = y; i < y + size; i++)
+        for (int j = x; j < x + size; j++) {
+            ptrdiff_t offs = i * bm->stride + j;
+            if (bm->buffer[offs] < 255 || bm->color[PLANE_TEXT].buffer[offs] +
+                    bm->color[PLANE_ALPHA].buffer[offs] > max_alpha)
+                return false;
+        }
+    return true;
+}
+
 bool ass_is_translucent(const Bitmap *bm)
 {
     if (!bm->color)
         return false;
-    for (int y = 0; y < bm->h; y++) {
-        ptrdiff_t offs = y * bm->stride;
-        for (int x = 0; x < bm->w; x++, offs++)
-            // Allow for some inaccuracy
-            if (bm->buffer[offs] == 255 &&
-                    bm->color[PLANE_TEXT].buffer[offs] +
-                    bm->color[PLANE_ALPHA].buffer[offs] < 250)
+    // Opaque glyphs often have gaps between their layers which are hardly visible.
+    // If the edges of two of them share a pixel, at least 3/4 of it are opaque.
+    // Hence, areas which are more transparent than that can be smaller.
+    for (int y = 0; y < bm->h; y++)
+        for (int x = 0; x < bm->w; x++)
+            if (is_area_translucent(bm, x, y, 2, 175) || is_area_translucent(bm, x, y, 3, 249))
                 return true;
-    }
     return false;
 }
 
