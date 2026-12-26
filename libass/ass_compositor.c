@@ -45,6 +45,7 @@
 typedef struct {
     ASS_RefCount ref_count;
     Bitmap bm;                  // width in bytes
+    size_t size;                // of all rows, at least as many as needed
 } PixelBuffer;
 
 /*
@@ -95,6 +96,11 @@ struct ass_compositor {
     ImageKey *keys;
     ASS_Image *images;          // keeps keys valid
     int render_id;
+
+    // Pixels of the frame before that one. Their memory is reused unless somebody
+    // still has it, as getting it from the system each time is slow if it's large.
+    PixelBuffer *spare[MAX_FRAME_REGIONS];
+    size_t n_spare;
 };
 
 
@@ -515,19 +521,45 @@ static FramePriv *create_frame(const ASS_Compositor *comp, const ASS_Image *imag
 
 // Pixels
 
-static PixelBuffer *alloc_pixels(const BitmapEngine *engine, const ASS_Region *region,
+/**
+ * \brief Take the memory of a spare buffer if it has about the right size.
+ */
+static PixelBuffer *reuse_pixels(ASS_Compositor *comp, int32_t w, int32_t h, bool zero)
+{
+    size_t stride = ass_align((size_t) 1 << comp->renderer->engine.align_order, w);
+    for (size_t i = 0; i < comp->n_spare; i++) {
+        PixelBuffer *pixels = comp->spare[i];
+        size_t max_h = pixels->size / stride;
+        if (max_h < h || max_h / 2 > h || !ass_refcount_is_unique(&pixels->ref_count))
+            continue;
+        comp->spare[i] = comp->spare[--comp->n_spare];
+        pixels->bm.w = w;
+        pixels->bm.h = h;
+        pixels->bm.stride = stride;
+        if (zero)
+            memset(pixels->bm.buffer, 0, stride * h);
+        return pixels;
+    }
+    return NULL;
+}
+
+static PixelBuffer *alloc_pixels(ASS_Compositor *comp, const ASS_Region *region,
                                  int bytes_per_pixel, bool zero)
 {
     if (region->w > INT_MAX / bytes_per_pixel)
         return NULL;
-    PixelBuffer *pixels = malloc(sizeof(*pixels));
+    PixelBuffer *pixels = reuse_pixels(comp, bytes_per_pixel * region->w, region->h, zero);
+    if (pixels)
+        return pixels;
+    pixels = malloc(sizeof(*pixels));
     if (!pixels)
         return NULL;
-    if (!ass_alloc_bitmap(engine, &pixels->bm, bytes_per_pixel * region->w,
-                          region->h, zero)) {
+    if (!ass_alloc_bitmap(&comp->renderer->engine, &pixels->bm,
+                          bytes_per_pixel * region->w, region->h, zero)) {
         free(pixels);
         return NULL;
     }
+    pixels->size = (size_t) pixels->bm.stride * region->h;
     ass_refcount_init(&pixels->ref_count);
     return pixels;
 }
@@ -800,7 +832,7 @@ static PixelBuffer *blend_region(ASS_Compositor *comp, const RegionPriv *region,
     const BitmapEngine *engine = &comp->renderer->engine;
     const int w = region->result.w, h = region->result.h;
     bool deep = comp->format == ASS_PIXFMT_RGBA16;
-    PixelBuffer *pixels = alloc_pixels(engine, &region->result, deep ? 8 : 4, deep);
+    PixelBuffer *pixels = alloc_pixels(comp, &region->result, deep ? 8 : 4, deep);
     if (!pixels)
         return NULL;
     Bitmap *bm = &pixels->bm;
@@ -880,11 +912,32 @@ static void forget_frame(ASS_Compositor *comp)
     comp->images = NULL;
 }
 
+static void free_spare(ASS_Compositor *comp)
+{
+    while (comp->n_spare)
+        unref_pixels(comp->spare[--comp->n_spare]);
+}
+
+/**
+ * \brief Replace the spare buffers by those of the previous frame, so none is
+ * kept if it wasn't needed.
+ */
+static void replace_spare(ASS_Compositor *comp)
+{
+    free_spare(comp);
+    for (size_t i = 0; comp->frame && i < comp->frame->n_regions; i++) {
+        PixelBuffer *pixels = comp->frame->regions[i].pixels;
+        ass_refcount_inc(&pixels->ref_count);
+        comp->spare[comp->n_spare++] = pixels;
+    }
+}
+
 void ass_compositor_free(ASS_Compositor *comp)
 {
     if (!comp)
         return;
     forget_frame(comp);
+    free_spare(comp);
     free_color_tables(comp);
     free(comp->positions);
     ass_free_bitmap(&comp->strip);
@@ -1004,6 +1057,7 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
 
     // Most frames of a video are empty
     if (!images && comp->frame && !comp->frame->n_regions) {
+        free_spare(comp);
         if (detect_change)
             *detect_change = 0;
         return ass_frame_ref(&comp->frame->result);
@@ -1029,6 +1083,7 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
     free(grouped);
     free(index);
 
+    replace_spare(comp);
     forget_frame(comp);
     ass_images_ref(images);
     comp->images = images;

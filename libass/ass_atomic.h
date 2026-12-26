@@ -27,6 +27,9 @@
  * ass_refcount_dec returns true if this was the last reference. In this case,
  * everything done by other threads before dropping theirs is visible.
  *
+ * ass_refcount_is_unique does the same check without dropping a reference. If
+ * it returns true, nobody else can get one except from the caller.
+ *
  * ass_counter_next returns a different value each time, but never 0. The counter
  * has to be 0 at first.
  */
@@ -48,6 +51,11 @@ static inline void ass_refcount_inc(ASS_RefCount *count)
 static inline bool ass_refcount_dec(ASS_RefCount *count)
 {
     return __atomic_fetch_sub(count, 1, __ATOMIC_ACQ_REL) == 1;
+}
+
+static inline bool ass_refcount_is_unique(ASS_RefCount *count)
+{
+    return __atomic_load_n(count, __ATOMIC_ACQUIRE) == 1;
 }
 
 static inline unsigned ass_counter_next(ASS_RefCount *count)
@@ -76,6 +84,11 @@ static inline bool ass_refcount_dec(ASS_RefCount *count)
     return !_InterlockedDecrement(count);
 }
 
+static inline bool ass_refcount_is_unique(ASS_RefCount *count)
+{
+    return _InterlockedCompareExchange(count, 1, 1) == 1;
+}
+
 static inline unsigned ass_counter_next(ASS_RefCount *count)
 {
     return _InterlockedIncrement(count);
@@ -100,6 +113,11 @@ static inline void ass_refcount_inc(ASS_RefCount *count)
 static inline bool ass_refcount_dec(ASS_RefCount *count)
 {
     return atomic_fetch_sub_explicit(count, 1, memory_order_acq_rel) == 1;
+}
+
+static inline bool ass_refcount_is_unique(ASS_RefCount *count)
+{
+    return atomic_load_explicit(count, memory_order_acquire) == 1;
 }
 
 static inline unsigned ass_counter_next(ASS_RefCount *count)
@@ -130,6 +148,11 @@ static inline void ass_refcount_inc(ASS_RefCount *count)
 static inline bool ass_refcount_dec(ASS_RefCount *count)
 {
     return ass_refcount_add(count, -1) == 1;
+}
+
+static inline bool ass_refcount_is_unique(ASS_RefCount *count)
+{
+    return ass_refcount_add(count, 0) == 1;
 }
 
 static inline unsigned ass_counter_next(ASS_RefCount *count)
