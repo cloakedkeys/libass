@@ -22,6 +22,11 @@ In addition, text.ttf contains outlines for A, B, U+05D0, U+2764 and U+1F600.
   U+1F534  red disc, multiplied with a bar using the text color
   U+1F535  same, but using screen
   U+1F44D  text color outside of a group using source in
+  U+1F7E0  sweep gradient, rotated
+  U+1F7E1  radial gradient between separate circles, the second one is smaller
+  U+1F7E2  radial gradient between circles which touch, so half of it has no color;
+           partly uses the text color, as does a bar below it
+  U+1F7E3  radial gradient from a large circle to a small one inside of it
   U+2B50   no colors either, same as A
   1        same as A, turns into U+2764 if followed by U+20E3
 """
@@ -251,14 +256,16 @@ def build_colr():
         "star": polygon(star_points()), "heart": polygon(circle(500, 320, 480)),
         "thumb": polygon(circle(500, 320, 480)),
         "multiply": polygon(circle(500, 320, 480)), "screen": polygon(circle(500, 320, 480)),
+        "sweep": polygon(circle(500, 320, 480)), "cone": polygon(circle(500, 320, 480)),
+        "touching": polygon(circle(500, 320, 480)), "nested": polygon(circle(500, 320, 480)),
         "disc": polygon(circle(500, 320, 480)),
         "eyes": polygon(circle(330, 450, 90), circle(670, 450, 90),
                         [(250, 200), (750, 200), (750, 100), (250, 100)]),
         "bar": polygon([(150, 700), (850, 700), (850, 250), (150, 250)]),
     }
 
-    def gradient(kind, stops, **args):
-        return {"Format": kind, **args, "ColorLine": {"Extend": "pad", "ColorStop": [
+    def gradient(kind, stops, extend="pad", **args):
+        return {"Format": kind, **args, "ColorLine": {"Extend": extend, "ColorStop": [
             {"StopOffset": pos, "PaletteIndex": index, "Alpha": alpha}
             for pos, index, alpha in stops]}}
 
@@ -273,6 +280,7 @@ def build_colr():
                 "SourcePaint": source, "BackdropPaint": backdrop}
 
     linear, radial = ot.PaintFormat.PaintLinearGradient, ot.PaintFormat.PaintRadialGradient
+    sweep = ot.PaintFormat.PaintSweepGradient
     text = 0xFFFF
     fill = gradient(linear, [(0, 1, 1.0), (1, 2, 1.0)], x0=20, y0=0, x1=980, y1=0, x2=20, y2=100)
     color_glyphs = {
@@ -288,12 +296,29 @@ def build_colr():
             shape("eyes", solid(text, 0.5))]},
         "multiply": group("multiply", shape("bar", solid(text)), shape("disc", solid(2))),
         "screen": group("screen", shape("bar", solid(text)), shape("disc", solid(2))),
+        "sweep": {"Format": ot.PaintFormat.PaintRotateAroundCenter, "angle": 25,
+                  "centerX": 500, "centerY": 320, "Paint": shape("disc", gradient(
+                      sweep, [(0, 1, 1.0), (0.5, 0, 0.6), (1, 2, 1.0)], "reflect",
+                      centerX=450, centerY=250, startAngle=40, endAngle=160))},
+        "cone": shape("disc", gradient(
+            radial, [(0, 1, 1.0), (0.6, text, 0.8), (1, 2, 1.0)],
+            x0=300, y0=200, r0=220, x1=650, y1=450, r1=60)),
+        "touching": {"Format": ot.PaintFormat.PaintColrLayers, "Layers": [
+            shape("disc", solid(2, 0.6)), shape("bar", solid(text, 0.5)),
+            shape("star", gradient(
+                radial, [(0, text, 0.9), (0.5, 0, 0.7), (1, 1, 1.0)],
+                x0=350, y0=320, r0=50, x1=450, y1=320, r1=150))]},
+        "nested": shape("disc", gradient(
+            radial, [(0, 1, 1.0), (0.7, 0, 1.0), (1, 2, 0.5)],
+            x0=500, y0=320, r0=450, x1=600, y1=400, r1=80)),
     }
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(list(glyphs))
     builder.setupCharacterMap({0x20: "space", 0x41: "A", 0x1F600: "face", 0x1F601: "bubble",
                                0x1F602: "star", 0x2764: "heart", 0x1F44D: "thumb",
                                0x1F534: "multiply", 0x1F535: "screen",
+                               0x1F7E0: "sweep", 0x1F7E1: "cone", 0x1F7E2: "touching",
+                               0x1F7E3: "nested",
                                0x2B50: "A", 0x31: "A", 0x20E3: "skintone",
                                0x1F3FD: "skintone"})
     builder.setupGlyf(glyphs)
