@@ -16,7 +16,7 @@
 
 /*
  * Standalone C99 conformance runner for the ASS HDR, Wide Color Gamut,
- * Role Separation, Groups & 16-Bit Script Color Extension Specification (v1.2).
+ * Role Separation, Groups & 16-Bit Script Color Extension Specification (v1.3).
  *
  * Usage: conformance_verify <vectors-dir> <font-path>
  */
@@ -814,38 +814,44 @@ static void render_to_canvas(ASS_Compositor *comp, ASS_Track *t, long long ts, f
     ass_frame_unref(f);
 }
 
+/* Add a font from a folder next to the font given by the user */
+static bool add_test_font(ASS_Library *lib, const char *font_path, const char *name)
+{
+    char path[4096];
+    int folder = 0;
+    for (int i = 0; font_path[i]; i++) {
+        if (font_path[i] == '/')
+            folder = i + 1;
+#ifdef _WIN32
+        if (font_path[i] == '\\')
+            folder = i + 1;
+#endif
+    }
+    snprintf(path, sizeof(path), "%.*s%s", folder, font_path, name);
+    FILE *fp = fopen(path, "rb");
+    if (!fp)
+        return false;
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    char *buf = size > 0 ? malloc((size_t) size) : NULL;
+    bool ok = buf && fread(buf, 1, (size_t) size, fp) == (size_t) size;
+    if (ok)
+        ass_add_font(lib, name, buf, (int) size);
+    free(buf);
+    fclose(fp);
+    return ok;
+}
+
 static void verify_12_mul_tint(ASS_Library *lib, ASS_Compositor *comp,
                                const char *dir, const char *font_path)
 {
     const char *v = "12_color_glyph_mul_tint";
-    char cbdt_path[4096];
-    const char *slash = strrchr(font_path, '/');
-    FILE *fp = NULL;
-    static const char *const rels[] = { "color/cbdt.ttf", "cbdt.ttf" };
-    for (size_t i = 0; i < 2 && !fp; i++) {
-        if (slash)
-            snprintf(cbdt_path, sizeof(cbdt_path), "%.*s/%s",
-                     (int) (slash - font_path), font_path, rels[i]);
-        else
-            snprintf(cbdt_path, sizeof(cbdt_path), "%s", rels[i]);
-        fp = fopen(cbdt_path, "rb");
-    }
-    if (!fp) {
-        printf("NOTE [%s]: '%s' not found, skipping CBDT \\mul checks\n", v, cbdt_path);
+    if (!add_test_font(lib, font_path, "color/cbdt.ttf") &&
+        !add_test_font(lib, font_path, "cbdt.ttf")) {
+        printf("NOTE [%s]: 'color/cbdt.ttf' or 'cbdt.ttf' not found, skipping CBDT \\mul checks\n", v);
         return;
     }
-    fseek(fp, 0, SEEK_END);
-    long sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    char *buf = sz > 0 ? malloc((size_t) sz) : NULL;
-    if (!buf || fread(buf, 1, (size_t) sz, fp) != (size_t) sz) {
-        free(buf);
-        fclose(fp);
-        return;
-    }
-    fclose(fp);
-    ass_add_font(lib, "cbdt.ttf", buf, (int) sz);
-    free(buf);
 
     ASS_Track *t = load_vector(lib, dir, "12_color_glyph_mul_tint.ass");
     if (!t)
@@ -1193,6 +1199,176 @@ static void verify_14_hdr_to_sdr(ASS_Library *lib, ASS_Renderer *renderer,
     ass_free_track(t);
 }
 
+static void verify_15_extradata(ASS_Library *lib, ASS_Compositor *comp, const char *dir)
+{
+    const char *v = "15_extradata_markers";
+#if LIBASS_VERSION >= 0x01705006
+    ASS_Track *t = load_vector(lib, dir, "15_extradata_markers.ass");
+    if (!t)
+        return;
+    static const struct {
+        ASS_RegionRole role;
+        const char *group;
+    } expected[] = {
+        { ASS_ROLE_TYPESETTING, "Signs" },      /* 0s: {=1}{ts} */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 1s: {=1=23}{dialogue}\pos */
+        { ASS_ROLE_TYPESETTING, "Songs" },      /* 2s: {=4}{group:Songs}{ts} */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 3s: {=1} */
+        { ASS_ROLE_TYPESETTING, "Signs" },      /* 4s: {=1}\pos */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 5s: {=1}{=2}{ts} */
+        { ASS_ROLE_TYPESETTING, "Signs" },      /* 6s: {ts}{=1}{group:Songs} */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 7s: {=}{ts} */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 8s: {=1 }{ts} */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 9s: {=a}{ts} */
+        { ASS_ROLE_DIALOGUE,    "Dialogue" },   /* 10s: Te{=1}{ts}xt */
+    };
+    static const char *const groups[] = { "Dialogue", "Signs", "Songs" };
+    const int n = sizeof(expected) / sizeof(expected[0]);
+    CHECK(v, t->n_events == n);
+    for (int i = 0; i < n && i < t->n_events; i++) {
+        CHECK(v, ass_track_get_event_role(t, i) == expected[i].role);
+        const ASS_Frame *f = ass_compositor_render(comp, t, 1000 * i + 500, NULL);
+        CHECK(v, f && f->regions);
+        for (const ASS_Region *r = f ? f->regions : NULL; r; r = r->next)
+            CHECK(v, r->role == expected[i].role);
+        ass_frame_unref(f);
+    }
+    for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+        CHECK(v, ass_track_set_group_hidden(t, groups[g], 1) == 0);
+        for (int i = 0; i < n && i < t->n_events; i++) {
+            CHECK(v, ass_track_is_event_hidden(t, i) == !strcmp(groups[g], expected[i].group));
+            /* Hidden events still have a role */
+            CHECK(v, ass_track_get_event_role(t, i) == expected[i].role);
+        }
+        CHECK(v, ass_track_set_group_hidden(t, groups[g], 0) == 0);
+    }
+    /* The first event is typesetting, so using it by mistake would be noticed */
+    CHECK(v, ass_track_get_event_role(NULL, 0) == ASS_ROLE_DIALOGUE);
+    CHECK(v, ass_track_get_event_role(t, -1) == ASS_ROLE_DIALOGUE);
+    CHECK(v, ass_track_get_event_role(t, t->n_events) == ASS_ROLE_DIALOGUE);
+    ass_free_track(t);
+#else
+    (void) lib;
+    (void) comp;
+    (void) dir;
+    printf("NOTE [%s]: skipped, needs LIBASS_VERSION 0x01705006 or newer\n", v);
+#endif
+}
+
+/* All text is white, so the color of the text is as opaque as it is bright */
+static void find_colors(const float *canvas, bool *visible, bool *white, bool *colored)
+{
+    *visible = *white = *colored = false;
+    for (size_t i = 0; i < 320 * 180 * 4; i += 4) {
+        const float *p = canvas + i;
+        if (p[3] < 0.9f)
+            continue;
+        *visible = true;
+        if (p[0] < p[3] - 0.2f || p[1] < p[3] - 0.2f || p[2] < p[3] - 0.2f)
+            *colored = true;
+        else
+            *white = true;
+    }
+}
+
+static void verify_16_emoji(const char *dir, const char *font_path)
+{
+    const char *v = "16_emoji_presentation";
+    enum { IDENTICAL, COLORED, TEXT_COLOR, MIXED };
+    static const int expected[] = {
+        COLORED,    /* 0s: U+1F601 */
+        IDENTICAL,  /* 1s: U+2764 */
+        COLORED,    /* 2s: U+2764 U+FE0F */
+        TEXT_COLOR, /* 3s: U+1F601 U+FE0E */
+        IDENTICAL,  /* 4s: U+1F600 of the requested font */
+        COLORED,    /* 5s: U+1F600 U+FE0F */
+        COLORED,    /* 6s: U+2764 of the requested color font */
+        TEXT_COLOR, /* 7s: U+2764 U+FE0E */
+        COLORED,    /* 8s: U+1F44D U+1F3FD */
+        MIXED,      /* 9s: U+1F601 U+2764 */
+        COLORED,    /* 10s: U+1F600 U+1F3FD, the requested font only has the first */
+        COLORED,    /* 11s: U+1F600 of a substitute for a missing font */
+    };
+    const int n = sizeof(expected) / sizeof(expected[0]);
+    const size_t size = 320 * 180 * 4 * sizeof(float);
+
+    /* Fonts of other vectors must not matter */
+    ASS_Library *lib = ass_library_init();
+    if (!lib)
+        return;
+    ass_set_message_cb(lib, msg_cb, NULL);
+    bool ready = add_test_font(lib, font_path, "colr/colr.ttf") &&
+                 add_test_font(lib, font_path, "color/text.ttf");
+    ASS_Renderer *renderer = ready ? ass_renderer_init(lib) : NULL;
+    ASS_Compositor *comp = NULL;
+    if (renderer) {
+        ass_set_fonts(renderer, font_path, "Test Text", ASS_FONTPROVIDER_NONE, NULL, 0);
+        ass_set_storage_size(renderer, 320, 180);
+        ass_set_frame_size(renderer, 320, 180);
+        comp = ass_compositor_new(renderer, ASS_PIXFMT_RGBA16);
+    }
+    ASS_Track *t = comp ? load_vector(lib, dir, "16_emoji_presentation.ass") : NULL;
+    float *off = malloc(size), *on = malloc(size), *again = malloc(size);
+    if (!t || !off || !on || !again) {
+        if (!ready)
+            printf("NOTE [%s]: 'colr/colr.ttf' or 'color/text.ttf' not found, skipping emoji checks\n", v);
+        goto end;
+    }
+
+    bool visible, white, colored;
+    CHECK(v, ass_track_set_feature(t, ASS_FEATURE_COLOR_GLYPHS, 1) == 0);
+    render_to_canvas(comp, t, 6500, on);
+    find_colors(on, &visible, &white, &colored);
+    if (!colored) {
+        printf("NOTE [%s]: no support for COLR, skipping emoji checks\n", v);
+        goto end;
+    }
+
+    CHECK(v, t->n_events == n);
+    for (int i = 0; i < n; i++) {
+        long long now = 1000 * i + 500;
+        ass_track_set_feature(t, ASS_FEATURE_COLOR_GLYPHS, 0);
+        render_to_canvas(comp, t, now, off);
+        find_colors(off, &visible, &white, &colored);
+        CHECK(v, !colored);
+
+        ass_track_set_feature(t, ASS_FEATURE_COLOR_GLYPHS, 1);
+        int change = 0;
+        const ASS_Frame *f = ass_compositor_render(comp, t, now, &change);
+        ass_frame_unref(f);
+        render_to_canvas(comp, t, now, on);
+        find_colors(on, &visible, &white, &colored);
+        CHECK(v, visible);
+        CHECK(v, colored == (expected[i] == COLORED || expected[i] == MIXED));
+        if (expected[i] == IDENTICAL)
+            CHECK(v, !memcmp(on, off, size));
+        if (expected[i] == MIXED)
+            CHECK(v, white);
+        if (memcmp(on, off, size))
+            CHECK(v, change == 2);
+
+        /* Switching has no effect on later frames */
+        ass_track_set_feature(t, ASS_FEATURE_COLOR_GLYPHS, 0);
+        render_to_canvas(comp, t, now, again);
+        CHECK(v, !memcmp(again, off, size));
+        ass_track_set_feature(t, ASS_FEATURE_COLOR_GLYPHS, 1);
+        render_to_canvas(comp, t, now, again);
+        CHECK(v, !memcmp(again, on, size));
+    }
+
+end:
+    free(off);
+    free(on);
+    free(again);
+    if (t)
+        ass_free_track(t);
+    if (comp)
+        ass_compositor_free(comp);
+    if (renderer)
+        ass_renderer_done(renderer);
+    ass_library_done(lib);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc != 3) {
@@ -1238,13 +1414,15 @@ int main(int argc, char *argv[])
     verify_12_mul_tint(lib, comp, vectors_dir, font_path);
     verify_13_role_resolution(lib, renderer, comp, vectors_dir);
     verify_14_hdr_to_sdr(lib, renderer, comp, vectors_dir);
+    verify_15_extradata(lib, comp, vectors_dir);
+    verify_16_emoji(vectors_dir, font_path);
     verify_09_player_ref(lib, renderer, comp, vectors_dir);
 
     ass_compositor_free(comp);
     ass_renderer_done(renderer);
     ass_library_done(lib);
 
-    printf("ASS HDR & 16-bit Color Conformance v1.2: %d checks, %d failed\n",
+    printf("ASS HDR & 16-bit Color Conformance v1.3: %d checks, %d failed\n",
            g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
