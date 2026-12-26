@@ -52,6 +52,8 @@
 #define MAX_OVERDRAW 512
 // Absolute limit, only matters for the largest sizes
 #define MAX_BUDGET (INT64_C(1) << 28)
+// Number of pixels in a row which are drawn at once
+#define BLOCK_SIZE 64
 // Costs of rasterizing a clip, expressed as a number of pixels
 #define CLIP_COST 256
 
@@ -398,11 +400,19 @@ static const uint8_t *clip_row(const Painter *p, const ASS_Rect *rect, int y)
         rect->x_min - clip->rect.x_min;
 }
 
-static inline void blend_pixel(uint16_t *dst, const uint16_t color[4], uint32_t k)
+/**
+ * \brief Get the opacity of pixels within a block.
+ * \param mask coverage, or NULL if it's complete
+ * \return false if there is nothing to be drawn
+ */
+static bool get_opacity(const uint8_t *mask, int n, uint16_t k[BLOCK_SIZE])
 {
-    uint32_t rest = 65535 - mul_16bit(color[3], k);
-    for (int i = 0; i < 4; i++)
-        dst[i] = mul_16bit(dst[i], rest) + mul_16bit(color[i], k);
+    uint8_t any = !mask;
+    for (int i = 0; i < n; i++) {
+        k[i] = mask ? 257 * mask[i] : 65535;
+        any |= mask ? mask[i] : 0;
+    }
+    return any;
 }
 
 static inline void blend_text(uint16_t *dst, uint32_t alpha, uint32_t text, uint32_t k)
@@ -429,20 +439,24 @@ static void fill_solid(Painter *p, hb_color_t color, bool is_text)
     Layer *layer = begin_fill(p, &rect);
     if (!layer || (is_text && !ensure_text(p, layer)))
         return;
-    uint16_t src[4], src_text;
-    convert_color(color, is_text, src, &src_text);
+    const BitmapEngine *engine = &p->render_priv->engine;
+    uint16_t src[BLOCK_SIZE][4], src_text, k[BLOCK_SIZE];
+    convert_color(color, is_text, src[0], &src_text);
+    for (int i = 1; i < BLOCK_SIZE; i++)
+        memcpy(src[i], src[0], sizeof(src[0]));
 
     int w = rect_width(&rect);
     for (int y = rect.y_min; y < rect.y_max; y++) {
         const uint8_t *mask = clip_row(p, &rect, y);
         size_t offs = layer_offset(layer, rect.x_min, y);
-        uint16_t *dst = layer->pixels + 4 * offs;
-        for (int x = 0; x < w; x++)
-            if (!mask || mask[x])
-                blend_pixel(dst + 4 * x, src, mask ? 257 * mask[x] : 65535);
-        for (int x = 0; layer->text && x < w; x++)
-            blend_text(&layer->text[offs + x], src[3], src_text,
-                       mask ? 257 * mask[x] : 65535);
+        for (int x = 0; x < w; x += BLOCK_SIZE, offs += BLOCK_SIZE) {
+            int n = FFMIN(w - x, BLOCK_SIZE);
+            if (!get_opacity(mask ? mask + x : NULL, n, k))
+                continue;
+            engine->blend_pixels(layer->pixels + 4 * offs, src[0], k, n);
+            for (int i = 0; layer->text && i < n; i++)
+                blend_text(&layer->text[offs + i], src[0][3], src_text, k[i]);
+        }
     }
 }
 
@@ -566,50 +580,61 @@ typedef struct {
 } Gradient;
 
 /**
- * \param x, y position in font units
- * \param t out: position on the color line
- * \return false if there is no color
+ * \brief Get positions on the color line for a block of pixels.
+ * Loops for slow operations have a constant length and no conditions, as compilers
+ * can't use SIMD otherwise.
+ * \param x, y position of the first pixel in font units
+ * \param dx, dy difference between pixels
+ * \param pos out: NaN if there is no color
  */
-static inline bool get_gradient_pos(const Gradient *g, double x, double y, float *t)
+static void get_gradient_pos(const Gradient *g, double x, double y, double dx, double dy,
+                             float pos[BLOCK_SIZE])
 {
     x -= g->x;
     y -= g->y;
-    switch (g->type) {
-    case LINEAR:
-        *t = x * g->dx + y * g->dy;
-        return true;
-    case SWEEP: {
-        double angle = atan2(y, x);
-        if (angle < 0)
-            angle += 2 * ASS_PI;
-        *t = (angle - g->angle) * g->inv_range;
-        return true;
+    if (g->type == LINEAR) {
+        double start = x * g->dx + y * g->dy, step = dx * g->dx + dy * g->dy;
+        for (int i = 0; i < BLOCK_SIZE; i++)
+            pos[i] = start + i * step;
+        return;
     }
-    default: {
-        // Circles with center t * (dx, dy) and radius r + t * dr through (x, y);
-        // the last one drawn is on top, circles with negative radius don't exist
-        double a = g->dx * g->dx + g->dy * g->dy - g->dr * g->dr;
-        double b = x * g->dx + y * g->dy + g->r * g->dr;
-        double c = x * x + y * y - g->r * g->r;
-        double size = g->dx * g->dx + g->dy * g->dy + g->dr * g->dr;
-        double res;
-        if (fabs(a) <= 1e-9 * size) {
-            if (!b)
-                return false;
-            res = c / (2 * b);
-        } else {
-            double root = b * b - a * c;
-            if (root < 0)
-                return false;
-            root = sqrt(root);
-            double t1 = (b + root) / a, t2 = (b - root) / a;
-            res = FFMAX(t1, t2);
-            if (g->r + res * g->dr < 0)
-                res = FFMIN(t1, t2);
+    if (g->type == SWEEP) {
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            double angle = atan2(y + i * dy, x + i * dx);
+            if (angle < 0)
+                angle += 2 * ASS_PI;
+            pos[i] = (angle - g->angle) * g->inv_range;
         }
-        *t = res;
-        return g->r + res * g->dr >= 0;
+        return;
     }
+
+    // Circles with center t * (dx, dy) and radius r + t * dr through (x, y);
+    // the last one drawn is on top, circles with negative radius don't exist
+    const double r = g->r, dr = g->dr;
+    const double a = g->dx * g->dx + g->dy * g->dy - dr * dr;
+    const double size = g->dx * g->dx + g->dy * g->dy + dr * dr;
+    const double b_start = x * g->dx + y * g->dy + r * dr, b_step = dx * g->dx + dy * g->dy;
+    if (fabs(a) <= 1e-9 * size) {
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            double px = x + i * dx, py = y + i * dy, b = b_start + i * b_step;
+            double res = (px * px + py * py - r * r) / (2 * b);
+            pos[i] = b && r + res * dr >= 0 ? res : NAN;
+        }
+        return;
+    }
+    const double inv_a = 1 / a, inv_abs = fabs(inv_a);
+    double mid[BLOCK_SIZE], root[BLOCK_SIZE];
+    for (int i = 0; i < BLOCK_SIZE; i++) {
+        double px = x + i * dx, py = y + i * dy, b = b_start + i * b_step;
+        mid[i] = b * inv_a;
+        // NaN if there is no such circle
+        root[i] = sqrt(b * b - a * (px * px + py * py - r * r)) * inv_abs;
+    }
+    for (int i = 0; i < BLOCK_SIZE; i++) {
+        double res = mid[i] + root[i];
+        if (r + res * dr < 0)
+            res = mid[i] - root[i];
+        pos[i] = r + res * dr >= 0 ? res : NAN;
     }
 }
 
@@ -625,24 +650,30 @@ static void fill_gradient(Painter *p, const Gradient *g, const ColorLine *line)
     if (!layer || (line->has_text && !ensure_text(p, layer)))
         return;
 
+    const BitmapEngine *engine = &p->render_priv->engine;
     int w = rect_width(&rect);
     for (int y = rect.y_min; y < rect.y_max; y++) {
         const uint8_t *mask = clip_row(p, &rect, y);
         size_t offs = layer_offset(layer, rect.x_min, y);
         double py = y + 0.5 - t->dy;
-        for (int x = 0; x < w; x++, offs++) {
-            if (mask && !mask[x])
+        for (int x = 0; x < w; x += BLOCK_SIZE, offs += BLOCK_SIZE) {
+            int n = FFMIN(w - x, BLOCK_SIZE);
+            uint16_t k[BLOCK_SIZE], src[BLOCK_SIZE][4];
+            if (!get_opacity(mask ? mask + x : NULL, n, k))
                 continue;
+            float pos[BLOCK_SIZE];
             double px = rect.x_min + x + 0.5 - t->dx;
-            float pos;
-            if (!get_gradient_pos(g, (t->yy * px - t->xy * py) * det,
-                                  (t->xx * py - t->yx * px) * det, &pos))
-                continue;
-            int index = ramp_index(line, pos);
-            uint32_t k = mask ? 257 * mask[x] : 65535;
-            blend_pixel(layer->pixels + 4 * offs, p->ramp[index], k);
-            if (layer->text)
-                blend_text(&layer->text[offs], p->ramp[index][3], p->ramp_text[index], k);
+            get_gradient_pos(g, (t->yy * px - t->xy * py) * det, (t->xx * py - t->yx * px) * det,
+                             t->yy * det, -t->yx * det, pos);
+            for (int i = 0; i < n; i++) {
+                int index = ramp_index(line, pos[i]);
+                if (ass_isnan(pos[i]))
+                    k[i] = 0;
+                memcpy(src[i], p->ramp[index], sizeof(src[i]));
+                if (layer->text)
+                    blend_text(&layer->text[offs + i], src[i][3], p->ramp_text[index], k[i]);
+            }
+            engine->blend_pixels(layer->pixels + 4 * offs, src[0], k, n);
         }
     }
 }
