@@ -77,6 +77,12 @@ test_roles_SOURCES = test/roles.c
 test_roles_LDADD = libass/libass.la
 test_roles_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/symbols
+TESTS += test/symbols$(EXEEXT)
+test_symbols_SOURCES = test/symbols.c
+test_symbols_LDADD = libass/libass.la
+test_symbols_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/translucent
 TESTS += test/translucent$(EXEEXT)
 test_translucent_SOURCES = test/translucent.c

@@ -310,7 +310,7 @@ static ColorSource *get_source(ASS_Renderer *render_priv, const GlyphHashKey *gl
 
 bool ass_has_color_glyph(const GlyphHashKey *key)
 {
-    return key->font->desc.color &&
+    return key->use_color &&
         (ass_face_has_color_bitmaps(key->font->faces[key->face_index]) ||
          ass_colr_has_glyph(key->font, key->face_index, key->glyph_index));
 }
