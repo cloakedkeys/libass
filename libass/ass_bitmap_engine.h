@@ -64,8 +64,8 @@ typedef void ParamFilterFunc(int16_t *restrict dst, const int16_t *restrict src,
 
 /*
  * Functions for color glyphs and ASS_Compositor. None of these require any
- * alignment, and widths can be 0. Everything is calculated using integers,
- * and all versions have to return exactly the same.
+ * alignment, and widths can be 0. All versions have to return exactly the same,
+ * so floating point is only used where rounding can't make a difference.
  */
 
 // Order of the interleaved components of glyph sources
@@ -139,7 +139,7 @@ typedef void SampleBorderFunc(uint8_t *dst, const DistanceSampler *sampler,
 /**
  * \brief Add coverage and colors of a glyph below what is there already.
  * \param dst, src text, alpha, red, green, blue. All except for the first
- * one of src can be NULL.
+ * one of src can be NULL. Text and alpha of a pixel must not exceed 255 together.
  */
 typedef void AddColorPlanesFunc(uint8_t *const dst[5], const uint8_t *const src[5],
                                 size_t width);
@@ -174,7 +174,9 @@ typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
  * x86/color.asm and aarch64/color.S contain the size of the table and the offsets
  * within ColorPosition and ColorPositions as numbers, so always change them as
  * well. On AArch64, both parts of a ColorPosition are loaded as a single value,
- * so their order matters too. checkasm fails if anything doesn't match.
+ * so their order matters too. The same goes for offsets within ColorSampler,
+ * SamplePattern, DistanceSampler and BorderParams. checkasm fails if anything
+ * doesn't match.
  */
 #define COLOR_TABLE_SIZE 33     // entries per component
 

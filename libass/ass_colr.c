@@ -36,7 +36,7 @@
 #include <math.h>
 
 #include "ass_colr.h"
-#include "ass_parse.h"
+#include "ass_utils.h"
 
 #ifdef USE_COLR
 
@@ -1316,9 +1316,7 @@ bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_i
     Painter *p = create_painter(render_priv, font->faces[face_index],
                                 min, max, ppem, max_size);
     if (p) {
-        p->text_color[0] = 257 * _r(text_color);
-        p->text_color[1] = 257 * _g(text_color);
-        p->text_color[2] = 257 * _b(text_color);
+        color_to_rgb16(text_color, p->text_color);
         hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, p,
                             0, HB_COLOR(0, 0, 0, 255));
     }

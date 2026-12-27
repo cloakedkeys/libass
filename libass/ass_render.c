@@ -2673,10 +2673,11 @@ static void clip_color_run(const FrameGeometry *frame, CompositeHashKey *key, AS
                          &key->filter.clip_min, &key->filter.clip_max);
 }
 
-// Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
 /**
- * \brief Get the number of blurred events before the current one which overlap with it
+ * \brief Get how many blurred events are on top of each other below the current one
  *
+ * More precisely, it's one more than the largest result of earlier events which
+ * overlap with it, or 0 if there are none.
  * These are rounded differently. Only events with the same number can share bitmaps,
  * so it has to be 0 without overlap, e.g. for gradients made of clipped events.
  * If there are lots of events, only the last ones are considered.
@@ -2740,6 +2741,7 @@ static unsigned get_blur_layer(RenderContext *state, unsigned nb_bitmaps)
     return layer;
 }
 
+// Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
 static void render_and_combine_glyphs(RenderContext *state,
                                       double device_x, double device_y)
 {
@@ -3585,7 +3587,7 @@ static int cmp_rect_y0(const void *p1, const void *p2)
 static Rect event_rect(const EventImages *ei)
 {
     const FrameGeometry *frame = ei->frame;
-    if (frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y)
+    if (is_screen_geometry(frame))
         return (Rect) { ei->left, ei->top, ei->left + ei->width, ei->top + ei->height };
 
     const double limit = 1 << 29;

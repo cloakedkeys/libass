@@ -47,7 +47,7 @@ EventMarkers ass_parse_markers(const char *text);
 bool ass_parse_group_name(const char *str, const char *end, ASS_StringView *name);
 bool ass_is_group(ASS_StringView group, const char *name);
 ASS_RegionRole ass_event_role(const ASS_Track *track, const ASS_Event *event, bool explicit);
-bool ass_event_is_hidden(ASS_Track *track, const ASS_Event *event);
+bool ass_event_is_hidden(const ASS_Track *track, const ASS_Event *event);
 void ass_apply_fade(uint32_t *clr, int fade);
 
 

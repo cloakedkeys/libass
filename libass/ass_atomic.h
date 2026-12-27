@@ -30,8 +30,8 @@
  * ass_refcount_is_unique does the same check without dropping a reference. If
  * it returns true, nobody else can get one except from the caller.
  *
- * ass_counter_next returns a different value each time, but never 0. The counter
- * has to be 0 at first.
+ * ass_counter_next returns a different value each time, but never 0, until the
+ * counter overflows after 2^32 calls. The counter has to be 0 at first.
  */
 
 #ifdef __ATOMIC_RELAXED   // GCC, Clang and compatible compilers

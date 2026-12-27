@@ -266,7 +266,7 @@ typedef enum ASS_YCbCrMatrix {
  * Optional headers describing the colors of a script, mainly for HDR
  *
  * This is an experimental extension. The headers are independent of each other
- * and of "YCbCr Matrix", and none of them changes what libass renders.
+ * and of "YCbCr Matrix", and by default none of them changes what libass renders.
  *
  * If all are missing, nothing changes: the script is SDR, see above.
  * API users should treat unknown values like missing ones.

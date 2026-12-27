@@ -840,7 +840,8 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
             }
         } else if ((render_priv->track->parser_priv->feature_flags &
                     FEATURE_MASK(ASS_FEATURE_COLOR_GLYPHS)) && tag("mul")) {
-            // The name must not start with the one of any other tag, like \c
+            // The name must not start with the one of any other tag, like \c.
+            // Older versions would use that one and take the rest as its value.
             uint16_t rgb[3] = { 0xFFFF, 0xFFFF, 0xFFFF };
             if (!nargs)
                 change_rgb16(state->mul, rgb, 1);
@@ -1398,7 +1399,7 @@ ASS_RegionRole ass_event_role(const ASS_Track *track, const ASS_Event *event, bo
 /**
  * \brief Check whether the application has hidden the group of an event.
  */
-bool ass_event_is_hidden(ASS_Track *track, const ASS_Event *event)
+bool ass_event_is_hidden(const ASS_Track *track, const ASS_Event *event)
 {
     const ASS_ParserPriv *priv = track->parser_priv;
     if (!priv->n_hidden_groups)

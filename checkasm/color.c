@@ -258,10 +258,12 @@ static void check_blend_mask(BlendMaskFunc func)
             fill_random_16bit(color, 4);
             unsigned opacity = round & 2 ? 255 : rnd() & 255;
             size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
-            call_ref(dst_ref + 4, 4 * (MAX_WIDTH + 3), src + 1, MAX_WIDTH + 5,
-                     width, HEIGHT, color, opacity);
-            call_new(dst_new + 4, 4 * (MAX_WIDTH + 3), src + 1, MAX_WIDTH + 5,
-                     width, HEIGHT, color, opacity);
+            size_t height = (unsigned) rnd() % (HEIGHT + 1);
+            int offset = 1 + (rnd() & 3);
+            call_ref(dst_ref + offset, 4 * (MAX_WIDTH + 3), src + 1, MAX_WIDTH + 5,
+                     width, height, color, opacity);
+            call_new(dst_new + offset, 4 * (MAX_WIDTH + 3), src + 1, MAX_WIDTH + 5,
+                     width, height, color, opacity);
             if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                 fail();
                 break;
