@@ -299,11 +299,6 @@ Style PrimaryColour16: &H8012A034C056&=Sign,Sign Small
 - Alpha is still set by `\1a` etc. and the regular columns.
 - The headers follow the same rules as `Style Role`. Styles still need the closest 8-bit
   color for other programs. If it's changed there, the header has to be changed as well.
-- There are also `[V4+ Styles]` columns with the same names as the headers, minus `Style `.
-  Headers are better: Aegisub can't open files with additional columns, and the default of
-  `ScaledBorderAndShadow` changes in libass if the `Format:` line isn't the standard one.
-  Optional columns must come after the standard ones and can be empty. If a style has both,
-  the header is used.
 - `ass_render_frame()` uses the closest 8-bit color. `ASS_Style` only has the regular colors:
   if the application changes one of them, it's used instead of the 16-bit color.
 

@@ -80,12 +80,14 @@ static ASS_Compositor *comp;
 #define FORMAT \
     "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, " \
     "BackColour, BorderStyle, Outline, Shadow"
-#define FORMAT16 \
-    ", PrimaryColour16, SecondaryColour16, OutlineColour16, BackColour16"
 #define STYLE8 "&H00102030,&H00405060,&H00708090,&H00A0B0C0,1,0,0"
 
 // Primary, secondary, outline and back color in Deep. None is close to STYLE8.
-#define STYLE16 "&H112233445566,&H223344556677,&H334455667788,&H445566778899"
+#define HEADERS16 \
+    "Style PrimaryColour16: &H112233445566=Deep\n" \
+    "Style SecondaryColour16: &H223344556677=Deep\n" \
+    "Style OutlineColour16: &H334455667788=Deep\n" \
+    "Style BackColour16: &H445566778899=Deep\n"
 #define PRIMARY16   COLOR(0x5566, 0x3344, 0x1122)
 #define SECONDARY16 COLOR(0x6677, 0x4455, 0x2233)
 #define OUTLINE16   COLOR(0x7788, 0x5566, 0x3344)
@@ -109,17 +111,12 @@ static ASS_Track *create_track_with_info(const char *info, const char *styles, c
     return track;
 }
 
-static ASS_Track *create_track(const char *styles, const char *events)
-{
-    return create_track_with_info("", styles, events);
-}
-
 static ASS_Track *create_default_track(const char *events)
 {
-    return create_track(
-        "Format: " FORMAT FORMAT16 "\n"
+    return create_track_with_info(HEADERS16,
+        "Format: " FORMAT "\n"
         "Style: Default,Font,40," STYLE8 "\n"
-        "Style: Deep,Font,40," STYLE8 "," STYLE16, events);
+        "Style: Deep,Font,40," STYLE8, events);
 }
 
 #define BOX "m 0 0 l 100 0 100 50 0 50"
@@ -280,9 +277,8 @@ static void test_styles(void)
         { "&H123456789ABC",      { 0x9ABC, 0x5678, 0x1234 }, true },
         { "&h123456789abc&",     { 0x9ABC, 0x5678, 0x1234 }, true },
         { "  123456789ABC\t",    { 0x9ABC, 0x5678, 0x1234 }, true },
-        // Empty columns aren't set
-        { "",                    { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, true },
-        { " \t ",                 { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, true },
+        { "",                    { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
+        { " \t ",                 { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
         { "&H00123456789ABC",    { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
         { "&H123456",            { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
         { "&H123456789AB",       { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
@@ -290,60 +286,41 @@ static void test_styles(void)
         { "&H123456789ABX",      { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
         { "20015998341819",      { 257 * 0x30, 257 * 0x20, 257 * 0x10 }, false },
     };
-    char styles[512];
+    static const char style[] = "Format: " FORMAT "\nStyle: Default,Font,40," STYLE8;
+    char info[512];
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
-        // The order of the columns doesn't matter
-        for (int first = 0; first < 2; first++) {
-            if (first)
-                snprintf(styles, sizeof(styles),
-                         "Format: PrimaryColour16, " FORMAT "\nStyle: %s,Default,Font,40," STYLE8,
-                         values[i].value);
-            else
-                snprintf(styles, sizeof(styles),
-                         "Format: " FORMAT ", PrimaryColour16\nStyle: Default,Font,40," STYLE8 ",%s",
-                         values[i].value);
-            n_warnings = 0;
-            ASS_Track *track = create_track(styles, EVENT("Default", ""));
-            CHECK(n_warnings == !values[i].valid);
-            check_color(__LINE__, styles, render_pixel(track, 0, 100, 75), values[i].color);
-            ass_free_track(track);
-        }
-    }
-
-    // Only some of the columns
-    const struct {
-        const char *cells;
-        Color primary, outline, back;
-    } partial[] = {
-        { ",,,,", COLOR8(0x30, 0x20, 0x10), COLOR8(0x90, 0x80, 0x70), COLOR8(0xC0, 0xB0, 0xA0) },
-        { ",,,&H334455667788,", COLOR8(0x30, 0x20, 0x10), OUTLINE16, COLOR8(0xC0, 0xB0, 0xA0) },
-        { ", , \t, &H334455667788 , ", COLOR8(0x30, 0x20, 0x10), OUTLINE16, COLOR8(0xC0, 0xB0, 0xA0) },
-        { ",&H112233445566,,,&H445566778899", PRIMARY16, COLOR8(0x90, 0x80, 0x70), BACK16 },
-    };
-    for (size_t i = 0; i < sizeof(partial) / sizeof(partial[0]); i++) {
-        snprintf(styles, sizeof(styles),
-                 "Format: " FORMAT FORMAT16 "\nStyle: Default,Font,40," STYLE8 "%s",
-                 partial[i].cells);
+        snprintf(info, sizeof(info), "Style PrimaryColour16: %s=Default", values[i].value);
         n_warnings = 0;
-        ASS_Track *track = create_track(styles, EVENT("Default", "\\bord10\\shad20"));
-        CHECK(!n_warnings);
-        check_color(__LINE__, partial[i].cells, render_pixel(track, 0, 100, 75), partial[i].primary);
-        check_color(__LINE__, partial[i].cells, render_pixel(track, 0, 45, 75), partial[i].outline);
-        check_color(__LINE__, partial[i].cells, render_pixel(track, 0, 175, 75), partial[i].back);
+        ASS_Track *track = create_track_with_info(info, style, EVENT("Default", ""));
+        CHECK(n_warnings == !values[i].valid);
+        check_color(__LINE__, info, render_pixel(track, 0, 100, 75), values[i].color);
         ass_free_track(track);
     }
 
+    // There are no columns with these names, so they are ignored like all other unknown ones
+    n_warnings = 0;
+    ASS_Track *track = create_track_with_info("",
+        "Format: " FORMAT ", PrimaryColour16, OutlineColour16\n"
+        "Style: Default,Font,40," STYLE8 ",&H112233445566,x", EVENT("Default", "\\bord10"));
+    CHECK(!n_warnings);
+    check_color(__LINE__, "column", render_pixel(track, 0, 100, 75), COLOR8(0x30, 0x20, 0x10));
+    check_color(__LINE__, "column", render_pixel(track, 0, 45, 75), COLOR8(0x90, 0x80, 0x70));
+    ass_free_track(track);
+
     // More styles than are allocated at once, only some with 16 bits
-    char many[60 * 160] = "Format: " FORMAT FORMAT16 "\n", events[60 * 100] = "";
+    char headers[60 * 50] = "", many[60 * 100] = "Format: " FORMAT "\n", events[60 * 100] = "";
     for (int i = 0; i < 60; i++) {
-        size_t len = strlen(many);
-        snprintf(many + len, sizeof(many) - len, "Style: S%d,Font,40," STYLE8 "%s%04X\n", i,
-                 i % 7 ? "" : ",&H11112222", i % 7 ? 0 : 1000 * i);
+        size_t len = strlen(headers);
+        if (i % 7 == 0)
+            snprintf(headers + len, sizeof(headers) - len,
+                     "Style PrimaryColour16: &H11112222%04X=S%d\n", 1000 * i, i);
+        len = strlen(many);
+        snprintf(many + len, sizeof(many) - len, "Style: S%d,Font,40," STYLE8 "\n", i);
         len = strlen(events);
         snprintf(events + len, sizeof(events) - len,
                  "Dialogue: 0,0:00:%02d.00,0:00:%02d.99,S%d,{\\an7\\pos(50,50)\\p1}" BOX "\n", i, i, i);
     }
-    ASS_Track *track = create_track(many, events);
+    track = create_track_with_info(headers, many, events);
     CHECK(track->n_styles == 61);
     for (int i = 0; i < 60; i++)
         check_color(__LINE__, "many", render_pixel(track, 1000 * i, 100, 75),
@@ -419,19 +396,6 @@ static void test_style_headers(void)
             CHECK(track->styles[track->n_styles - 1].PrimaryColour == 0x30201000);
             ass_free_track(track);
         }
-    }
-
-    // Headers are more important than columns
-    for (int later = 0; later < 2; later++) {
-        ASS_Track *track = create_track_with_info(
-            later ? "" : "Style PrimaryColour16: &H123456789ABC&=Deep",
-            later ? "Format: " FORMAT FORMAT16 "\nStyle: Deep,Font,40," STYLE8 "," STYLE16
-                    "\n[Script Info]\nStyle PrimaryColour16: &H123456789ABC&=Deep" :
-                    "Format: " FORMAT FORMAT16 "\nStyle: Deep,Font,40," STYLE8 "," STYLE16,
-            EVENT("Deep", "\\bord10"));
-        check_color(__LINE__, "header and column", render_pixel(track, 0, 100, 75), OTHER16);
-        check_color(__LINE__, "header and column", render_pixel(track, 0, 45, 75), OUTLINE16);
-        ass_free_track(track);
     }
 
     // Forced colors and changes by the application are used instead
@@ -610,9 +574,9 @@ static void test_uses(void)
     ass_free_track(track);
 
     // Box around the whole event
-    track = create_track(
-        "Format: " FORMAT FORMAT16 "\n"
-        "Style: Deep,Font,40,&H0,&H0,&H0,&H0,4,0,10," STYLE16,
+    track = create_track_with_info(HEADERS16,
+        "Format: " FORMAT "\n"
+        "Style: Deep,Font,40,&H0,&H0,&H0,&H0,4,0,10",
         "Dialogue: 0,0:00:00.00,0:00:05.00,Deep,{\\an5}H\n"
         "Dialogue: 0,0:00:05.00,0:00:10.00,Deep,{\\an5\\4hc&H100410051006&}H\n");
     for (int now = 0; now < 10000; now += 5000) {
