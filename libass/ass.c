@@ -178,20 +178,21 @@ static int parse_color16(char *str, uint16_t rgb[3])
 
 /**
  * \brief Parse a forced color of a style like PrimaryColour16.
- * \return index of the color, or -1 if it's something else, empty or invalid
+ * \param is_set out: false if it's empty, so the regular color is to be used
+ * \return index of the color, or -1 if it's something else or invalid
  */
 static int parse_style_color16(ASS_Track *track, const char *name,
-                               char *value, uint16_t rgb[3])
+                               char *value, uint16_t rgb[3], bool *is_set)
 {
     for (int i = 0; i < 4; i++) {
         if (ass_strcasecmp(name, style_header_names[i]))
             continue;
         int res = parse_color16(value, rgb);
-        if (res > 0)
+        *is_set = res > 0;
+        if (res >= 0)
             return i;
-        if (res < 0)
-            ass_msg(track->library, MSGL_WARN, "Ignoring invalid %s: '%s'",
-                    style_header_names[i], value);
+        ass_msg(track->library, MSGL_WARN, "Ignoring invalid %s: '%s'",
+                style_header_names[i], value);
         break;
     }
     return -1;
@@ -931,13 +932,14 @@ void ass_process_force_style(ASS_Track *track)
                 is_group = false;
             }
         }
+        uint16_t rgb[3];
+        bool is_set = false;
+        const int color16 = parse_style_color16(track, tname, token, rgb, &is_set);
         for (sid = 0; sid < track->n_styles; ++sid) {
             if (style == NULL
                 || ass_strcasecmp(track->styles[sid].Name, style) == 0) {
                 target = track->styles + sid;
-                uint16_t rgb[3];
-                int color16 = parse_style_color16(track, tname, token, rgb);
-                if (color16 >= 0)
+                if (is_set)
                     set_style_color16(track, sid, color16, rgb);
                 if (is_role)
                     set_style_role(track, sid, role);
@@ -945,6 +947,8 @@ void ass_process_force_style(ASS_Track *track)
                     set_style_group(track, sid, group);
                 StyleColors16 *colors16 = sid < track->parser_priv->n_style_extras ?
                     &track->parser_priv->style_extras[sid].colors : NULL;
+                if (color16 >= 0 && !is_set && colors16)
+                    colors16->set[color16] = false;
                 PARSE_START
                     STRVAL(FontName)
                     COLORVAL(PrimaryColour)
@@ -1076,11 +1080,14 @@ static void process_style_header(ASS_Track *track, char *str)
         valid &= parse_color16(value, header.value.rgb) > 0;
     }
 
-    if (valid)
+    if (valid) {
         add_style_headers(track, list, &header);
-    else
-        ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style %s:%s'",
-                style_header_names[type], value);
+        return;
+    }
+    if (list)
+        list[-1] = '=';     // report all of it
+    ass_msg(track->library, MSGL_WARN, "Ignoring invalid header 'Style %s:%s'",
+            style_header_names[type], value);
 }
 
 /**
