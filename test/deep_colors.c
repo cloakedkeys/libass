@@ -59,11 +59,15 @@ static void *check_alloc(void *ptr)
 static void msg_callback(int level, const char *fmt, va_list va, void *data)
 {
     (void) data;
-    if (level <= 2 && strstr(fmt, "Ignoring invalid")) {
+    if (level > 2)
+        return;
+    char msg[sizeof(last_warning)];
+    vsnprintf(msg, sizeof(msg), fmt, va);
+    if (strstr(msg, "Ignoring invalid")) {
         n_warnings++;
-        vsnprintf(last_warning, sizeof(last_warning), fmt, va);
+        strcpy(last_warning, msg);
     }
-    if (level <= 2 && strstr(fmt, "no style named"))
+    if (strstr(msg, "no style named"))
         n_missing++;
 }
 
