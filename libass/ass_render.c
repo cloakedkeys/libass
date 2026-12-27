@@ -483,10 +483,10 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     tmp = dst_y - clip_y0;
     if (tmp < 0)
         b_y0 = -tmp;
-    tmp = clip_x1 - dst_x - bm->w;
+    tmp = clip_x1 - bm->w - dst_x;
     if (tmp < 0)
         b_x1 = bm->w + tmp;
-    tmp = clip_y1 - dst_y - bm->h;
+    tmp = clip_y1 - bm->h - dst_y;
     if (tmp < 0)
         b_y1 = bm->h + tmp;
 
@@ -732,15 +732,22 @@ static void get_visible_part(const FrameGeometry *frame, ASS_Vector pos,
     int margin_y = ceil(4 * sqrt(restore_blur(filter->blur_y))) + filter->be + 2;
     // What is at (x, y) also appears at (x, y) + shadow
     int shadow_x = filter->shadow.x >> 6, shadow_y = filter->shadow.y >> 6;
-    int x_min = -margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
-    int y_min = -margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
-    int x_max = frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
-    int y_max = frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
+    // These can overflow with 32 bits if the frame is huge
+    int64_t x_min = -(int64_t) margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
+    int64_t y_min = -(int64_t) margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
+    int64_t x_max = (int64_t) frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
+    int64_t y_max = (int64_t) frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
 
-    // Use steps such that moving glyphs aren't drawn again for each frame
-    const int mask = 255;
-    *min = (ASS_Vector) { x_min & ~mask, y_min & ~mask };
-    *max = (ASS_Vector) { (x_max + mask) & ~mask, (y_max + mask) & ~mask };
+    // Use steps such that moving glyphs aren't drawn again for each frame.
+    // Bitmaps are much smaller than the limit.
+    const int64_t mask = 255, limit = 1 << 30;
+    *min = (ASS_Vector) {
+        FFMINMAX(x_min & ~mask, -limit, limit), FFMINMAX(y_min & ~mask, -limit, limit)
+    };
+    *max = (ASS_Vector) {
+        FFMINMAX((x_max + mask) & ~mask, -limit, limit),
+        FFMINMAX((y_max + mask) & ~mask, -limit, limit)
+    };
 }
 
 static inline bool is_larger_than_frame(const FrameGeometry *frame, double w, double h)

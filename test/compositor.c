@@ -21,6 +21,7 @@
  * Needs the directory with fonts for compare, as nothing is rendered without.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -1653,6 +1654,36 @@ static void test_reused_memory(ASS_Library *lib, ASS_Renderer *renderer, ASS_Pix
     ass_free_track(track);
 }
 
+/**
+ * \brief Test that a color glyph can be larger than a frame of the maximum width.
+ * Most of it is on the left of the frame, so clipping needs more than the width.
+ */
+static void test_huge_frame(ASS_Library *lib, const char *font)
+{
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ass_set_storage_size(renderer, INT_MAX, 1);
+    ass_set_frame_size(renderer, INT_MAX, 1);
+    ass_set_pixel_aspect(renderer, 1);
+    char script[] =
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        "PlayResX: 2147483647\n"
+        "PlayResY: 100\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize\n"
+        "Style: Default,Test CBDT,100\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
+        "{\\an7\\pos(-110000,0)\\fscx20000000\\fscy1500000}" FACE "\n";
+    ASS_Track *track = check_alloc(ass_read_memory(lib, script, sizeof(script) - 1, NULL));
+    ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
+    CHECK(ass_render_frame(renderer, track, 0, NULL));
+    ass_free_track(track);
+    ass_renderer_done(renderer);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1714,6 +1745,7 @@ int main(int argc, char *argv[])
         test_rounding(lib, renderer);
         test_tint(lib, renderer);
         test_role_colors(lib, renderer);
+        test_huge_frame(lib, font);
     }
 
     if (has_colr_font) {

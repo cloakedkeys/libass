@@ -133,8 +133,10 @@ void ass_clip_bitmap_rect(ASS_Rect *rect, const ASS_Rect *clip)
     // Large blur scales down first, so the result slightly depends on where
     // the bitmap starts. Use steps to not affect that.
     const int mask = 63;
-    rect->x_min += FFMINMAX(clip->x_min - rect->x_min, 0, rect->x_max - rect->x_min - 1) & ~mask;
-    rect->y_min += FFMINMAX(clip->y_min - rect->y_min, 0, rect->y_max - rect->y_min - 1) & ~mask;
+    rect->x_min += FFMINMAX((int64_t) clip->x_min - rect->x_min, 0,
+                            (int64_t) rect->x_max - rect->x_min - 1) & ~mask;
+    rect->y_min += FFMINMAX((int64_t) clip->y_min - rect->y_min, 0,
+                            (int64_t) rect->y_max - rect->y_min - 1) & ~mask;
     rect->x_max = FFMINMAX(clip->x_max, rect->x_min + 1, rect->x_max);
     rect->y_max = FFMINMAX(clip->y_max, rect->y_min + 1, rect->y_max);
 }
