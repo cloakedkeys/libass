@@ -309,9 +309,7 @@ static void test_api(void)
     // Valid, but too large together with the margins
     ass_set_margins(renderer, 179, 180, 319, 320);
     CHECK(!ass_compositor_set_role_size(comp, TS, 40000, 40000));
-    const ASS_Frame *frame = render(comp, track, 0);
-    CHECK(!frame->regions);
-    ass_frame_unref(frame);
+    CHECK(!ass_compositor_render(comp, track, 0, NULL));
     ass_set_margins(renderer, 0, 0, 0, 0);
     CHECK(!ass_compositor_set_role_size(comp, TS, 1, 1));
     ass_frame_unref(render(comp, track, 0));
@@ -618,10 +616,10 @@ static void test_limits(void)
         ass_set_frame_size(renderer, 1000, 100);
         ass_set_margins(renderer, 0, 0, -far_away, far_away);
         CHECK(!ass_compositor_set_role_size(comp, TS, 1000, 100));
-        const ASS_Frame *frame = render(comp, track, 0);
+        const ASS_Frame *frame = ass_compositor_render(comp, track, 0, NULL);
         // Either it's right, or not possible
-        CHECK((frame->regions == NULL) == i);
-        for (const ASS_Region *r = frame->regions; r; r = r->next)
+        CHECK(i ? !frame : frame && frame->regions);
+        for (const ASS_Region *r = frame ? frame->regions : NULL; r; r = r->next)
             CHECK(r->dst_x > far_away && r->dst_x <= INT_MAX - r->w);
         ass_frame_unref(frame);
     }

@@ -922,6 +922,13 @@ int ass_compositor_set_role_format(ASS_Compositor *comp, ASS_RegionRole role,
  * changed, or to 2 if content may have changed. Can be NULL.
  * \return new reference to a frame, or NULL on failure.
  * It has to be released with ass_frame_unref().
+ * If there is nothing to show, this is a frame without regions. This includes
+ * margins which leave no space for the video. Failures are:
+ *  - ass_set_frame_size() or ass_set_fonts() hasn't been called, or the size of
+ *    the frame is invalid, e.g. 0
+ *  - the track belongs to a different ASS_Library than the renderer
+ *  - a size from ass_compositor_set_role_size() is too large with these margins
+ *  - there isn't enough memory
  */
 const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
                                        long long now, int *detect_change);
