@@ -94,6 +94,15 @@ test('renderers', executable(
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
 
+test('role_format', executable(
+    'test_role_format',
+    files('role_format.c'),
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    link_with: libass_for_tools,
+), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+
 test('role_size', executable(
     'test_role_size',
     files('role_size.c'),
