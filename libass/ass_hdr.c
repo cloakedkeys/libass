@@ -20,7 +20,6 @@
 #include "ass_compat.h"
 
 #include <math.h>
-#include <stdbool.h>
 
 #include "ass.h"
 #include "ass_render.h"

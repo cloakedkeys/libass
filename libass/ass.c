@@ -665,7 +665,7 @@ static char *next_token(char **str, bool rtrim)
 // More would only be useful for attacks
 #define MAX_GROUPS 256
 
-const char *ass_track_get_group(ASS_Track *track, int index)
+const char *ass_track_get_group(const ASS_Track *track, int index)
 {
     // In the order of ASS_RegionRole, whose values are used as index
     static const char *const defaults[] = { "Dialogue", "Signs" };
@@ -733,7 +733,7 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden)
     return 0;
 }
 
-int ass_track_is_event_hidden(ASS_Track *track, int eid)
+int ass_track_is_event_hidden(const ASS_Track *track, int eid)
 {
     return eid >= 0 && eid < track->n_events &&
            ass_event_is_hidden(track, track->events + eid);

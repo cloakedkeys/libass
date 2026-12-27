@@ -1077,8 +1077,8 @@ static void add_text(Bitmap *bm, const Bitmap *text)
                 *dst = (*dst * (255 - src[x]) + 127) / 255;
             }
             // Both parts of alpha were rounded separately
-            uint8_t *text = &bm->color[PLANE_TEXT].buffer[offs];
-            *text = FFMIN(*text + src[x], 255 - bm->color[PLANE_ALPHA].buffer[offs]);
+            uint8_t *dst = &bm->color[PLANE_TEXT].buffer[offs];
+            *dst = FFMIN(*dst + src[x], 255 - bm->color[PLANE_ALPHA].buffer[offs]);
         }
     }
 }

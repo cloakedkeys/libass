@@ -209,6 +209,7 @@ cglobal sample_color, 5,6,8, 17 * 32
     movd count %+ d, xm1
 
 .loop:
+    ; x starts at offset 4, so these are x[count - 1] and y[count - 1]
     vpbroadcastd m0, [r2 + 4 * count]
     vpbroadcastd m1, [r2 + 4 * count + 1024]
     paddd m6, m0, [pos_x]
@@ -670,6 +671,19 @@ ADD_COLOR_PLANES
 %endmacro
 
 ;------------------------------------------------------------------------------
+; DIV_65535 1:m_high/m_dst, 2:m_low, 3:m_tmp, 4:m_7fff
+; Second half of MUL_16BIT, for products which already are split into two parts
+;------------------------------------------------------------------------------
+
+%macro DIV_65535 4
+    psraw m%3, m%2, 15
+    psubw m%1, m%3
+    pxor m%3, m%1, m%4
+    pcmpgtw m%2, m%3
+    psubw m%1, m%2
+%endmacro
+
+;------------------------------------------------------------------------------
 ; MUL_16BIT 1:m_dst/m_a, 2:m_b, 3:m_tmp, 4:m_tmp, 5:m_7fff
 ; a * b / 65535
 ;------------------------------------------------------------------------------
@@ -677,11 +691,7 @@ ADD_COLOR_PLANES
 %macro MUL_16BIT 5
     pmullw m%3, m%1, m%2
     pmulhuw m%1, m%2
-    psraw m%4, m%3, 15
-    psubw m%1, m%4
-    pxor m%4, m%1, m%5
-    pcmpgtw m%3, m%4
-    psubw m%1, m%3
+    DIV_65535 %1, %3, %4, %5
 %endmacro
 
 ;------------------------------------------------------------------------------
@@ -712,12 +722,7 @@ ADD_COLOR_PLANES
     paddw m0, m4
     pcmpeqw m2, m2
     psubw m0, m2
-    ; See MUL_16BIT
-    psraw m1, m3, 15
-    psubw m0, m1
-    pxor m1, m0, m7
-    pcmpgtw m3, m1
-    psubw m0, m3
+    DIV_65535 0, 3, 1, 7
 %endmacro
 
 %macro BLEND_MASK 0

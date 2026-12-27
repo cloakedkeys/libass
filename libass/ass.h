@@ -982,7 +982,7 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  *  - The one of its style, because of a header of [Script Info] like
  *    "Style Group: Songs=Opening,Ending".
  *  - "Dialogue" or "Signs", depending on the role (see ASS_RegionRole).
- * The case of ASCII letters doesn't matter.
+ * In names of groups, the case of ASCII letters doesn't matter.
  * \param track track
  * \param index 0 is always "Dialogue" and 1 is always "Signs", even if the track
  * is empty. Those in the script follow in the order they were found in, up to a
@@ -991,7 +991,7 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  * \return name of the group, or NULL if index is negative or too large. It's
  * valid until the track is freed.
  */
-const char *ass_track_get_group(ASS_Track *track, int index);
+const char *ass_track_get_group(const ASS_Track *track, int index);
 
 /**
  * \brief Hide or show all events of a group.
@@ -1018,7 +1018,7 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
  * is no event with this index. An event without text is treated like one with an
  * empty text.
  */
-int ass_track_is_event_hidden(ASS_Track *track, int eid);
+int ass_track_is_event_hidden(const ASS_Track *track, int eid);
 
 /**
  * \brief Get the role of an event, see ASS_RegionRole.

@@ -166,7 +166,7 @@ typedef struct {
 static Rect screen_rect(const ASS_Renderer *renderer, ASS_RegionRole role, const Rect *rect)
 {
     const FrameGeometry *frame = &renderer->role_frames[role];
-    if (frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y)
+    if (is_screen_geometry(frame))
         return *rect;
     const double w = renderer->frame.width, h = renderer->frame.height;
     double x0 = floor((rect->x0 - frame->offset_x) / frame->scale_x);
@@ -182,8 +182,7 @@ static bool can_mix_roles(const ASS_Compositor *comp)
 {
     const FrameGeometry *frames = comp->renderer->role_frames;
     for (int role = 0; role < N_ROLES; role++)
-        if (frames[role].scale_x != 1 || frames[role].scale_y != 1 ||
-                frames[role].offset_x || frames[role].offset_y ||
+        if (!is_screen_geometry(&frames[role]) ||
                 comp->role_formats[role] != comp->role_formats[0])
             return false;
     return true;
@@ -221,13 +220,14 @@ static size_t batch_image(Batch batches[MAX_BATCHES], size_t *n_batches,
     int64_t new_area = *area + rect_area(&merged) -
         (found ? rect_area(&batches[pos].rect) : 0);
     if (*n_batches && (pos == MAX_BATCHES || new_area > max_area)) {
-        // Keep the order at least. Only the last batch can still grow, so
-        // together they are never larger than the limit and one more frame.
+        // Keep the order at least, by only using the last batch from now on.
+        // Together they are never larger than the limit and one more frame.
         *area = max_area;
         pos = *n_batches - 1;
         if (!can_mix_roles(comp)) {
             // Different pixels can't be mixed, so use the last one of each role
-            // instead. Roles always alternate, so only the first can be missing.
+            // instead. Then the order can be wrong, and there is one more frame.
+            // The two roles always alternate, so only the first can be missing.
             if (batches[pos].role != role)
                 pos = pos ? pos - 1 : *n_batches;
         }
