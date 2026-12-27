@@ -1172,6 +1172,10 @@ void ass_process_karaoke_effects(RenderContext *state)
                     uint32_t tmp = info->c[0];
                     info->c[0] = info->c[1];
                     info->c[1] = tmp;
+                    uint16_t tmp16[3];
+                    memcpy(tmp16, info->c16[0], sizeof(tmp16));
+                    memcpy(info->c16[0], info->c16[1], sizeof(tmp16));
+                    memcpy(info->c16[1], tmp16, sizeof(tmp16));
                 }
             }
             x = x_start + ass_lrint((x_end - x_start) * dt);
