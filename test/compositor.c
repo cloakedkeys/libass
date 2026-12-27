@@ -640,7 +640,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         EVENT("07", "08", "\\clip(m 40 0 l 200 90 30 180)" TOP_BOX)
         EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
         EVENT("08", "09", TALL_BOX) EVENT("08", "09", WIDE_BOX)
-        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX));
+        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX)
+        EVENT("10", "11", "\\move(20,20,120,20)}m 0 0 l 60 0 60 30 0 30")
+        EVENT("10", "11", "\\move(20,120,120,120)}m 0 0 l 60 0 60 30 0 30"));
     static const struct {
         long long now;
         int n_regions, change;
@@ -661,6 +663,8 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         { 8500, 2, 2, 0 },
         { 9500, 2, 2, 2 },  // overlapping regions in a different order
         { 9600, 2, 0, 2 },
+        { 10000, 2, 2, 0 },
+        { 10100, 2, 1, 2 }, // same content, both move by 10 pixels
     };
     ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
     const ASS_Frame *prev = NULL;
@@ -1428,6 +1432,31 @@ static void test_text_color(ASS_Library *lib, ASS_Renderer *renderer)
 }
 
 /**
+ * \brief Test that a gradient with a single color fills the same area as others.
+ */
+static void test_single_color(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    float *cone   = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA1", NULL, NULL);
+    float *single = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA4", NULL, NULL);
+    // Repeats an empty range, so nothing must be drawn
+    float *nothing = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA5", NULL, NULL);
+    int n_wrong = 0, n_filled = 0, n_repeated = 0;
+    for (int i = 3; i < N_COMPONENTS; i += 4) {
+        n_filled += single[i] > 0;
+        n_wrong += (cone[i] > 0) != (single[i] > 0);
+        n_repeated += nothing[i] > 0;
+    }
+    CHECK(!n_repeated);
+    if (!n_filled || n_wrong) {
+        printf("gradient with a single color: %d pixels filled, %d wrong\n", n_filled, n_wrong);
+        failures++;
+    }
+    free(cone);
+    free(single);
+    free(nothing);
+}
+
+/**
  * \brief Test glyphs which use the text color in blend modes that aren't linear.
  */
 static void test_text_blending(ASS_Library *lib, ASS_Renderer *renderer)
@@ -1718,6 +1747,7 @@ int main(int argc, char *argv[])
 
     if (has_colr_font) {
         test_text_color(lib, renderer);
+        test_single_color(lib, renderer);
         test_border_below(lib, renderer, "Test COLR");
         test_text_blending(lib, renderer);
         test_tint_text_color(lib, renderer);

@@ -664,6 +664,7 @@ static char *next_token(char **str, bool rtrim)
 
 // More would only be useful for attacks
 #define MAX_GROUPS 256
+#define MAX_STYLE_HEADERS 4096
 
 const char *ass_track_get_group(ASS_Track *track, int index)
 {
@@ -1022,6 +1023,13 @@ static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *c
         name = ass_normalize_style_name(name);
         if (!*name)
             continue;
+        if (priv->n_style_headers >= MAX_STYLE_HEADERS) {
+            if (!priv->warned_style_headers)
+                ass_msg(track->library, MSGL_WARN,
+                        "Too many styles in headers, ignoring '%s' and all after it", name);
+            priv->warned_style_headers = true;
+            return;
+        }
         if (priv->n_style_headers == priv->max_style_headers) {
             size_t new_max = 2 * priv->max_style_headers + 8;
             if (!ASS_REALLOC_ARRAY(priv->style_headers, new_max))
