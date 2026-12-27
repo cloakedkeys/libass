@@ -13,7 +13,7 @@ This specification defines a backward-compatible extension suite for SubStation 
 1. **Color space & HDR metadata headers** in `[Script Info]` (`Color Primaries`, `Transfer Function`, `Reference White`, `Peak Luminance`, `Color Match`).
 2. **Dialogue vs. typesetting role separation** (`{dialogue}`, `{ts}`, `[Script Info]` `Style Role:`, and automatic classification) integrated with selective style overrides while preserving layout and stacking order.
 3. **Toggleable event content groups** (`{group:...}`, `[Script Info]` `Style Group:`, `ass_track_get_group()`, `ass_track_set_group_hidden()`, `ass_track_is_event_hidden()`, and hidden-aware `ass_step_sub()`).
-4. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags, Aegisub-safe `[Script Info]` `Style *Colour16:` headers, and optional `PrimaryColour16`..`BackColour16` style columns), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
+4. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags, and Aegisub-safe `[Script Info]` `Style *Colour16:` headers), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
 5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management, and rules for which characters are drawn in color.
 6. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, split-resolution typesetting (`ass_compositor_set_role_size()`), pre-color-management blending for both HDR and color-managed SDR typesetting (ICC profiles, LUTs, gamut/transfer conversion), exact multi-layer dialogue overlap, and normative HDR→SDR adaptation (`ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()`).
 7. **Guidance for editors**, so that markers, headers, and 16-bit colors survive editing (Section 9).
@@ -227,12 +227,12 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
 
 ### 4.2 Override Tags (`\1hc`..`\4hc`)
 
-| 16-bit Tag | Channel | 8-bit Equivalent | `[Script Info]` Header (Recommended) | Legacy `[V4+ Styles]` Column |
-|---|---|---|---|---|
-| `\1hc` | Primary (fill) | `\1c` / `\c` | `Style PrimaryColour16` | `PrimaryColour16` |
-| `\2hc` | Secondary (karaoke) | `\2c` | `Style SecondaryColour16` | `SecondaryColour16` |
-| `\3hc` | Outline (border) | `\3c` | `Style OutlineColour16` | `OutlineColour16` |
-| `\4hc` | Back (shadow / box) | `\4c` | `Style BackColour16` | `BackColour16` |
+| 16-bit Tag | Channel | 8-bit Equivalent | `[Script Info]` Header |
+|---|---|---|---|
+| `\1hc` | Primary (fill) | `\1c` / `\c` | `Style PrimaryColour16` |
+| `\2hc` | Secondary (karaoke) | `\2c` | `Style SecondaryColour16` |
+| `\3hc` | Outline (border) | `\3c` | `Style OutlineColour16` |
+| `\4hc` | Back (shadow / box) | `\4c` | `Style BackColour16` |
 
 **Normative parsing & animation rules:**
 
@@ -251,16 +251,15 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
 8. **Alpha independence:** Alpha remains 8-bit (`\1a`..`\4a`, `\alpha`, `\fad`, `\fade`, and the alpha byte of `PrimaryColour`..`BackColour`). Changing RGB via `\1hc`..`\4hc` MUST preserve alpha; changing alpha MUST preserve 16-bit RGB.
 9. **Run splitting, karaoke & borders:** Adjacent glyphs whose 16-bit colors differ (even when their rounded 8-bit colors match) MUST NOT merge into one run. `\k`, `\kf`, `\ko`, `\bord`, `\shad`, and `BorderStyle=4` background boxes MUST all preserve 16-bit RGB.
 
-### 4.3 Style 16-Bit Colors (`[Script Info]` Headers & Optional `[V4+ Styles]` Columns)
+### 4.3 Style 16-Bit Colors (`[Script Info]` Headers)
 
-1. **Recommended syntax (`[Script Info]` headers):** Authors SHOULD declare 16-bit style colors via `Style PrimaryColour16:`..`Style BackColour16:` (Section 2.7), e.g.:
+1. **Syntax:** 16-bit style colors are declared via `Style PrimaryColour16:`..`Style BackColour16:` (Section 2.7), e.g.:
    `Style PrimaryColour16: &H8012A034C056&=Sign,Sign Small`  
    This preserves full open/save compatibility with unmodified Aegisub and avoids altering `ScaledBorderAndShadow`'s default in older `libass`.
-2. **Legacy `[V4+ Styles]` columns:** Optional `PrimaryColour16`..`BackColour16` columns remain supported in `[V4+ Styles]` `Format:`:
-   - Empty trimmed cells MUST be silently ignored with **no warning**; invalid non-empty cells MUST emit `MSGL_WARN` and leave the 8-bit color intact.
-   - When placing optional columns in `Format:`, authors SHOULD place them after standard columns and set `ScaledBorderAndShadow` explicitly.
-3. **Precedence:** If a style defines both a `[Script Info]` `Style *Colour16:` header and a `[V4+ Styles]` `*Colour16` column, the **`[Script Info]` header MUST win** regardless of section order. `ass_process_force_style()` overrides both, and overriding `*Colour` clears any `*Colour16` on that channel.
-4. **C API mutation invariance & ABI:** `sizeof(ASS_Style)` MUST NOT change. If an application mutates `ASS_Style.PrimaryColour` (etc.)'s RGB bits directly via the C API after parsing, the renderer MUST detect that the 8-bit RGB no longer matches the parsed fallback and use the application's mutated color (`257 * v`) instead of the stale 16-bit color. Mutating only the alpha byte MUST preserve the 16-bit RGB.
+2. **No `[V4+ Styles]` columns:** `[V4+ Styles]` has no columns for 16-bit colors. Renderers MUST NOT assign a meaning to columns named `PrimaryColour16`..`BackColour16`, and MUST ignore them like any other unknown column.
+3. **Fallback & invalid values:** `[V4+ Styles]` SHOULD contain the nearest 8-bit color for all other programs. Empty and invalid values MUST be ignored as described in Section 2.7, leaving the color of the style or of a previous valid header intact.
+4. **Forced styles:** `ass_process_force_style()` overrides the headers, and accepts the same names (e.g., `Sign.PrimaryColour16=&H8012A034C056&`). Overriding `*Colour` clears any `*Colour16` on that channel.
+5. **C API mutation invariance & ABI:** `sizeof(ASS_Style)` MUST NOT change. If an application mutates `ASS_Style.PrimaryColour` (etc.)'s RGB bits directly via the C API after parsing, the renderer MUST detect that the 8-bit RGB no longer matches the parsed fallback and use the application's mutated color (`257 * v`) instead of the stale 16-bit color. Mutating only the alpha byte MUST preserve the 16-bit RGB.
 
 ---
 

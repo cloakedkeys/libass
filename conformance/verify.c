@@ -334,13 +334,18 @@ static void verify_05_color16_tags(ASS_Library *lib, ASS_Renderer *renderer,
 static void verify_06_color16_styles(ASS_Library *lib, ASS_Renderer *renderer,
                                      ASS_Compositor *comp, const char *dir)
 {
-    const char *v = "06_color16_styles_and_empty_cells";
-    ASS_Track *t = load_vector(lib, dir, "06_color16_styles_and_empty_cells.ass");
+    const char *v = "06_color16_style_headers";
+    ASS_Track *t = load_vector(lib, dir, "06_color16_style_headers.ass");
     if (!t)
         return;
 
-    /* Empty *Colour16 cells MUST produce 0 warnings */
-    CHECK(v, g_invalid_warnings == 0);
+    /* One warning for each of the empty and invalid headers, none for the others */
+    CHECK(v, g_invalid_warnings == 4);
+    /* The colors themselves MUST NOT be visible in ASS_Style */
+    for (int i = 0; i < t->n_styles; i++) {
+        if (t->styles[i].Name && strcmp(t->styles[i].Name, "Default") != 0)
+            CHECK(v, t->styles[i].PrimaryColour == 0x30201000);
+    }
 
     const ASS_Frame *f = ass_compositor_render(comp, t, 500, NULL);
     CHECK_RGB(v, "Plain8", sample_opaque_pixel(f, v, 80, 70, NULL), RGB8_VAL(0x30, 0x20, 0x10));
@@ -357,6 +362,10 @@ static void verify_06_color16_styles(ASS_Library *lib, ASS_Renderer *renderer,
     f = ass_compositor_render(comp, t, 3500, NULL);
     CHECK_RGB(v, "Partial16 fill", sample_opaque_pixel(f, v, 80, 70, NULL), RGB8_VAL(0x30, 0x20, 0x10));
     CHECK_RGB(v, "Partial16 outline", sample_opaque_pixel(f, v, 45, 70, NULL), RGB16_VAL(0x7788, 0x5566, 0x3344));
+    ass_frame_unref(f);
+
+    f = ass_compositor_render(comp, t, 4500, NULL);
+    CHECK_RGB(v, "Repeated", sample_opaque_pixel(f, v, 80, 70, NULL), RGB16_VAL(0x9ABC, 0x5678, 0x1234));
     ass_frame_unref(f);
 
     /* Find Deep16 style and test C API alpha-only vs RGB mutation */
@@ -378,6 +387,24 @@ static void verify_06_color16_styles(ASS_Library *lib, ASS_Renderer *renderer,
         CHECK_RGB(v, "C API RGB mutation", sample_opaque_pixel(f, v, 80, 70, NULL), RGB8_VAL(5, 6, 7));
         ass_frame_unref(f);
     }
+    ass_free_track(t);
+
+    /* Columns with these names MUST be ignored. Not in the vector, as Aegisub couldn't open it. */
+    char script[] =
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, PrimaryColour16\n"
+        "Style: Column,Font,40,&H00102030,&H112233445566\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:01.00,Column,{\\an7\\pos(50,50)\\p1}m 0 0 l 80 0 80 50 0 50\n";
+    g_invalid_warnings = 0;
+    t = ass_read_memory(lib, script, sizeof(script) - 1, NULL);
+    CHECK(v, t != NULL);
+    if (!t)
+        return;
+    CHECK(v, g_invalid_warnings == 0);
+    f = ass_compositor_render(comp, t, 500, NULL);
+    CHECK_RGB(v, "column", sample_opaque_pixel(f, v, 80, 70, NULL), RGB8_VAL(0x30, 0x20, 0x10));
+    ass_frame_unref(f);
     ass_free_track(t);
 }
 
