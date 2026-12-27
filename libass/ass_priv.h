@@ -116,6 +116,7 @@ struct parser_priv {
     size_t n_style_headers;     // amount used
     size_t max_style_headers;   // amount allocated
     size_t n_checked_style_headers; // how many have been checked for typos
+    bool warned_style_headers;  // report only once that there are too many
 
     // Names of groups in the script, except for the default ones. They aren't
     // freed before the track, as applications can keep them.

@@ -1024,8 +1024,10 @@ static void add_style_headers(ASS_Track *track, char *list, const StyleHeader *c
         if (!*name)
             continue;
         if (priv->n_style_headers >= MAX_STYLE_HEADERS) {
-            ass_msg(track->library, MSGL_WARN, "Too many styles in headers, ignoring '%s'%s",
-                    name, list && *list ? " and all after it" : "");
+            if (!priv->warned_style_headers)
+                ass_msg(track->library, MSGL_WARN,
+                        "Too many styles in headers, ignoring '%s' and all after it", name);
+            priv->warned_style_headers = true;
             return;
         }
         if (priv->n_style_headers == priv->max_style_headers) {
