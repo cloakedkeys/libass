@@ -59,14 +59,20 @@ static void *check_alloc(void *ptr)
 
 static int n_invalid_tags;
 
+static char last_error[256];
+
 static void msg_callback(int level, const char *fmt, va_list va, void *data)
 {
-    if (level <= 2 && strstr(fmt, "Ignoring invalid"))
+    if (level > 2)
+        return;
+    char msg[sizeof(last_error)];
+    vsnprintf(msg, sizeof(msg), fmt, va);
+    if (strstr(msg, "Ignoring invalid"))
         n_invalid_tags++;
     if (level > 1)
         return;
-    vprintf(fmt, va);
-    printf("\n");
+    strcpy(last_error, msg);
+    printf("%s\n", msg);
 }
 
 // All events consist of drawings: overrides have to be followed by commands
@@ -779,9 +785,11 @@ static void test_failures(ASS_Library *lib, const char *font)
 
     // Even if the track is empty, it doesn't work without these
     CHECK_RESULT(empty, -1, 2);
+    CHECK(strstr(last_error, "size of the frame"));
     ass_set_frame_size(renderer, WIDTH, HEIGHT);
     CHECK_RESULT(track, -1, 2);
     CHECK_RESULT(empty, -1, 2);
+    CHECK(strstr(last_error, "fonts"));
     ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
     CHECK_RESULT(empty, 0, 2);
     CHECK_RESULT(empty, 0, 0);
@@ -789,6 +797,7 @@ static void test_failures(ASS_Library *lib, const char *font)
 
     // Compared with the last frame, no matter what failed in between
     CHECK_RESULT(other, -1, 2);
+    CHECK(strstr(last_error, "library"));
     CHECK_RESULT(track, 1, 0);
 
     // No space for the video
@@ -802,6 +811,8 @@ static void test_failures(ASS_Library *lib, const char *font)
     CHECK_RESULT(empty, 0, 2);
     ass_set_margins(renderer, 0, 0, WIDTH / 2, 0);
     CHECK_RESULT(track, -1, 2);
+    CHECK_RESULT(empty, -1, 2);
+    CHECK(strstr(last_error, "size for a role"));
     CHECK(!ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 0, 0));
     CHECK_RESULT(track, 1, 2);
 

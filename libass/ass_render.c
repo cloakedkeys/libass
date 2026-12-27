@@ -3401,6 +3401,7 @@ static void setup_shaper(ASS_Shaper *shaper, ASS_Renderer *render_priv)
 
 /**
  * \brief Get the geometry for rendering a role with another size.
+ * This doesn't include par_scale_x, as it depends on the track.
  * \param size size of the content, or 0 if it's the same as usual
  * \return false if the frame would be too large, or too far away from the content
  */
@@ -3434,7 +3435,6 @@ static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_
     dst->content_height = size.y;
     dst->fit_width = frame->fit_width * scale_x;
     dst->fit_height = frame->fit_height * scale_y;
-    dst->par_scale_x = frame->par_scale_x * (scale_x / scale_y);
     dst->exact_width = frame->width * scale_x;
     dst->exact_height = frame->height * scale_y;
     dst->offset_x = left - frame->left_margin * scale_x;
@@ -3447,29 +3447,40 @@ static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_
 /**
  * \brief Start a new frame
  * \return false if there is nothing to render, or if it isn't possible. Only the
- * latter sets start_failed.
+ * latter sets start_error.
  */
 static bool
 ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
                 long long now)
 {
-    render_priv->start_failed = true;
+    render_priv->start_error = NULL;
 
     if (!render_priv->settings.frame_width
-        && !render_priv->settings.frame_height)
+        && !render_priv->settings.frame_height) {
+        render_priv->start_error = "size of the frame not set or invalid";
         return false;               // library not initialized
+    }
 
-    if (!render_priv->fontselect)
+    if (!render_priv->fontselect) {
+        render_priv->start_error = "fonts not set";
         return false;
+    }
 
-    if (render_priv->library != track->library)
+    if (render_priv->library != track->library) {
+        render_priv->start_error = "track belongs to another library";
         return false;
-
-    render_priv->start_failed = false;
+    }
 
     // Can happen for a moment while a window is resized
     if (!render_priv->frame.content_width || !render_priv->frame.content_height)
         return false;               // invalid video rectangle
+
+    for (int role = 0; role < N_ROLES; role++)
+        if (!init_role_frame(&render_priv->role_frames[role], &render_priv->frame,
+                             render_priv->role_sizes[role])) {
+            render_priv->start_error = "size for a role too large with these margins";
+            return false;
+        }
 
     if (track->n_events == 0)
         return false;               // nothing to do
@@ -3503,13 +3514,10 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
             par = 1.0;
     }
     render_priv->frame.par_scale_x = par;
-
-    for (int role = 0; role < N_ROLES; role++)
-        if (!init_role_frame(&render_priv->role_frames[role], &render_priv->frame,
-                             render_priv->role_sizes[role])) {
-            render_priv->start_failed = true;
-            return false;
-        }
+    for (int role = 0; role < N_ROLES; role++) {
+        FrameGeometry *frame = &render_priv->role_frames[role];
+        frame->par_scale_x = par * (frame->scale_x / frame->scale_y);
+    }
 
     render_priv->prev_images_root = render_priv->images_root;
     render_priv->images_root = NULL;
