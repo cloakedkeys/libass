@@ -90,15 +90,15 @@
       "id": "13_role_resolution",
       "file": "vectors/13_role_resolution.ass",
       "profile": "B",
-      "spec_sections": ["6.4", "7"],
-      "description": "Split-resolution typesetting via ass_compositor_set_role_size(): seam elimination between adjacent upscaled shapes, argument validation, per-compositor isolation on a shared renderer, detect_change=2, and reset via (0, 0)."
+      "spec_sections": ["6.1", "6.4", "7"],
+      "description": "Split-resolution typesetting via ass_compositor_set_role_size(): seam elimination between adjacent upscaled shapes, argument validation, per-compositor isolation on a shared renderer, detect_change=2, and reset via (0, 0). Pixel formats per role via ass_compositor_set_role_format(): identical pixels, argument validation, and detect_change=2."
     },
     {
       "id": "14_hdr_to_sdr",
       "file": "vectors/14_hdr_to_sdr.ass",
       "profile": "B",
       "spec_sections": ["6.2", "6.5", "7"],
-      "description": "Normative HDR-to-SDR conversion via ass_track_color_to_sdr() (BT.2390 knee_offset=1.0, BT.2100 HLG luminance OOTF, defaults/clamps, BT.709 clipping) and ass_set_hdr_to_sdr() (16-bit precision, BorderStyle=4 box, dialogue untouched, compositor suppression)."
+      "description": "Normative HDR-to-SDR conversion via ass_track_color_to_sdr() (BT.2390 knee_offset=1.0, strictly increasing with any white and peak, BT.2100 HLG luminance OOTF, defaults/clamps, BT.709 clipping) and ass_set_hdr_to_sdr() (16-bit precision, BorderStyle=4 box, dialogue untouched, compositor suppression)."
     },
     {
       "id": "15_extradata_markers",

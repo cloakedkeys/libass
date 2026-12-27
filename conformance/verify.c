@@ -15,8 +15,8 @@
  */
 
 /*
- * Standalone C99 conformance runner for the ASS HDR, Wide Color Gamut,
- * Role Separation, Groups & 16-Bit Script Color Extension Specification (v1.3).
+ * Standalone C99 conformance runner for the ASS HDR, Wide Color Gamut, Role
+ * Separation, Groups & Color Glyph Extension Specification (v1.3).
  *
  * Usage: conformance_verify <vectors-dir> <font-path>
  */
@@ -39,6 +39,10 @@ typedef char check_peak_abi[offsetof(ASS_Track, PeakLuminance) >
                             offsetof(ASS_Track, ReferenceWhite) ? 1 : -1];
 typedef char check_region_abi[offsetof(ASS_Region, role) >
                               offsetof(ASS_Region, next) ? 1 : -1];
+#if LIBASS_VERSION >= 0x01705007
+typedef char check_format_abi[offsetof(ASS_Region, format) >
+                              offsetof(ASS_Region, role) ? 1 : -1];
+#endif
 
 typedef struct {
     uint16_t r, g, b;
@@ -1061,6 +1065,124 @@ static void verify_13_role_resolution(ASS_Library *lib, ASS_Renderer *renderer,
     ass_free_track(t);
 }
 
+#if LIBASS_VERSION >= 0x01705007
+/* Whether a region is the same as the one with its role in another frame */
+static bool has_same_region(const ASS_Frame *frame, const ASS_Region *region)
+{
+    const ASS_Region *other = frame ? frame->regions : NULL;
+    while (other && other->role != region->role)
+        other = other->next;
+    if (!other || other->format != region->format || other->w != region->w ||
+        other->h != region->h || other->dst_x != region->dst_x || other->dst_y != region->dst_y)
+        return false;
+    size_t size = (region->format == ASS_PIXFMT_RGBA16 ? 8 : 4) * (size_t) region->w;
+    for (int y = 0; y < region->h; y++)
+        if (memcmp((const uint8_t *) region->bitmap + (ptrdiff_t) y * region->stride,
+                   (const uint8_t *) other->bitmap + (ptrdiff_t) y * other->stride, size))
+            return false;
+    return true;
+}
+#endif
+
+/* Pixel formats per role, with the script of vector 13 */
+static void verify_13_role_format(ASS_Library *lib, ASS_Renderer *renderer, const char *dir)
+{
+    const char *v = "13_role_resolution";
+#if LIBASS_VERSION >= 0x01705007
+    CHECK(v, ass_library_version() >= 0x01705007);
+    ASS_Track *t = load_vector(lib, dir, "13_role_resolution.ass");
+    ASS_Compositor *deep = ass_compositor_new(renderer, ASS_PIXFMT_RGBA16);
+    ASS_Compositor *shallow = ass_compositor_new(renderer, ASS_PIXFMT_RGBA8);
+    ASS_Compositor *mixed = ass_compositor_new(renderer, ASS_PIXFMT_RGBA16);
+    CHECK(v, t && deep && shallow && mixed);
+    if (!t || !deep || !shallow || !mixed)
+        goto end;
+
+    CHECK(v, ass_compositor_set_role_format(mixed, (ASS_RegionRole) 2, ASS_PIXFMT_RGBA8) == -1);
+    CHECK(v, ass_compositor_set_role_format(mixed, (ASS_RegionRole) -1, ASS_PIXFMT_RGBA8) == -1);
+    CHECK(v, ass_compositor_set_role_format(mixed, ASS_ROLE_DIALOGUE, (ASS_PixelFormat) 3) == -1);
+    CHECK(v, ass_compositor_set_role_format(mixed, ASS_ROLE_DIALOGUE, (ASS_PixelFormat) -1) == -1);
+
+    static const struct {
+        ASS_PixelFormat dialogue;
+        int change;
+    } steps[] = {
+        { ASS_PIXFMT_RGBA16, 2 },   /* default, but the first frame */
+        { ASS_PIXFMT_RGBA8,  2 },
+        { ASS_PIXFMT_RGBA8,  0 },   /* identical format */
+        { ASS_PIXFMT_RGBA16, 2 },   /* back to the default */
+        { ASS_PIXFMT_RGBA16, 0 },
+    };
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        CHECK(v, ass_compositor_set_role_format(mixed, ASS_ROLE_DIALOGUE, steps[i].dialogue) == 0);
+        int change = -1;
+        const ASS_Frame *f = ass_compositor_render(mixed, t, 500, &change);
+        const ASS_Frame *f_deep = ass_compositor_render(deep, t, 500, NULL);
+        const ASS_Frame *f_shallow = ass_compositor_render(shallow, t, 500, NULL);
+        CHECK(v, f && change == steps[i].change);
+        CHECK(v, f && f->format == ASS_PIXFMT_RGBA16);
+        int n[2] = { 0, 0 };
+        for (const ASS_Region *r = f ? f->regions : NULL; r; r = r->next) {
+            bool dialogue = r->role == ASS_ROLE_DIALOGUE;
+            n[dialogue]++;
+            CHECK(v, r->format == (dialogue ? steps[i].dialogue : ASS_PIXFMT_RGBA16));
+            CHECK(v, has_same_region(r->format == ASS_PIXFMT_RGBA8 ? f_shallow : f_deep, r));
+        }
+        CHECK(v, n[0] == 1 && n[1] == 1);
+        ass_frame_unref(f);
+        ass_frame_unref(f_deep);
+        ass_frame_unref(f_shallow);
+    }
+
+end:
+    ass_compositor_free(deep);
+    ass_compositor_free(shallow);
+    ass_compositor_free(mixed);
+    if (t)
+        ass_free_track(t);
+#else
+    (void) lib;
+    (void) renderer;
+    (void) dir;
+    printf("NOTE [%s]: formats skipped, needs LIBASS_VERSION 0x01705007 or newer\n", v);
+#endif
+}
+
+static double luminance_to_pq(double val)
+{
+    double x = pow(val / 10000, 2610 / 16384.);
+    return pow((3424 / 4096. + 2413 / 128. * x) / (1 + 2392 / 128. * x), 2523 / 32.);
+}
+
+/* Colors MUST get strictly brighter up to the peak, and only the peak MUST be white */
+static bool is_monotonic(const ASS_Track *track)
+{
+    float last_grey = -1, last[3] = { -1, -1, -1 };
+    /* With smaller steps, float isn't precise enough right below the peak */
+    const int steps = 50;
+    for (int k = 0; k <= steps; k++) {
+        double val = track->PeakLuminance * pow((double) k / steps, 3);
+        float grey[3], color[3];
+        for (int i = 0; i < 3; i++) {
+            static const double ratios[3] = { 1, 0.5, 0.1 };
+            grey[i] = (float) luminance_to_pq(val);
+            color[i] = (float) luminance_to_pq(val * ratios[i]);
+        }
+        ass_track_color_to_sdr(track, grey);
+        ass_track_color_to_sdr(track, color);
+        if (grey[0] <= last_grey || (k < steps ? grey[0] >= 1 : grey[0] < 0.9999f))
+            return false;
+        last_grey = grey[0];
+        /* Weaker components of a color must not get darker either */
+        for (int i = 0; i < 3; i++) {
+            if (color[i] <= last[i])
+                return false;
+            last[i] = color[i];
+        }
+    }
+    return true;
+}
+
 static void verify_14_hdr_to_sdr(ASS_Library *lib, ASS_Renderer *renderer,
                                  ASS_Compositor *comp, const char *dir)
 {
@@ -1135,6 +1257,33 @@ static void verify_14_hdr_to_sdr(ASS_Library *lib, ASS_Renderer *renderer,
     float dark[3] = { 0.15f, 0.15f, 0.15f };
     ass_track_color_to_sdr(&extreme, dark);
     CHECK(v, dark[0] > 0.f && dark[0] <= 1.f);
+
+    /* Strictly increasing for any ReferenceWhite and PeakLuminance (Section 6.5) */
+    static const double ratios[][2] = {
+        { 1, 10000 }, { 1, 1000 }, { 1, 100 }, { 5, 10000 }, { 14, 10000 },
+        { 16, 10000 }, { 48, 10000 }, { 203, 1000 }, { 203, 10000 },
+    };
+    for (size_t i = 0; i < sizeof(ratios) / sizeof(ratios[0]); i++) {
+        ASS_Track track = {
+            .TransferFunction = ASS_TRANSFER_PQ,
+            .ColorPrimaries = ASS_PRIMARIES_BT709,  /* components stay independent */
+            .ReferenceWhite = ratios[i][0],
+            .PeakLuminance = ratios[i][1],
+        };
+        CHECK(v, is_monotonic(&track));
+    }
+
+    /* The slope is limited with a very dark white only */
+    float limited[3] = { 0.10f, 0.09f, 0.05f };
+    ass_track_color_to_sdr(&extreme, limited);
+    CHECK(v, lrintf(limited[0] * 255.f) == 60 && lrintf(limited[1] * 255.f) == 46 &&
+             lrintf(limited[2] * 255.f) == 14);
+    ASS_Track bright_peak = pq_track;
+    bright_peak.PeakLuminance = 10000;
+    float regular[3] = { 0.45f, 0.40f, 0.38f };
+    ass_track_color_to_sdr(&bright_peak, regular);
+    CHECK(v, lrintf(regular[0] * 255.f) == 125 && lrintf(regular[1] * 255.f) == 83 &&
+             lrintf(regular[2] * 255.f) == 76);
 
     /* NaN / out-of-range inputs MUST clamp safely without NaN output */
     float bad[3] = { 2.0f, -1.0f, (float) NAN };
@@ -1413,6 +1562,7 @@ int main(int argc, char *argv[])
     verify_11_groups(lib, renderer, comp, vectors_dir);
     verify_12_mul_tint(lib, comp, vectors_dir, font_path);
     verify_13_role_resolution(lib, renderer, comp, vectors_dir);
+    verify_13_role_format(lib, renderer, vectors_dir);
     verify_14_hdr_to_sdr(lib, renderer, comp, vectors_dir);
     verify_15_extradata(lib, comp, vectors_dir);
     verify_16_emoji(vectors_dir, font_path);
@@ -1422,7 +1572,8 @@ int main(int argc, char *argv[])
     ass_renderer_done(renderer);
     ass_library_done(lib);
 
-    printf("ASS HDR & 16-bit Color Conformance v1.3: %d checks, %d failed\n",
+    printf("ASS HDR, Role Separation, Groups & Color Glyph Conformance v1.3: "
+           "%d checks, %d failed\n",
            g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

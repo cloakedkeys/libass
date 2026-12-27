@@ -176,7 +176,7 @@ For each `ASS_Event`, role classification MUST proceed in this exact order:
 2. **Exact draw order:** Regions MUST be emitted in painter's order (back to front). An image MAY join an earlier batch of the same role if and only if its bounding rectangle has zero area overlap (`common_area == 0`) with every intervening batch.
 3. **Cache & change detection:** A region's role is part of its identity. If a region changes role while keeping identical pixels and position, the compositor MUST NOT reuse its `id` and MUST report `detect_change = 2`.
 4. **Per-role color conversion:** The color callback `convert(rgb, source, role, data)` receives the region's `role`. Font color LUTs MUST be maintained independently per role so `ASS_COLOR_FONT` glyphs (e.g., sRGB emoji) can convert to PQ in typesetting regions and remain sRGB in dialogue regions within the same frame.
-5. **Pathological overflow cap:** To bound memory on adversarial scripts with hundreds of alternating overlapping layers, a compositor MAY cap the number of batches (reference: `32`), frame regions (reference: `128`), and total batch area (reference: `4` full frames + at most `1` frame in the final catch-all batch). When the cap triggers, draw order MUST remain exact and all pixels in the catch-all region MUST be converted using that region's declared `role` so the region retains a single consistent color space.
+5. **Pathological overflow cap:** To bound memory on adversarial scripts with hundreds of alternating overlapping layers, a compositor MAY cap the number of batches (reference: `32`), frame regions (reference: `128`), and total batch area (reference: `4` full frames + at most `1` frame in the final catch-all batch). When the cap triggers, draw order MUST remain exact and all pixels in the catch-all region MUST be converted using that region's declared `role` so the region retains a single consistent color space. Roles with different sizes (Section 6.4) or pixel formats (Section 6.1) MUST NOT be mixed; then, draw order MAY degrade instead.
 
 ### 3.3 Event Content Groups & Filtering
 
@@ -314,6 +314,11 @@ The first matching rule applies:
 
 - Premultiplied alpha (`R, G, B <= A`; `A = 0` transparent, max = opaque), drawn in list order with standard `OVER`: `dst = src + (1 - src_a) * dst`.
 - Internal accumulation MUST use at least 16 bits per component (`uint16_t`) before optional rounding to 8-bit output (`ASS_PIXFMT_RGBA8` / `ASS_PIXFMT_BGRA8`).
+- **Pixel format per role:** `ass_compositor_set_role_format(comp, role, format)` (`LIBASS_VERSION >= 0x01705007`) sets the format of all regions with a role, which is available as `ASS_Region.format`. `ASS_Frame.format` MUST remain the format passed to `ass_compositor_new()`, which is also the default for each role.
+  - Players that need `ASS_PIXFMT_RGBA16` for typesetting SHOULD use an 8-bit format for `sRGB` dialogue. This halves the size of its regions, which usually have the resolution of the display.
+  - Pixels MUST be identical to those of a compositor that uses the same format for all roles.
+  - Returns `0` on success, or `-1` without modifying state if `role` or `format` is invalid. There is no special value for the default (`ASS_PIXFMT_RGBA8` is `0`): pass the format of the compositor instead.
+  - Changing the format MUST trigger `detect_change = 2` on the next `ass_compositor_render()` (setting the identical format MUST NOT). It MUST NOT affect other compositors sharing the same `ASS_Renderer`.
 - For HDR typesetting (`PQ` or `HLG`) and pre-color-management SDR blending, players MUST use `ASS_PIXFMT_RGBA16` and blend in the video's transfer encoding (not linear light under 8-bit glyph/blur masks). *(Rationale: with 8-bit masks, linear-light blending of a 1,000-nit glow jumps from 0 to 3.92 nits = `166.3 ΔE_ITP` at `alpha = 1/255`, whereas 16-bit PQ blending gives a smooth `2.12 ΔE_ITP` transition and `≤ 0.3` of a 10-bit step precision.)*
 
 ### 6.2 Player Color-Space Mapping Matrix
@@ -390,11 +395,12 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
      - `HLG`: ITU-R BT.2100 inverse OETF per component followed by the luminance-based display OOTF at $L_w = 1000$ cd/m², $\gamma = 1.2$: $L_i = L_w \cdot Y_s^{\gamma - 1} \cdot E_i$, where $Y_s = \sum_j w_j E_j$ uses the script primaries' D65 luminance weights.
    - **BT.2390 max-RGB EETF with knee offset `1.0`:**
      - If $P \le W$, no compression is applied ($L_{\text{out}} = M$ where $M = \max(L_R, L_G, L_B)$).
-     - Otherwise, let $m = \text{PQ}(W) / \text{PQ}(P)$ and $x = \text{PQ}(\min(M, P)) / \text{PQ}(P)$. Define the knee point using **knee offset `1.0`** (matching `libplacebo`'s default, rather than ITU-R BT.2390's `0.5` knee `1.5m - 0.5`), clamped below at `0` so dark colors never crush to black under extreme $W/P$ ratios:
-       $$k_s = \max(2m - 1,\; 0)$$
+     - Otherwise, let $m = \text{PQ}(W) / \text{PQ}(P)$ and $x = \text{PQ}(\min(M, P)) / \text{PQ}(P)$. Define the knee point using **knee offset `1.0`** (matching `libplacebo`'s default, rather than ITU-R BT.2390's `0.5` knee `1.5m - 0.5`), clamped below at `0` so dark colors never crush to black under extreme $W/P$ ratios, and the slope at the knee, limited so that the curve never exceeds $m$:
+       $$k_s = \max(2m - 1,\; 0), \qquad s = \min\left(1,\; \frac{3(m - k_s)}{1 - k_s}\right)$$
      - For $x > k_s$, let $t = \frac{x - k_s}{1 - k_s}$ and evaluate the Hermite roll-off:
-       $$x' = (2t^3 - 3t^2 + 1)\,k_s + (t^3 - 2t^2 + t)(1 - k_s) + (3t^2 - 2t^3)\,m$$
+       $$x' = (2t^3 - 3t^2 + 1)\,k_s + (t^3 - 2t^2 + t)\,s\,(1 - k_s) + (3t^2 - 2t^3)\,m$$
        then $L_{\text{out}} = \text{PQ}^{-1}(x' \cdot \text{PQ}(P))$.
+     - The slope $s$ is exactly `1` for $m \ge 1/3$ (e.g., $W \ge 15.2$ cd/m² for $P = 10000$ cd/m²). Below that, $k_s = 0$ and $s = 3m$, so the curve becomes $x' = m\,(1 - (1 - t)^3)$. Before rounding, results MUST increase strictly up to $P$, and only $P$ itself MUST map to white.
      - Scale linear RGB uniformly by $L_{\text{out}} / (M \cdot W)$ (or `0` if $M = 0$) to preserve hue.
    - **Gamut & sRGB encoding:** Multiply by the $3 \times 3$ D65 matrix from the script's declared primaries to BT.709, clamp each component to `[0, 1]`, and apply the IEC 61966-2-1 (sRGB) OETF.
    - **Role restriction:** Callers using `ass_compositor_set_color_func()` MUST invoke `ass_track_color_to_sdr()` only when `source == ASS_COLOR_SCRIPT && role == ASS_ROLE_TYPESETTING`; dialogue and inherent font colors (`ASS_COLOR_FONT`) are already sRGB.
@@ -409,19 +415,20 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 ## 7. Public C API & ABI Contract
 
 - **Version progression (`LIBASS_VERSION` / `ass_library_version()`):**
-  *(Note: the incremental micro-version constants `0x01705002`–`0x01705006` reflect the `cloakedkeys/libass` reference fork progression and will map to upstream `libass` release version numbers upon merge.)*
+  *(Note: the incremental micro-version constants `0x01705002`–`0x01705007` reflect the `cloakedkeys/libass` reference fork progression and will map to upstream `libass` release version numbers upon merge.)*
   - `0x01705002`: `ASS_Track.PeakLuminance`, `ass_track_get_group()`, `ass_track_set_group_hidden()`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705002` before reading `track->PeakLuminance` at runtime.
   - `0x01705003`: `ass_track_is_event_hidden()` and hidden-event skipping in `ass_step_sub()`.
   - `0x01705004`: `ass_compositor_set_role_size()`.
   - `0x01705005`: `ass_track_color_to_sdr()` and `ass_set_hdr_to_sdr()`.
   - `0x01705006`: `ass_track_get_event_role()`.
-- **ABI-extensible structs** (new fields appended at end only): `ASS_Track` (`ColorPrimaries`, `TransferFunction`, `ColorMatch`, `ReferenceWhite`, `PeakLuminance`), `ASS_Region` (`role`), `ASS_Frame`, `ASS_Image`.
+  - `0x01705007`: `ass_compositor_set_role_format()` and `ASS_Region.format`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705007` before reading `region->format` at runtime.
+- **ABI-extensible structs** (new fields appended at end only): `ASS_Track` (`ColorPrimaries`, `TransferFunction`, `ColorMatch`, `ReferenceWhite`, `PeakLuminance`), `ASS_Region` (`role`, `format`), `ASS_Frame`, `ASS_Image`.
 - **ABI-frozen array element structs** (`sizeof` MUST NOT change): `ASS_Style`, `ASS_Event`.
 - **Multi-renderer track reuse:** Each `ASS_Renderer` MUST carry an atomically allocated `renderer_id` unique within its `ASS_Library` so reusing an `ASS_Track` across sequential or concurrent renderers never reuses stale cached collision positions (`event->render_priv`).
 - **Thread safety & lifetimes:**
   - `ASS_Frame` is immutable and atomically reference-counted (`ass_frame_ref` / `ass_frame_unref` are safe on any thread and may outlive `ASS_Compositor`, `ASS_Renderer`, and `ASS_Library`).
   - `ASS_Compositor` MUST be freed before its `ASS_Renderer`. Multiple compositors MAY share one `ASS_Renderer` sequentially (not concurrently).
-  - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, role size, z-order, hidden groups, `\mul` on color glyphs, or 16-bit color changed).
+  - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, role size, role format, z-order, hidden groups, `\mul` on color glyphs, or 16-bit color changed).
 
 ---
 
@@ -430,7 +437,7 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 Three conformance profiles are defined and verified by `conformance/`:
 
 1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), leading extra data and `ass_track_get_event_role()` (`15`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), and `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`).
-2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group syntax/API, hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
+2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group syntax/API, hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` and pixel formats per role via `ass_compositor_set_role_format()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
 3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-mapping translucent HDR/SDR signs, 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
 
 See [`conformance/README.md`](../conformance/README.md) and [`conformance/manifest.json`](../conformance/manifest.json) for build and execution instructions.

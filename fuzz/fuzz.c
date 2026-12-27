@@ -144,6 +144,7 @@ static bool init_renderer(void)
             free_renderer();
             return false;
         }
+        ass_compositor_set_role_format(ass_compositors[i], ASS_ROLE_DIALOGUE, (i + 1) % 3);
     }
 
     return true;
@@ -199,8 +200,8 @@ static inline void process_frame(const ASS_Frame *frame)
 {
     if (!frame)
         return;
-    int pixel_size = frame->format == ASS_PIXFMT_RGBA16 ? 8 : 4;
     for (const ASS_Region *region = frame->regions; region; region = region->next) {
+        int pixel_size = region->format == ASS_PIXFMT_RGBA16 ? 8 : 4;
         assert(region->w > 0 && region->h > 0 &&
                region->dst_x >= 0 && region->dst_y >= 0 &&
                region->dst_x + region->w <= RWIDTH &&

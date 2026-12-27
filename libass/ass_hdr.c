@@ -131,9 +131,10 @@ static double linear_to_srgb(double val)
 
 /**
  * \brief Tone mapping according to ITU-R BT.2390, but with a larger part being
- * compressed. This is what libplacebo does by default.
+ * compressed. This is what libplacebo does by default, except if white is very
+ * dark compared to the peak (see below).
  * \param val luminance up to peak
- * \param white result for peak. If it's extremely dark, others can be larger
+ * \param white result for peak
  */
 static double tone_map(double val, double white, double peak)
 {
@@ -146,9 +147,11 @@ static double tone_map(double val, double white, double peak)
     // Below 0, dark colors would become black
     double knee = FFMAX(2 * max - 1, 0);
     if (x > knee) {
-        // Hermite spline from the knee to the maximum
+        // Hermite spline from the knee to the maximum. It starts with a slope of 1,
+        // unless it would exceed the maximum and fall again (below 1/3).
+        double slope = FFMIN(3 * (max - knee) / (1 - knee), 1);
         double t = (x - knee) / (1 - knee), t2 = t * t, t3 = t2 * t;
-        x = (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + t) * (1 - knee) +
+        x = (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + t) * slope * (1 - knee) +
             (3 * t2 - 2 * t3) * max;
     }
     return pq_to_linear(x * pq_peak);
