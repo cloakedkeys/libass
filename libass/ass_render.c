@@ -460,7 +460,7 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     // color2 = color right of brk
     int b_x0, b_y0, b_x1, b_y1; // visible part of the bitmap
     int clip_x0, clip_y0, clip_x1, clip_y1;
-    int tmp;
+    int64_t tmp;                // can overflow with 32 bits if the frame is huge
     ASS_Image *img;
 
     dst_x += bm->left;
@@ -477,18 +477,18 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     b_x1 = bm->w;
     b_y1 = bm->h;
 
-    tmp = dst_x - clip_x0;
+    tmp = (int64_t) dst_x - clip_x0;
     if (tmp < 0)
-        b_x0 = -tmp;
-    tmp = dst_y - clip_y0;
+        b_x0 = FFMIN(-tmp, bm->w);
+    tmp = (int64_t) dst_y - clip_y0;
     if (tmp < 0)
-        b_y0 = -tmp;
-    tmp = clip_x1 - dst_x - bm->w;
+        b_y0 = FFMIN(-tmp, bm->h);
+    tmp = (int64_t) clip_x1 - dst_x - bm->w;
     if (tmp < 0)
-        b_x1 = bm->w + tmp;
-    tmp = clip_y1 - dst_y - bm->h;
+        b_x1 = FFMAX(bm->w + tmp, 0);
+    tmp = (int64_t) clip_y1 - dst_y - bm->h;
     if (tmp < 0)
-        b_y1 = bm->h + tmp;
+        b_y1 = FFMAX(bm->h + tmp, 0);
 
     if ((b_y0 >= b_y1) || (b_x0 >= b_x1))
         return tail;
@@ -732,15 +732,22 @@ static void get_visible_part(const FrameGeometry *frame, ASS_Vector pos,
     int margin_y = ceil(4 * sqrt(restore_blur(filter->blur_y))) + filter->be + 2;
     // What is at (x, y) also appears at (x, y) + shadow
     int shadow_x = filter->shadow.x >> 6, shadow_y = filter->shadow.y >> 6;
-    int x_min = -margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
-    int y_min = -margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
-    int x_max = frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
-    int y_max = frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
+    // These can overflow with 32 bits if the frame is huge
+    int64_t x_min = -(int64_t) margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
+    int64_t y_min = -(int64_t) margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
+    int64_t x_max = (int64_t) frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
+    int64_t y_max = (int64_t) frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
 
-    // Use steps such that moving glyphs aren't drawn again for each frame
-    const int mask = 255;
-    *min = (ASS_Vector) { x_min & ~mask, y_min & ~mask };
-    *max = (ASS_Vector) { (x_max + mask) & ~mask, (y_max + mask) & ~mask };
+    // Use steps such that moving glyphs aren't drawn again for each frame.
+    // Bitmaps are much smaller than the limit.
+    const int64_t mask = 255, limit = 1 << 30;
+    *min = (ASS_Vector) {
+        FFMINMAX(x_min & ~mask, -limit, limit), FFMINMAX(y_min & ~mask, -limit, limit)
+    };
+    *max = (ASS_Vector) {
+        FFMINMAX((x_max + mask) & ~mask, -limit, limit),
+        FFMINMAX((y_max + mask) & ~mask, -limit, limit)
+    };
 }
 
 static inline bool is_larger_than_frame(const FrameGeometry *frame, double w, double h)

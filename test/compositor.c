@@ -21,6 +21,7 @@
  * Needs the directory with fonts for compare, as nothing is rendered without.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -961,7 +962,8 @@ static void test_role_colors(ASS_Library *lib, ASS_Renderer *renderer)
 #define MULTIPLY  "\xF0\x9F\x94\xB4" // U+1F534
 #define SCREEN    "\xF0\x9F\x94\xB5" // U+1F535
 
-static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
+// Returns false if there are no color glyphs
+static bool test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
 {
     static const struct {
         const char *text;
@@ -985,7 +987,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
         if (!i && !max) {
             printf("Color glyphs are missing, FreeType may lack support for PNG\n");
             free(pixels);
-            return;
+            return false;
         }
         if (error > 0.1 / 255) {
             printf("%s: error of %.3f/255\n", variants[i].text, 255 * error);
@@ -1075,6 +1077,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
             break;
         }
     free(pixels);
+    return true;
 }
 
 /**
@@ -1767,6 +1770,52 @@ static void test_reused_memory(ASS_Library *lib, ASS_Renderer *renderer, ASS_Pix
     ass_free_track(track);
 }
 
+/**
+ * \brief Test clipping of color glyphs within a frame of the maximum width.
+ */
+static void test_huge_frame(ASS_Library *lib, const char *font)
+{
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ass_set_storage_size(renderer, INT_MAX, 1);
+    ass_set_frame_size(renderer, INT_MAX, 1);
+    ass_set_pixel_aspect(renderer, 1);
+    static const struct {
+        const char *tags;
+        bool visible;
+    } tests[] = {
+        // Larger than the frame. Most of it is on the left, so clipping needs
+        // more than the width.
+        { "\\pos(-110000,0)\\fscx20000000\\fscy1500000", true },
+        // Smaller, and completely or partly on the left
+        { "\\pos(-1000,0)\\fscx20000\\fscy1000", false },
+        { "\\pos(-100,0)\\fscx20000\\fscy1000", true },
+        { "\\pos(-100,0)\\fscx20000\\fscy1000\\clip(2147483647,0,2147483647,100)", false },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        char script[1024];
+        int size = snprintf(script, sizeof(script),
+            "[Script Info]\n"
+            "ScriptType: v4.00+\n"
+            "PlayResX: 2147483647\n"
+            "PlayResY: 100\n"
+            "[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize\n"
+            "Style: Default,Test CBDT,100\n"
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\an7%s}" FACE "\n", tests[i].tags);
+        ASS_Track *track = check_alloc(ass_read_memory(lib, script, size, NULL));
+        ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
+        if (!!ass_render_frame(renderer, track, 0, NULL) != tests[i].visible) {
+            printf("huge frame: '%s' is%s visible\n", tests[i].tags, tests[i].visible ? " not" : "");
+            failures++;
+        }
+        ass_free_track(track);
+    }
+    ass_renderer_done(renderer);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1824,7 +1873,8 @@ int main(int argc, char *argv[])
         test_color_glyphs(lib, renderer);
         // Everything cached belongs to the old fonts
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
-        test_color_glyphs(lib, renderer);
+        if (test_color_glyphs(lib, renderer))
+            test_huge_frame(lib, font);
         test_border_below(lib, renderer, "Test CBDT");
         test_rounding(lib, renderer);
         test_tint(lib, renderer);
