@@ -1428,6 +1428,26 @@ static void test_text_color(ASS_Library *lib, ASS_Renderer *renderer)
 }
 
 /**
+ * \brief Test that a gradient with a single color fills the same area as others.
+ */
+static void test_single_color(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    float *cone   = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA1", NULL, NULL);
+    float *single = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA4", NULL, NULL);
+    int n_wrong = 0, n_filled = 0;
+    for (int i = 3; i < N_COMPONENTS; i += 4) {
+        n_filled += single[i] > 0;
+        n_wrong += (cone[i] > 0) != (single[i] > 0);
+    }
+    if (!n_filled || n_wrong) {
+        printf("gradient with a single color: %d pixels filled, %d wrong\n", n_filled, n_wrong);
+        failures++;
+    }
+    free(cone);
+    free(single);
+}
+
+/**
  * \brief Test glyphs which use the text color in blend modes that aren't linear.
  */
 static void test_text_blending(ASS_Library *lib, ASS_Renderer *renderer)
@@ -1718,6 +1738,7 @@ int main(int argc, char *argv[])
 
     if (has_colr_font) {
         test_text_color(lib, renderer);
+        test_single_color(lib, renderer);
         test_border_below(lib, renderer, "Test COLR");
         test_text_blending(lib, renderer);
         test_tint_text_color(lib, renderer);

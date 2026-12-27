@@ -476,8 +476,7 @@ typedef struct {
 /**
  * \brief Convert color stops to a table, which covers everything between the
  * first and last one.
- * \param size size of the area in pixels
- * \return false if there is nothing to be drawn, or it already has been
+ * \return false if there is nothing to be drawn
  */
 static bool init_color_line(Painter *p, hb_color_line_t *src, ColorLine *line)
 {
@@ -503,15 +502,11 @@ static bool init_color_line(Painter *p, hb_color_line_t *src, ColorLine *line)
     }
     float min = stops[0].offset, max = stops[n - 1].offset;
     line->extend = hb_color_line_get_extend(src);
-    if (!(max > min)) {
-        if (n == 1) {
-            fill_solid(p, stops[0].color, stops[0].is_foreground);
-            return false;
-        }
-        // A hard edge, but there is nothing that can be repeated
-        if (line->extend != HB_PAINT_EXTEND_PAD)
-            return false;
-    }
+    if (n == 1)     // the same color everywhere, but not all gradients fill everything
+        line->extend = HB_PAINT_EXTEND_PAD;
+    // A hard edge, but there is nothing that can be repeated
+    if (!(max > min) && line->extend != HB_PAINT_EXTEND_PAD)
+        return false;
 
     const ASS_Rect *rect = &p->clips[p->n_clips - 1].rect;
     int size = FFMAX(rect_width(rect), rect_height(rect));
