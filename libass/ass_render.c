@@ -460,7 +460,7 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     // color2 = color right of brk
     int b_x0, b_y0, b_x1, b_y1; // visible part of the bitmap
     int clip_x0, clip_y0, clip_x1, clip_y1;
-    int tmp;
+    int64_t tmp;                // can overflow with 32 bits if the frame is huge
     ASS_Image *img;
 
     dst_x += bm->left;
@@ -477,18 +477,18 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     b_x1 = bm->w;
     b_y1 = bm->h;
 
-    tmp = dst_x - clip_x0;
+    tmp = (int64_t) dst_x - clip_x0;
     if (tmp < 0)
-        b_x0 = -tmp;
-    tmp = dst_y - clip_y0;
+        b_x0 = FFMIN(-tmp, bm->w);
+    tmp = (int64_t) dst_y - clip_y0;
     if (tmp < 0)
-        b_y0 = -tmp;
-    tmp = clip_x1 - bm->w - dst_x;
+        b_y0 = FFMIN(-tmp, bm->h);
+    tmp = (int64_t) clip_x1 - dst_x - bm->w;
     if (tmp < 0)
-        b_x1 = bm->w + tmp;
-    tmp = clip_y1 - bm->h - dst_y;
+        b_x1 = FFMAX(bm->w + tmp, 0);
+    tmp = (int64_t) clip_y1 - dst_y - bm->h;
     if (tmp < 0)
-        b_y1 = bm->h + tmp;
+        b_y1 = FFMAX(bm->h + tmp, 0);
 
     if ((b_y0 >= b_y1) || (b_x0 >= b_x1))
         return tail;

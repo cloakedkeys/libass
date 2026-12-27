@@ -1655,8 +1655,7 @@ static void test_reused_memory(ASS_Library *lib, ASS_Renderer *renderer, ASS_Pix
 }
 
 /**
- * \brief Test that a color glyph can be larger than a frame of the maximum width.
- * Most of it is on the left of the frame, so clipping needs more than the width.
+ * \brief Test clipping of color glyphs within a frame of the maximum width.
  */
 static void test_huge_frame(ASS_Library *lib, const char *font)
 {
@@ -1665,22 +1664,39 @@ static void test_huge_frame(ASS_Library *lib, const char *font)
     ass_set_storage_size(renderer, INT_MAX, 1);
     ass_set_frame_size(renderer, INT_MAX, 1);
     ass_set_pixel_aspect(renderer, 1);
-    char script[] =
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        "PlayResX: 2147483647\n"
-        "PlayResY: 100\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize\n"
-        "Style: Default,Test CBDT,100\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
-        "{\\an7\\pos(-110000,0)\\fscx20000000\\fscy1500000}" FACE "\n";
-    ASS_Track *track = check_alloc(ass_read_memory(lib, script, sizeof(script) - 1, NULL));
-    ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
-    CHECK(ass_render_frame(renderer, track, 0, NULL));
-    ass_free_track(track);
+    static const struct {
+        const char *tags;
+        bool visible;
+    } tests[] = {
+        // Larger than the frame. Most of it is on the left, so clipping needs
+        // more than the width.
+        { "\\pos(-110000,0)\\fscx20000000\\fscy1500000", true },
+        // Smaller, and completely or partly on the left
+        { "\\pos(-1000,0)\\fscx20000\\fscy1000", false },
+        { "\\pos(-100,0)\\fscx20000\\fscy1000", true },
+        { "\\pos(-100,0)\\fscx20000\\fscy1000\\clip(2147483647,0,2147483647,100)", false },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        char script[1024];
+        int size = snprintf(script, sizeof(script),
+            "[Script Info]\n"
+            "ScriptType: v4.00+\n"
+            "PlayResX: 2147483647\n"
+            "PlayResY: 100\n"
+            "[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize\n"
+            "Style: Default,Test CBDT,100\n"
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\an7%s}" FACE "\n", tests[i].tags);
+        ASS_Track *track = check_alloc(ass_read_memory(lib, script, size, NULL));
+        ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
+        if (!!ass_render_frame(renderer, track, 0, NULL) != tests[i].visible) {
+            printf("huge frame: '%s' is%s visible\n", tests[i].tags, tests[i].visible ? " not" : "");
+            failures++;
+        }
+        ass_free_track(track);
+    }
     ass_renderer_done(renderer);
 }
 
