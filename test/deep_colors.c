@@ -557,6 +557,11 @@ static void test_uses(void)
     check_color(__LINE__, "\\kf left", render_pixel(track, 1000, 60, 75), COLOR(0x1003, 0x1002, 0x1001));
     check_color(__LINE__, "\\kf right", render_pixel(track, 1000, 140, 75), COLOR(0x1006, 0x1005, 0x1004));
     ass_free_track(track);
+    // Upside down, so it's filled from right to left
+    track = create_default_track(EVENT("Deep", "\\org(100,75)\\frz180\\kf200"));
+    check_color(__LINE__, "rotated \\kf left", render_pixel(track, 500, 60, 75), SECONDARY16);
+    check_color(__LINE__, "rotated \\kf right", render_pixel(track, 500, 140, 75), PRIMARY16);
+    ass_free_track(track);
     track = create_default_track(EVENT("Deep", "\\kt100\\k100"));
     check_color(__LINE__, "\\k before", render_pixel(track, 500, 100, 75), SECONDARY16);
     check_color(__LINE__, "\\k after", render_pixel(track, 1500, 100, 75), PRIMARY16);

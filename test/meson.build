@@ -67,6 +67,16 @@ test('deep_colors', executable(
     link_with: libass_for_tools,
 ), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
 
+test('distance_field', executable(
+    'test_distance_field',
+    files('distance_field.c') + config_h,
+    install: false,
+    include_directories: incs,
+    dependencies: deps,
+    objects: libass.extract_all_objects(recursive: true),
+    link_with: libass_link_with,
+))
+
 test('event_order', executable(
     'test_event_order',
     files('event_order.c'),
