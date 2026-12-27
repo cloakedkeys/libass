@@ -18,6 +18,8 @@
 
 #include "asm.S"
 
+#ifndef __AARCH64EB__   // only works with little-endian, see ass_bitmap_engine.c
+
 /*
  * Store 8 bytes, or only the first n
  * n: register with a number less than 8, only used if partial
@@ -822,3 +824,5 @@ function round_to_8bit_neon, export=1
 3:
     ret
 endfunc
+
+#endif
