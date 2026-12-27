@@ -640,7 +640,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         EVENT("07", "08", "\\clip(m 40 0 l 200 90 30 180)" TOP_BOX)
         EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
         EVENT("08", "09", TALL_BOX) EVENT("08", "09", WIDE_BOX)
-        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX));
+        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX)
+        EVENT("10", "11", "\\move(20,20,120,20)}m 0 0 l 60 0 60 30 0 30")
+        EVENT("10", "11", "\\move(20,120,120,120)}m 0 0 l 60 0 60 30 0 30"));
     static const struct {
         long long now;
         int n_regions, change;
@@ -661,6 +663,8 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         { 8500, 2, 2, 0 },
         { 9500, 2, 2, 2 },  // overlapping regions in a different order
         { 9600, 2, 0, 2 },
+        { 10000, 2, 2, 0 },
+        { 10100, 2, 1, 2 }, // same content, both move by 10 pixels
     };
     ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
     const ASS_Frame *prev = NULL;

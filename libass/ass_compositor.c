@@ -1017,9 +1017,11 @@ static const RegionPriv *find_unchanged(const ASS_Compositor *comp, const Region
                 memcmp(comp->keys + old->first_image, keys,
                        region->n_images * sizeof(*keys)))
             continue;
-        found = i;
-        // Prefer one which hasn't moved
-        if (old->result.dst_x == cur->dst_x && old->result.dst_y == cur->dst_y)
+        // Prefer one which hasn't moved, and otherwise keep the order
+        bool same_pos = old->result.dst_x == cur->dst_x && old->result.dst_y == cur->dst_y;
+        if (same_pos || found == MAX_FRAME_REGIONS)
+            found = i;
+        if (same_pos)
             break;
     }
     if (found == MAX_FRAME_REGIONS)
