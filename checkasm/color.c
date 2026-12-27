@@ -229,7 +229,8 @@ static void check_add_color_planes(AddColorPlanesFunc func)
             }
             memset(dst_new, 0, sizeof(dst_new));
             memset(src, 1, sizeof(src));
-            memset(src[0], 0, sizeof(src[0]));
+            if (!text)
+                memset(src[0], 0, sizeof(src[0]));
             bench_new(new, in, 64);
         }
     }
@@ -389,13 +390,15 @@ static void check_round_to_8bit(RoundTo8BitFunc func)
 {
     enum { N = 1 << 16 };
     static uint16_t src[N];
-    static uint8_t dst_ref[N + 1], dst_new[N + 1];
+    static uint8_t dst_ref[N + 2], dst_new[N + 2];
     declare_func(void, uint8_t *dst, const uint16_t *src, size_t n);
 
     if (check_func(func, "round_to_8bit")) {
         for (int i = 0; i < N; i++)
             src[i] = i;
-        for (size_t n = N - 70; n <= N; n++) {
+        for (int i = 0; i < 140; i++) {
+            // Short ones too, which don't fill a register
+            size_t n = i < 70 ? i : N - 139 + i;
             memset(dst_ref, 1, sizeof(dst_ref));
             memset(dst_new, 1, sizeof(dst_new));
             call_ref(dst_ref + 1, src + N - n, n);
