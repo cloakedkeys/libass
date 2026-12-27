@@ -574,8 +574,9 @@ size_t ass_distance_field_construct(void *key, void *value, void *priv)
     if (!dist || !nearest || !segments)
         goto fail;
 
+    // So far away that squared distances are infinite, and try_edge() never copies these
     for (size_t i = 0; i < n_nearest; i++)
-        nearest[i] = (NearestEdge) { FLT_MAX, 1e9, 1e9, EDGE_UNKNOWN };
+        nearest[i] = (NearestEdge) { FLT_MAX, 1e20f, 1e20f, EDGE_UNKNOWN };
     NearestEdge *first = nearest + stride + 1;
     int n_segments = 0;
     for (int y = 0; y < src_h; y++)
