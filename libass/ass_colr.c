@@ -36,7 +36,7 @@
 #include <math.h>
 
 #include "ass_colr.h"
-#include "ass_parse.h"
+#include "ass_utils.h"
 
 #ifdef USE_COLR
 
@@ -476,8 +476,7 @@ typedef struct {
 /**
  * \brief Convert color stops to a table, which covers everything between the
  * first and last one.
- * \param size size of the area in pixels
- * \return false if there is nothing to be drawn, or it already has been
+ * \return false if there is nothing to be drawn
  */
 static bool init_color_line(Painter *p, hb_color_line_t *src, ColorLine *line)
 {
@@ -503,15 +502,11 @@ static bool init_color_line(Painter *p, hb_color_line_t *src, ColorLine *line)
     }
     float min = stops[0].offset, max = stops[n - 1].offset;
     line->extend = hb_color_line_get_extend(src);
-    if (!(max > min)) {
-        if (n == 1) {
-            fill_solid(p, stops[0].color, stops[0].is_foreground);
-            return false;
-        }
-        // A hard edge, but there is nothing that can be repeated
-        if (line->extend != HB_PAINT_EXTEND_PAD)
-            return false;
-    }
+    if (n == 1)     // the same color everywhere, but not all gradients fill everything
+        line->extend = HB_PAINT_EXTEND_PAD;
+    // A hard edge, but there is nothing that can be repeated
+    if (!(max > min) && line->extend != HB_PAINT_EXTEND_PAD)
+        return false;
 
     const ASS_Rect *rect = &p->clips[p->n_clips - 1].rect;
     int size = FFMAX(rect_width(rect), rect_height(rect));
@@ -721,17 +716,18 @@ static void sweep_gradient_func(hb_paint_funcs_t *funcs, void *data,
 {
     // A negative range simply reverses the direction
     double range = end_angle - start_angle;
-    Gradient g = { .type = SWEEP, .x = x0, .y = y0, .angle = start_angle };
-    ColorLine line;
-    if (!init_color_line(data, color_line, &line))
-        return;
     if (fabs(range) < 1e-6) {
-        if (line.extend != HB_PAINT_EXTEND_PAD)
+        // Nothing can be repeated, even if there is only a single color
+        if (hb_color_line_get_extend(color_line) != HB_PAINT_EXTEND_PAD)
             return;
         range = 1e-6;           // a hard edge
     }
-    g.inv_range = 1 / range;
-    fill_gradient(data, &g, &line);
+    Gradient g = {
+        .type = SWEEP, .x = x0, .y = y0, .angle = start_angle, .inv_range = 1 / range,
+    };
+    ColorLine line;
+    if (init_color_line(data, color_line, &line))
+        fill_gradient(data, &g, &line);
 }
 
 
@@ -920,8 +916,10 @@ static void composite_pixel(hb_paint_composite_mode_t mode, uint16_t *dst, const
     if (sa && da) {
         float s[3], b[3], res[3];
         for (int i = 0; i < 3; i++) {
-            s[i] = add_text_color(src[i], src_text, text_color[i]) / (float) sa;
-            b[i] = add_text_color(dst[i], old_text, text_color[i]) / (float) da;
+            // Both parts were rounded separately, so the sum can exceed alpha.
+            // Even the smallest difference would give white a hue.
+            s[i] = FFMIN(add_text_color(src[i], src_text, text_color[i]), sa) / (float) sa;
+            b[i] = FFMIN(add_text_color(dst[i], old_text, text_color[i]), da) / (float) da;
         }
         blend_colors(mode, s, b, res);
         uint32_t both = mul_16bit(sa, da);
@@ -1320,9 +1318,7 @@ bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_i
     Painter *p = create_painter(render_priv, font->faces[face_index],
                                 min, max, ppem, max_size);
     if (p) {
-        p->text_color[0] = 257 * _r(text_color);
-        p->text_color[1] = 257 * _g(text_color);
-        p->text_color[2] = 257 * _b(text_color);
+        color_to_rgb16(text_color, p->text_color);
         hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, p,
                             0, HB_COLOR(0, 0, 0, 255));
     }

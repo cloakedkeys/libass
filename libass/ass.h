@@ -922,6 +922,13 @@ int ass_compositor_set_role_format(ASS_Compositor *comp, ASS_RegionRole role,
  * changed, or to 2 if content may have changed. Can be NULL.
  * \return new reference to a frame, or NULL on failure.
  * It has to be released with ass_frame_unref().
+ * If there is nothing to show, this is a frame without regions. This includes
+ * margins which leave no space for the video. Failures are:
+ *  - ass_set_frame_size() or ass_set_fonts() hasn't been called, or the size of
+ *    the frame is invalid, e.g. 0
+ *  - the track belongs to a different ASS_Library than the renderer
+ *  - a size from ass_compositor_set_role_size() is too large with these margins
+ *  - there isn't enough memory
  */
 const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
                                        long long now, int *detect_change);
@@ -982,7 +989,7 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  *  - The one of its style, because of a header of [Script Info] like
  *    "Style Group: Songs=Opening,Ending".
  *  - "Dialogue" or "Signs", depending on the role (see ASS_RegionRole).
- * The case of ASCII letters doesn't matter.
+ * In names of groups, the case of ASCII letters doesn't matter.
  * \param track track
  * \param index 0 is always "Dialogue" and 1 is always "Signs", even if the track
  * is empty. Those in the script follow in the order they were found in, up to a
@@ -991,7 +998,7 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  * \return name of the group, or NULL if index is negative or too large. It's
  * valid until the track is freed.
  */
-const char *ass_track_get_group(ASS_Track *track, int index);
+const char *ass_track_get_group(const ASS_Track *track, int index);
 
 /**
  * \brief Hide or show all events of a group.
@@ -1018,7 +1025,7 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
  * is no event with this index. An event without text is treated like one with an
  * empty text.
  */
-int ass_track_is_event_hidden(ASS_Track *track, int eid);
+int ass_track_is_event_hidden(const ASS_Track *track, int eid);
 
 /**
  * \brief Get the role of an event, see ASS_RegionRole.

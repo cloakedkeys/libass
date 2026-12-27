@@ -460,7 +460,7 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     // color2 = color right of brk
     int b_x0, b_y0, b_x1, b_y1; // visible part of the bitmap
     int clip_x0, clip_y0, clip_x1, clip_y1;
-    int tmp;
+    int64_t tmp;                // can overflow with 32 bits if the frame is huge
     ASS_Image *img;
 
     dst_x += bm->left;
@@ -477,18 +477,18 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
     b_x1 = bm->w;
     b_y1 = bm->h;
 
-    tmp = dst_x - clip_x0;
+    tmp = (int64_t) dst_x - clip_x0;
     if (tmp < 0)
-        b_x0 = -tmp;
-    tmp = dst_y - clip_y0;
+        b_x0 = FFMIN(-tmp, bm->w);
+    tmp = (int64_t) dst_y - clip_y0;
     if (tmp < 0)
-        b_y0 = -tmp;
-    tmp = clip_x1 - dst_x - bm->w;
+        b_y0 = FFMIN(-tmp, bm->h);
+    tmp = (int64_t) clip_x1 - dst_x - bm->w;
     if (tmp < 0)
-        b_x1 = bm->w + tmp;
-    tmp = clip_y1 - dst_y - bm->h;
+        b_x1 = FFMAX(bm->w + tmp, 0);
+    tmp = (int64_t) clip_y1 - dst_y - bm->h;
     if (tmp < 0)
-        b_y1 = bm->h + tmp;
+        b_y1 = FFMAX(bm->h + tmp, 0);
 
     if ((b_y0 >= b_y1) || (b_x0 >= b_x1))
         return tail;
@@ -732,15 +732,22 @@ static void get_visible_part(const FrameGeometry *frame, ASS_Vector pos,
     int margin_y = ceil(4 * sqrt(restore_blur(filter->blur_y))) + filter->be + 2;
     // What is at (x, y) also appears at (x, y) + shadow
     int shadow_x = filter->shadow.x >> 6, shadow_y = filter->shadow.y >> 6;
-    int x_min = -margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
-    int y_min = -margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
-    int x_max = frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
-    int y_max = frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
+    // These can overflow with 32 bits if the frame is huge
+    int64_t x_min = -(int64_t) margin_x - FFMAX(shadow_x + 1, 0) - pos.x;
+    int64_t y_min = -(int64_t) margin_y - FFMAX(shadow_y + 1, 0) - pos.y;
+    int64_t x_max = (int64_t) frame->width  + margin_x - FFMIN(shadow_x, 0) - pos.x;
+    int64_t y_max = (int64_t) frame->height + margin_y - FFMIN(shadow_y, 0) - pos.y;
 
-    // Use steps such that moving glyphs aren't drawn again for each frame
-    const int mask = 255;
-    *min = (ASS_Vector) { x_min & ~mask, y_min & ~mask };
-    *max = (ASS_Vector) { (x_max + mask) & ~mask, (y_max + mask) & ~mask };
+    // Use steps such that moving glyphs aren't drawn again for each frame.
+    // Bitmaps are much smaller than the limit.
+    const int64_t mask = 255, limit = 1 << 30;
+    *min = (ASS_Vector) {
+        FFMINMAX(x_min & ~mask, -limit, limit), FFMINMAX(y_min & ~mask, -limit, limit)
+    };
+    *max = (ASS_Vector) {
+        FFMINMAX((x_max + mask) & ~mask, -limit, limit),
+        FFMINMAX((y_max + mask) & ~mask, -limit, limit)
+    };
 }
 
 static inline bool is_larger_than_frame(const FrameGeometry *frame, double w, double h)
@@ -2673,10 +2680,11 @@ static void clip_color_run(const FrameGeometry *frame, CompositeHashKey *key, AS
                          &key->filter.clip_min, &key->filter.clip_max);
 }
 
-// Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
 /**
- * \brief Get the number of blurred events before the current one which overlap with it
+ * \brief Get how many blurred events are on top of each other below the current one
  *
+ * More precisely, it's one more than the largest result of earlier events which
+ * overlap with it, or 0 if there are none.
  * These are rounded differently. Only events with the same number can share bitmaps,
  * so it has to be 0 without overlap, e.g. for gradients made of clipped events.
  * If there are lots of events, only the last ones are considered.
@@ -2740,6 +2748,7 @@ static unsigned get_blur_layer(RenderContext *state, unsigned nb_bitmaps)
     return layer;
 }
 
+// Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
 static void render_and_combine_glyphs(RenderContext *state,
                                       double device_x, double device_y)
 {
@@ -3401,6 +3410,7 @@ static void setup_shaper(ASS_Shaper *shaper, ASS_Renderer *render_priv)
 
 /**
  * \brief Get the geometry for rendering a role with another size.
+ * This doesn't include par_scale_x, as it depends on the track.
  * \param size size of the content, or 0 if it's the same as usual
  * \return false if the frame would be too large, or too far away from the content
  */
@@ -3434,7 +3444,6 @@ static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_
     dst->content_height = size.y;
     dst->fit_width = frame->fit_width * scale_x;
     dst->fit_height = frame->fit_height * scale_y;
-    dst->par_scale_x = frame->par_scale_x * (scale_x / scale_y);
     dst->exact_width = frame->width * scale_x;
     dst->exact_height = frame->height * scale_y;
     dst->offset_x = left - frame->left_margin * scale_x;
@@ -3446,23 +3455,41 @@ static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_
 
 /**
  * \brief Start a new frame
+ * \return false if there is nothing to render, or if it isn't possible. Only the
+ * latter sets start_error.
  */
 static bool
 ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
                 long long now)
 {
-    if (!render_priv->settings.frame_width
-        && !render_priv->settings.frame_height)
-        return false;               // library not initialized
+    render_priv->start_error = NULL;
 
+    if (!render_priv->settings.frame_width
+        && !render_priv->settings.frame_height) {
+        render_priv->start_error = "size of the frame not set or invalid";
+        return false;               // library not initialized
+    }
+
+    if (!render_priv->fontselect) {
+        render_priv->start_error = "fonts not set";
+        return false;
+    }
+
+    if (render_priv->library != track->library) {
+        render_priv->start_error = "track belongs to another library";
+        return false;
+    }
+
+    // Can happen for a moment while a window is resized
     if (!render_priv->frame.content_width || !render_priv->frame.content_height)
         return false;               // invalid video rectangle
 
-    if (!render_priv->fontselect)
-        return false;
-
-    if (render_priv->library != track->library)
-        return false;
+    for (int role = 0; role < N_ROLES; role++)
+        if (!init_role_frame(&render_priv->role_frames[role], &render_priv->frame,
+                             render_priv->role_sizes[role])) {
+            render_priv->start_error = "size for a role too large with these margins";
+            return false;
+        }
 
     if (track->n_events == 0)
         return false;               // nothing to do
@@ -3496,11 +3523,10 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
             par = 1.0;
     }
     render_priv->frame.par_scale_x = par;
-
-    for (int role = 0; role < N_ROLES; role++)
-        if (!init_role_frame(&render_priv->role_frames[role], &render_priv->frame,
-                             render_priv->role_sizes[role]))
-            return false;
+    for (int role = 0; role < N_ROLES; role++) {
+        FrameGeometry *frame = &render_priv->role_frames[role];
+        frame->par_scale_x = par * (frame->scale_x / frame->scale_y);
+    }
 
     render_priv->prev_images_root = render_priv->images_root;
     render_priv->images_root = NULL;
@@ -3568,7 +3594,7 @@ static int cmp_rect_y0(const void *p1, const void *p2)
 static Rect event_rect(const EventImages *ei)
 {
     const FrameGeometry *frame = ei->frame;
-    if (frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y)
+    if (is_screen_geometry(frame))
         return (Rect) { ei->left, ei->top, ei->left + ei->width, ei->top + ei->height };
 
     const double limit = 1 << 29;

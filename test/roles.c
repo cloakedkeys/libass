@@ -39,7 +39,7 @@
 #define EXIT_SKIPPED 77
 
 static int failures = 0;
-static int n_invalid, n_missing;    // number of warnings
+static int n_invalid, n_missing, n_too_many;    // number of warnings
 
 #define CHECK(cond) \
     do { \
@@ -66,6 +66,8 @@ static void msg_callback(int level, const char *fmt, va_list va, void *data)
         return;
     if (strstr(fmt, "Ignoring invalid"))
         n_invalid++;
+    if (strstr(fmt, "Too many styles"))
+        n_too_many++;
     if (strstr(fmt, "no style named"))  // also contained in messages about headers
         n_missing++;
 }
@@ -91,7 +93,7 @@ static ASS_Library *lib;
 
 static ASS_Track *read_track(const char *fmt, ...)
 {
-    char buf[8192];
+    char buf[16384];
     va_list va;
     va_start(va, fmt);
     int len = vsnprintf(buf, sizeof(buf), fmt, va);
@@ -806,6 +808,32 @@ static void test_groups(ASS_Renderer *renderer, ASS_Compositor *comp)
     ass_set_style_overrides(lib, NULL);
 }
 
+/**
+ * \brief Test that the number of styles in headers is limited.
+ */
+static void test_many_headers(void)
+{
+    enum { LIMIT = 4096 };
+    for (int too_many = 0; too_many < 2; too_many++) {
+        char names[2 * LIMIT + 1] = "";
+        for (int i = 0; i < LIMIT - 1 + too_many; i++)
+            memcpy(names + 2 * i, "x,", 3);
+        n_too_many = 0;
+        ASS_Track *track = read_track(
+            INFO "Style Role: Typesetting=%sSign\n"
+            "[V4+ Styles]\n" STYLE_FORMAT STYLE("Sign")
+            "[Events]\n" EVENT_FORMAT EVENT("Sign", "", "Text"), names);
+        CHECK(ass_track_get_event_role(track, 0) ==
+              (too_many ? ASS_ROLE_DIALOGUE : ASS_ROLE_TYPESETTING));
+        CHECK(n_too_many == too_many);
+        // Only reported once
+        char more[] = "[Script Info]\nStyle Role: Dialogue=x\nStyle Role: Dialogue=x\n";
+        ass_process_data(track, more, sizeof(more) - 1);
+        CHECK(n_too_many == 1);
+        ass_free_track(track);
+    }
+}
+
 static void test_group_api(ASS_Renderer *renderer)
 {
     ASS_Track *track = check_alloc(ass_new_track(lib));
@@ -1301,6 +1329,7 @@ int main(int argc, char *argv[])
 
     ASS_Renderer *other = create_renderer(font_path);
     test_groups(renderer, comp);
+    test_many_headers();
     test_group_api(renderer);
     test_hidden_events(renderer, other);
     test_steps();

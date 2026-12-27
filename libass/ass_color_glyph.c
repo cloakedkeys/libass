@@ -574,8 +574,9 @@ size_t ass_distance_field_construct(void *key, void *value, void *priv)
     if (!dist || !nearest || !segments)
         goto fail;
 
+    // So far away that squared distances are infinite, and try_edge() never copies these
     for (size_t i = 0; i < n_nearest; i++)
-        nearest[i] = (NearestEdge) { FLT_MAX, 1e9, 1e9, EDGE_UNKNOWN };
+        nearest[i] = (NearestEdge) { FLT_MAX, 1e20f, 1e20f, EDGE_UNKNOWN };
     NearestEdge *first = nearest + stride + 1;
     int n_segments = 0;
     for (int y = 0; y < src_h; y++)
@@ -1077,8 +1078,8 @@ static void add_text(Bitmap *bm, const Bitmap *text)
                 *dst = (*dst * (255 - src[x]) + 127) / 255;
             }
             // Both parts of alpha were rounded separately
-            uint8_t *text = &bm->color[PLANE_TEXT].buffer[offs];
-            *text = FFMIN(*text + src[x], 255 - bm->color[PLANE_ALPHA].buffer[offs]);
+            uint8_t *dst = &bm->color[PLANE_TEXT].buffer[offs];
+            *dst = FFMIN(*dst + src[x], 255 - bm->color[PLANE_ALPHA].buffer[offs]);
         }
     }
 }
@@ -1168,11 +1169,12 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
             float size = 0, max_slope = 1;
             const DistanceField *field =
                 get_field(render_priv, src, border, &level, pad, &size, &max_slope);
-            for (int i = 0; i < 2; i++)
-                for (int j = 0; j < 3; j++)
-                    inv[i][j] = ldexp(inv[i][j], -level) + pad[i] * inv[2][j];
-            if (field)
+            if (field) {
+                for (int i = 0; i < 2; i++)
+                    for (int j = 0; j < 3; j++)
+                        inv[i][j] = ldexp(inv[i][j], -level) + pad[i] * inv[2][j];
                 draw_border(engine, bm, field, size, max_slope, inv);
+            }
         } else {
             draw_glyph(engine, bm, src, level, inv);
         }

@@ -840,7 +840,8 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
             }
         } else if ((render_priv->track->parser_priv->feature_flags &
                     FEATURE_MASK(ASS_FEATURE_COLOR_GLYPHS)) && tag("mul")) {
-            // The name must not start with the one of any other tag, like \c
+            // The name must not start with the one of any other tag, like \c.
+            // Older versions would use that one and take the rest as its value.
             uint16_t rgb[3] = { 0xFFFF, 0xFFFF, 0xFFFF };
             if (!nargs)
                 change_rgb16(state->mul, rgb, 1);
@@ -1172,6 +1173,10 @@ void ass_process_karaoke_effects(RenderContext *state)
                     uint32_t tmp = info->c[0];
                     info->c[0] = info->c[1];
                     info->c[1] = tmp;
+                    uint16_t tmp16[3];
+                    memcpy(tmp16, info->c16[0], sizeof(tmp16));
+                    memcpy(info->c16[0], info->c16[1], sizeof(tmp16));
+                    memcpy(info->c16[1], tmp16, sizeof(tmp16));
                 }
             }
             x = x_start + ass_lrint((x_end - x_start) * dt);
@@ -1394,7 +1399,7 @@ ASS_RegionRole ass_event_role(const ASS_Track *track, const ASS_Event *event, bo
 /**
  * \brief Check whether the application has hidden the group of an event.
  */
-bool ass_event_is_hidden(ASS_Track *track, const ASS_Event *event)
+bool ass_event_is_hidden(const ASS_Track *track, const ASS_Event *event)
 {
     const ASS_ParserPriv *priv = track->parser_priv;
     if (!priv->n_hidden_groups)

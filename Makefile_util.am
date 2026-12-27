@@ -89,6 +89,12 @@ test_symbols_SOURCES = test/symbols.c
 test_symbols_LDADD = libass/libass.la
 test_symbols_LDFLAGS = $(AM_LDFLAGS) -static
 
+check_PROGRAMS += test/distance_field
+TESTS += test/distance_field$(EXEEXT)
+test_distance_field_SOURCES = test/distance_field.c
+test_distance_field_LDADD = libass/libass_internal.la
+test_distance_field_LDFLAGS = $(AM_LDFLAGS) -static
+
 check_PROGRAMS += test/translucent
 TESTS += test/translucent$(EXEEXT)
 test_translucent_SOURCES = test/translucent.c

@@ -361,6 +361,14 @@ typedef struct {
     size_t composite_max_size;
 } CacheStore;
 
+/**
+ * \brief Check whether pixels of a role are the same as those of the screen.
+ */
+static inline bool is_screen_geometry(const FrameGeometry *frame)
+{
+    return frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y;
+}
+
 static inline bool is_hdr_track(const ASS_Track *track)
 {
     return track->TransferFunction == ASS_TRANSFER_PQ ||
@@ -375,6 +383,7 @@ struct ass_renderer {
     ASS_Settings settings;
     unsigned renderer_id;       // unique within the library
     int render_id;              // changes with settings
+    const char *start_error;    // why the last frame couldn't be rendered, or NULL
 
     ASS_Image *images_root;     // rendering result is stored here
     ASS_Image *prev_images_root;
@@ -392,7 +401,7 @@ struct ass_renderer {
     // The last blurred events of the frame, in pixels of the screen
     struct {
         ASS_DRect rect;
-        unsigned layer;         // number of overlapping ones before it
+        unsigned layer;         // see get_blur_layer
     } blurred[256];
     size_t n_blurred;
 

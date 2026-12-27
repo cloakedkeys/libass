@@ -21,6 +21,7 @@
  * Needs the directory with fonts for compare, as nothing is rendered without.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -59,14 +60,20 @@ static void *check_alloc(void *ptr)
 
 static int n_invalid_tags;
 
+static char last_error[256];
+
 static void msg_callback(int level, const char *fmt, va_list va, void *data)
 {
-    if (level <= 2 && strstr(fmt, "Ignoring invalid"))
+    if (level > 2)
+        return;
+    char msg[sizeof(last_error)];
+    vsnprintf(msg, sizeof(msg), fmt, va);
+    if (strstr(msg, "Ignoring invalid"))
         n_invalid_tags++;
     if (level > 1)
         return;
-    vprintf(fmt, va);
-    printf("\n");
+    strcpy(last_error, msg);
+    printf("%s\n", msg);
 }
 
 // All events consist of drawings: overrides have to be followed by commands
@@ -640,7 +647,9 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         EVENT("07", "08", "\\clip(m 40 0 l 200 90 30 180)" TOP_BOX)
         EVENT("07", "08", "\\iclip(m 30 0 l 200 90 30 180)" BOTTOM_BOX)
         EVENT("08", "09", TALL_BOX) EVENT("08", "09", WIDE_BOX)
-        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX));
+        EVENT("09", "10", WIDE_BOX) EVENT("09", "10", TALL_BOX)
+        EVENT("10", "11", "\\move(20,20,120,20)}m 0 0 l 60 0 60 30 0 30")
+        EVENT("10", "11", "\\move(20,120,120,120)}m 0 0 l 60 0 60 30 0 30"));
     static const struct {
         long long now;
         int n_regions, change;
@@ -661,6 +670,8 @@ static void test_changes(ASS_Library *lib, ASS_Renderer *renderer)
         { 8500, 2, 2, 0 },
         { 9500, 2, 2, 2 },  // overlapping regions in a different order
         { 9600, 2, 0, 2 },
+        { 10000, 2, 2, 0 },
+        { 10100, 2, 1, 2 }, // same content, both move by 10 pixels
     };
     ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
     const ASS_Frame *prev = NULL;
@@ -741,6 +752,85 @@ static void test_shared_renderer(ASS_Library *lib, ASS_Renderer *renderer)
     ass_compositor_free(comp2);
     ass_free_track(track1);
     ass_free_track(track2);
+}
+
+/**
+ * \brief Check whether rendering works.
+ * \param n_regions expected number of regions, or -1 if it has to fail
+ */
+static void check_result(int line, ASS_Compositor *comp, ASS_Track *track,
+                         int n_regions, int expected_change)
+{
+    int change = -1;
+    const ASS_Frame *frame = ass_compositor_render(comp, track, 0, &change);
+    int n = frame ? count_regions(frame) : -1;
+    if (n != n_regions || change != expected_change) {
+        printf("%s:%d: %d regions and change %d instead of %d and %d\n", __FILE__, line,
+               n, change, n_regions, expected_change);
+        failures++;
+    }
+    ass_frame_unref(frame);
+}
+
+/**
+ * \brief Test that failures are different from frames without regions.
+ */
+static void test_failures(ASS_Library *lib, const char *font)
+{
+#define CHECK_RESULT(track, n_regions, change) \
+    check_result(__LINE__, comp, track, n_regions, change)
+    static const char event[] = ROLE_EVENT("00", "01", "{ts}{\\an7\\p1" TOP_BOX);
+    ASS_Library *other_lib = check_alloc(ass_library_init());
+    ass_set_message_cb(other_lib, msg_callback, NULL);
+    ASS_Track *track = create_track(lib, event);
+    ASS_Track *other = create_track(other_lib, event);
+    ASS_Track *empty = create_track(lib, "");
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+
+    // Even if the track is empty, it doesn't work without these
+    CHECK_RESULT(empty, -1, 2);
+    CHECK(strstr(last_error, "size of the frame"));
+    ass_set_frame_size(renderer, WIDTH, HEIGHT);
+    CHECK_RESULT(track, -1, 2);
+    CHECK_RESULT(empty, -1, 2);
+    CHECK(strstr(last_error, "fonts"));
+    ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    CHECK_RESULT(empty, 0, 2);
+    CHECK_RESULT(empty, 0, 0);
+    CHECK_RESULT(track, 1, 2);
+
+    // Compared with the last frame, no matter what failed in between
+    CHECK_RESULT(other, -1, 2);
+    CHECK(strstr(last_error, "library"));
+    CHECK_RESULT(track, 1, 0);
+
+    // No space for the video
+    ass_set_margins(renderer, HEIGHT, 0, 0, 0);
+    CHECK_RESULT(track, 0, 2);
+    CHECK_RESULT(track, 0, 0);
+
+    // Only too large together with margins
+    ass_set_margins(renderer, 0, 0, 0, 0);
+    CHECK(!ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 40000, 40000));
+    CHECK_RESULT(empty, 0, 2);
+    ass_set_margins(renderer, 0, 0, WIDTH / 2, 0);
+    CHECK_RESULT(track, -1, 2);
+    CHECK_RESULT(empty, -1, 2);
+    CHECK(strstr(last_error, "size for a role"));
+    CHECK(!ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 0, 0));
+    CHECK_RESULT(track, 1, 2);
+
+    ass_set_frame_size(renderer, 0, 0);
+    CHECK_RESULT(track, -1, 2);
+
+    ass_compositor_free(comp);
+    ass_renderer_done(renderer);
+    ass_free_track(track);
+    ass_free_track(other);
+    ass_free_track(empty);
+    ass_library_done(other_lib);
+#undef CHECK_RESULT
 }
 
 static bool add_font(ASS_Library *lib, const char *dir, const char *name)
@@ -872,7 +962,8 @@ static void test_role_colors(ASS_Library *lib, ASS_Renderer *renderer)
 #define MULTIPLY  "\xF0\x9F\x94\xB4" // U+1F534
 #define SCREEN    "\xF0\x9F\x94\xB5" // U+1F535
 
-static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
+// Returns false if there are no color glyphs
+static bool test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
 {
     static const struct {
         const char *text;
@@ -896,7 +987,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
         if (!i && !max) {
             printf("Color glyphs are missing, FreeType may lack support for PNG\n");
             free(pixels);
-            return;
+            return false;
         }
         if (error > 0.1 / 255) {
             printf("%s: error of %.3f/255\n", variants[i].text, 255 * error);
@@ -986,6 +1077,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
             break;
         }
     free(pixels);
+    return true;
 }
 
 /**
@@ -1428,6 +1520,31 @@ static void test_text_color(ASS_Library *lib, ASS_Renderer *renderer)
 }
 
 /**
+ * \brief Test that a gradient with a single color fills the same area as others.
+ */
+static void test_single_color(ASS_Library *lib, ASS_Renderer *renderer)
+{
+    float *cone   = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA1", NULL, NULL);
+    float *single = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA4", NULL, NULL);
+    // Repeats an empty range, so nothing must be drawn
+    float *nothing = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA5", NULL, NULL);
+    int n_wrong = 0, n_filled = 0, n_repeated = 0;
+    for (int i = 3; i < N_COMPONENTS; i += 4) {
+        n_filled += single[i] > 0;
+        n_wrong += (cone[i] > 0) != (single[i] > 0);
+        n_repeated += nothing[i] > 0;
+    }
+    CHECK(!n_repeated);
+    if (!n_filled || n_wrong) {
+        printf("gradient with a single color: %d pixels filled, %d wrong\n", n_filled, n_wrong);
+        failures++;
+    }
+    free(cone);
+    free(single);
+    free(nothing);
+}
+
+/**
  * \brief Test glyphs which use the text color in blend modes that aren't linear.
  */
 static void test_text_blending(ASS_Library *lib, ASS_Renderer *renderer)
@@ -1653,6 +1770,52 @@ static void test_reused_memory(ASS_Library *lib, ASS_Renderer *renderer, ASS_Pix
     ass_free_track(track);
 }
 
+/**
+ * \brief Test clipping of color glyphs within a frame of the maximum width.
+ */
+static void test_huge_frame(ASS_Library *lib, const char *font)
+{
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    ass_set_storage_size(renderer, INT_MAX, 1);
+    ass_set_frame_size(renderer, INT_MAX, 1);
+    ass_set_pixel_aspect(renderer, 1);
+    static const struct {
+        const char *tags;
+        bool visible;
+    } tests[] = {
+        // Larger than the frame. Most of it is on the left, so clipping needs
+        // more than the width.
+        { "\\pos(-110000,0)\\fscx20000000\\fscy1500000", true },
+        // Smaller, and completely or partly on the left
+        { "\\pos(-1000,0)\\fscx20000\\fscy1000", false },
+        { "\\pos(-100,0)\\fscx20000\\fscy1000", true },
+        { "\\pos(-100,0)\\fscx20000\\fscy1000\\clip(2147483647,0,2147483647,100)", false },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        char script[1024];
+        int size = snprintf(script, sizeof(script),
+            "[Script Info]\n"
+            "ScriptType: v4.00+\n"
+            "PlayResX: 2147483647\n"
+            "PlayResY: 100\n"
+            "[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize\n"
+            "Style: Default,Test CBDT,100\n"
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\an7%s}" FACE "\n", tests[i].tags);
+        ASS_Track *track = check_alloc(ass_read_memory(lib, script, size, NULL));
+        ass_track_set_feature(track, ASS_FEATURE_COLOR_GLYPHS, 1);
+        if (!!ass_render_frame(renderer, track, 0, NULL) != tests[i].visible) {
+            printf("huge frame: '%s' is%s visible\n", tests[i].tags, tests[i].visible ? " not" : "");
+            failures++;
+        }
+        ass_free_track(track);
+    }
+    ass_renderer_done(renderer);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 2) {
@@ -1703,13 +1866,15 @@ int main(int argc, char *argv[])
     test_role_changes(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
+    test_failures(lib, font);
     test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA8);
     test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA16);
     if (has_color_font) {
         test_color_glyphs(lib, renderer);
         // Everything cached belongs to the old fonts
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
-        test_color_glyphs(lib, renderer);
+        if (test_color_glyphs(lib, renderer))
+            test_huge_frame(lib, font);
         test_border_below(lib, renderer, "Test CBDT");
         test_rounding(lib, renderer);
         test_tint(lib, renderer);
@@ -1718,6 +1883,7 @@ int main(int argc, char *argv[])
 
     if (has_colr_font) {
         test_text_color(lib, renderer);
+        test_single_color(lib, renderer);
         test_border_below(lib, renderer, "Test COLR");
         test_text_blending(lib, renderer);
         test_tint_text_color(lib, renderer);

@@ -37,6 +37,7 @@
 
 static int failures = 0;
 static int n_warnings, n_missing;
+static char last_warning[256];
 
 #define CHECK(cond) \
     do { \
@@ -57,11 +58,16 @@ static void *check_alloc(void *ptr)
 
 static void msg_callback(int level, const char *fmt, va_list va, void *data)
 {
-    (void) va;
     (void) data;
-    if (level <= 2 && strstr(fmt, "Ignoring invalid"))
+    if (level > 2)
+        return;
+    char msg[sizeof(last_warning)];
+    vsnprintf(msg, sizeof(msg), fmt, va);
+    if (strstr(msg, "Ignoring invalid")) {
         n_warnings++;
-    if (level <= 2 && strstr(fmt, "no style named"))
+        strcpy(last_warning, msg);
+    }
+    if (strstr(msg, "no style named"))
         n_missing++;
 }
 
@@ -528,6 +534,8 @@ static void test_api(void)
         { { "PrimaryColour16=&H123456789ABC", "PrimaryColour=&H00030201" }, { 257 * 1, 257 * 2, 257 * 3 } },
         { { "PrimaryColour16=&H123456" }, { 0x5566, 0x3344, 0x1122 } },
         { { "SecondaryColour=&H00030201" }, { 0x5566, 0x3344, 0x1122 } },
+        // Without a value, it's the regular color again
+        { { "PrimaryColour16=" }, { 257 * 0x30, 257 * 0x20, 257 * 0x10 } },
     };
     for (size_t i = 0; i < sizeof(forced) / sizeof(forced[0]); i++) {
         char buf[2][64];
@@ -538,11 +546,19 @@ static void test_api(void)
         }
         ass_set_style_overrides(lib, list);
         track = create_default_track(EVENT("Deep", ""));
+        n_warnings = 0;
         ass_process_force_style(track);
+        // Only once, no matter how many styles there are
+        CHECK(track->n_styles > 1 && n_warnings == !strcmp(list[0], "PrimaryColour16=&H123456"));
         check_color(__LINE__, forced[i].list[0], render_pixel(track, 0, 100, 75), forced[i].color);
         ass_free_track(track);
     }
     ass_set_style_overrides(lib, NULL);
+
+    // Invalid headers are reported completely
+    ass_free_track(create_track_with_info("Style PrimaryColour16: x=Sign,Other",
+                                          "Format: " FORMAT, ""));
+    CHECK(strstr(last_warning, "'Style PrimaryColour16: x=Sign,Other'"));
 }
 
 // Every place where the different colors are used
@@ -556,6 +572,11 @@ static void test_uses(void)
     track = create_default_track(EVENT("Default", "\\kf200\\1hc&H100110021003&\\2hc&H100410051006&"));
     check_color(__LINE__, "\\kf left", render_pixel(track, 1000, 60, 75), COLOR(0x1003, 0x1002, 0x1001));
     check_color(__LINE__, "\\kf right", render_pixel(track, 1000, 140, 75), COLOR(0x1006, 0x1005, 0x1004));
+    ass_free_track(track);
+    // Upside down, so it's filled from right to left
+    track = create_default_track(EVENT("Deep", "\\org(100,75)\\frz180\\kf200"));
+    check_color(__LINE__, "rotated \\kf left", render_pixel(track, 500, 60, 75), SECONDARY16);
+    check_color(__LINE__, "rotated \\kf right", render_pixel(track, 500, 140, 75), PRIMARY16);
     ass_free_track(track);
     track = create_default_track(EVENT("Deep", "\\kt100\\k100"));
     check_color(__LINE__, "\\k before", render_pixel(track, 500, 100, 75), SECONDARY16);
