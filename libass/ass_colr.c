@@ -920,8 +920,10 @@ static void composite_pixel(hb_paint_composite_mode_t mode, uint16_t *dst, const
     if (sa && da) {
         float s[3], b[3], res[3];
         for (int i = 0; i < 3; i++) {
-            s[i] = add_text_color(src[i], src_text, text_color[i]) / (float) sa;
-            b[i] = add_text_color(dst[i], old_text, text_color[i]) / (float) da;
+            // Both parts were rounded separately, so the sum can exceed alpha.
+            // Even the smallest difference would give white a hue.
+            s[i] = FFMIN(add_text_color(src[i], src_text, text_color[i]), sa) / (float) sa;
+            b[i] = FFMIN(add_text_color(dst[i], old_text, text_color[i]), da) / (float) da;
         }
         blend_colors(mode, s, b, res);
         uint32_t both = mul_16bit(sa, da);
