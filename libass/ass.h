@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #include "ass_types.h"
 
-#define LIBASS_VERSION 0x01705007
+#define LIBASS_VERSION 0x01705008
 
 #ifdef __cplusplus
 extern "C" {
@@ -1044,6 +1044,22 @@ int ass_track_is_event_hidden(const ASS_Track *track, int eid);
  * an empty text, so it still can have the role of its style.
  */
 ASS_RegionRole ass_track_get_event_role(const ASS_Track *track, int eid);
+
+/**
+ * \brief Check whether an event contains emoji.
+ * This is for applications which only want to use ASS_FEATURE_COLOR_GLYPHS or
+ * ASS_Compositor for tracks which need them. No renderer is needed.
+ * Only text which is rendered counts, not comments or tags. The rules are those of
+ * ASS_FEATURE_COLOR_GLYPHS, including U+FE0E and U+FE0F. Whether there is a font
+ * with colors is unknown at this point. This also means that symbols which only
+ * have colors because of the requested font aren't detected.
+ * Available since LIBASS_VERSION 0x01705008.
+ * \param track track
+ * \param eid index of the event in track->events
+ * \return 1 if there are emoji, otherwise 0. This is also returned if there is no
+ * event with this index, if it has no text, or if track is NULL.
+ */
+int ass_track_event_has_emoji(const ASS_Track *track, int eid);
 
 /**
  * \brief Deallocate track and all its child objects (styles and events).

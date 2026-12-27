@@ -329,6 +329,8 @@ Color glyphs are disabled by default, as VSFilter doesn't support them. If
   sequence, or if nothing else can be drawn. The latter also applies if the plain
   glyph of an emoji font is empty, as in newer versions of Noto Color Emoji.
 - `U+FE0F` after a character requests colors; `U+FE0E` requests the text color.
+- Applications that only want to enable this for files with emoji can check each event with
+  `ass_track_event_has_emoji()`.
 - Borders, shadows, blur, clips, fades, karaoke and transforms work as usual.
   `\1c` only affects parts of glyphs that use the text color.
 - `\mul&HBBGGRR&` multiplies the inherent colors of glyphs, e.g. to match the lighting of a

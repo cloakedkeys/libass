@@ -62,3 +62,4 @@ ass_track_get_event_role
 ass_track_color_to_sdr
 ass_set_hdr_to_sdr
 ass_compositor_set_role_format
+ass_track_event_has_emoji

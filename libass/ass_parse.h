@@ -35,6 +35,7 @@ unsigned ass_get_next_char(RenderContext *state, char **str);
 char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
                      bool nested);
 bool ass_event_is_explicit(const ASS_Event *event);
+bool ass_event_has_emoji(const ASS_Event *event);
 
 // See ass_parse_markers
 typedef struct {
