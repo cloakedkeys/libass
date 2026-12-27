@@ -177,8 +177,8 @@ static int parse_color16(char *str, uint16_t rgb[3])
 }
 
 /**
- * \brief Parse the value of a field of a style like PrimaryColour16.
- * \return index of the color, or -1 if it's a different field or invalid
+ * \brief Parse a forced color of a style like PrimaryColour16.
+ * \return index of the color, or -1 if it's something else, empty or invalid
  */
 static int parse_style_color16(ASS_Track *track, const char *name,
                                char *value, uint16_t rgb[3])
@@ -189,7 +189,6 @@ static int parse_style_color16(ASS_Track *track, const char *name,
         int res = parse_color16(value, rgb);
         if (res > 0)
             return i;
-        // Can be empty, e.g. if only a later column is used
         if (res < 0)
             ass_msg(track->library, MSGL_WARN, "Ignoring invalid %s: '%s'",
                     style_header_names[i], value);
@@ -1148,19 +1147,10 @@ static int process_style(ASS_Track *track, char *str)
     style->ScaleY = 100.;
 
     int32_t ssa_alpha = 0;
-    uint16_t rgb16[4][3];
-    bool has_rgb16[4] = {0};
 
     while (1) {
         NEXTNAME(q, tname);
         NEXTVAL(p, token);
-
-        uint16_t rgb[3];
-        int color16 = parse_style_color16(track, tname, token, rgb);
-        if (color16 >= 0) {
-            memcpy(rgb16[color16], rgb, sizeof(rgb));
-            has_rgb16[color16] = true;
-        }
 
         PARSE_START
             STARREDSTRVAL(Name)
@@ -1229,9 +1219,6 @@ static int process_style(ASS_Track *track, char *str)
         goto fail;
     if (strcmp(target->Name, "Default") == 0)
         track->default_style = sid;
-    for (int i = 0; i < 4; i++)
-        if (has_rgb16[i])
-            set_style_color16(track, sid, i, rgb16[i]);
     for (size_t i = 0; i < track->parser_priv->n_style_headers; i++)
         apply_style_header(track, sid, track->parser_priv->style_headers + i);
     return 0;

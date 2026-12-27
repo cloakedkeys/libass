@@ -38,11 +38,11 @@
       "description": "16-bit \\1hc..\\4hc hex syntax (BGR order, optional &H/&), 8-bit fallback ordering, last-tag-wins, empty resets, \\r resets, malformed tag rejection, and legacy ass_render_frame() 8-bit rounding."
     },
     {
-      "id": "06_color16_styles_and_empty_cells",
-      "file": "vectors/06_color16_styles_and_empty_cells.ass",
+      "id": "06_color16_style_headers",
+      "file": "vectors/06_color16_style_headers.ass",
       "profile": "A",
-      "spec_sections": ["4.3", "7"],
-      "description": "PrimaryColour16..BackColour16 style columns, empty intermediate cells producing zero warnings, invalid cells producing warnings, C API mutation detection, and alpha independence."
+      "spec_sections": ["2.7", "4.3", "7"],
+      "description": "[Script Info] Style PrimaryColour16..BackColour16 headers: styles with all or only some of the colors, the last header winning, one warning for each empty or invalid value, C API mutation detection, and alpha independence."
     },
     {
       "id": "07_color16_animations_and_karaoke",
@@ -70,7 +70,7 @@
       "file": "vectors/10_style_headers_and_overrides.ass",
       "profile": "A",
       "spec_sections": ["2.4", "2.7", "3.1", "4.3", "7"],
-      "description": "Peak Luminance header, repeatable [Script Info] Style Role and Style *Colour16 headers (Aegisub-safe, ScaledBorderAndShadow unchanged), header-over-column precedence, and selective style overrides following role while preserving explicit positions/clips."
+      "description": "Peak Luminance header, repeatable [Script Info] Style Role and Style *Colour16 headers (Aegisub-safe, ScaledBorderAndShadow unchanged), and selective style overrides following role while preserving explicit positions/clips."
     },
     {
       "id": "11_groups_and_filtering",
