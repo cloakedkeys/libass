@@ -91,7 +91,7 @@ static ASS_Library *lib;
 
 static ASS_Track *read_track(const char *fmt, ...)
 {
-    char buf[8192];
+    char buf[16384];
     va_list va;
     va_start(va, fmt);
     int len = vsnprintf(buf, sizeof(buf), fmt, va);
@@ -806,6 +806,26 @@ static void test_groups(ASS_Renderer *renderer, ASS_Compositor *comp)
     ass_set_style_overrides(lib, NULL);
 }
 
+/**
+ * \brief Test that the number of styles in headers is limited.
+ */
+static void test_many_headers(void)
+{
+    enum { LIMIT = 4096 };
+    for (int too_many = 0; too_many < 2; too_many++) {
+        char names[2 * LIMIT + 1] = "";
+        for (int i = 0; i < LIMIT - 1 + too_many; i++)
+            memcpy(names + 2 * i, "x,", 3);
+        ASS_Track *track = read_track(
+            INFO "Style Role: Typesetting=%sSign\n"
+            "[V4+ Styles]\n" STYLE_FORMAT STYLE("Sign")
+            "[Events]\n" EVENT_FORMAT EVENT("Sign", "", "Text"), names);
+        CHECK(ass_track_get_event_role(track, 0) ==
+              (too_many ? ASS_ROLE_DIALOGUE : ASS_ROLE_TYPESETTING));
+        ass_free_track(track);
+    }
+}
+
 static void test_group_api(ASS_Renderer *renderer)
 {
     ASS_Track *track = check_alloc(ass_new_track(lib));
@@ -1301,6 +1321,7 @@ int main(int argc, char *argv[])
 
     ASS_Renderer *other = create_renderer(font_path);
     test_groups(renderer, comp);
+    test_many_headers();
     test_group_api(renderer);
     test_hidden_events(renderer, other);
     test_steps();
