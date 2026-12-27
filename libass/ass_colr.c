@@ -716,17 +716,18 @@ static void sweep_gradient_func(hb_paint_funcs_t *funcs, void *data,
 {
     // A negative range simply reverses the direction
     double range = end_angle - start_angle;
-    Gradient g = { .type = SWEEP, .x = x0, .y = y0, .angle = start_angle };
-    ColorLine line;
-    if (!init_color_line(data, color_line, &line))
-        return;
     if (fabs(range) < 1e-6) {
-        if (line.extend != HB_PAINT_EXTEND_PAD)
+        // Nothing can be repeated, even if there is only a single color
+        if (hb_color_line_get_extend(color_line) != HB_PAINT_EXTEND_PAD)
             return;
         range = 1e-6;           // a hard edge
     }
-    g.inv_range = 1 / range;
-    fill_gradient(data, &g, &line);
+    Gradient g = {
+        .type = SWEEP, .x = x0, .y = y0, .angle = start_angle, .inv_range = 1 / range,
+    };
+    ColorLine line;
+    if (init_color_line(data, color_line, &line))
+        fill_gradient(data, &g, &line);
 }
 
 

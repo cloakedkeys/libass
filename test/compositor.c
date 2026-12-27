@@ -1438,17 +1438,22 @@ static void test_single_color(ASS_Library *lib, ASS_Renderer *renderer)
 {
     float *cone   = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA1", NULL, NULL);
     float *single = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA4", NULL, NULL);
-    int n_wrong = 0, n_filled = 0;
+    // Repeats an empty range, so nothing must be drawn
+    float *nothing = render_event(lib, renderer, true, "{\\fnTest COLR}\xF0\x9F\x9F\xA5", NULL, NULL);
+    int n_wrong = 0, n_filled = 0, n_repeated = 0;
     for (int i = 3; i < N_COMPONENTS; i += 4) {
         n_filled += single[i] > 0;
         n_wrong += (cone[i] > 0) != (single[i] > 0);
+        n_repeated += nothing[i] > 0;
     }
+    CHECK(!n_repeated);
     if (!n_filled || n_wrong) {
         printf("gradient with a single color: %d pixels filled, %d wrong\n", n_filled, n_wrong);
         failures++;
     }
     free(cone);
     free(single);
+    free(nothing);
 }
 
 /**

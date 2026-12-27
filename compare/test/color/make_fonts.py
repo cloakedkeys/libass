@@ -261,7 +261,7 @@ def build_colr():
         "multiply": polygon(circle(500, 320, 480)), "screen": polygon(circle(500, 320, 480)),
         "sweep": polygon(circle(500, 320, 480)), "cone": polygon(circle(500, 320, 480)),
         "touching": polygon(circle(500, 320, 480)), "nested": polygon(circle(500, 320, 480)),
-        "single": polygon(circle(500, 320, 480)),
+        "single": polygon(circle(500, 320, 480)), "nothing": polygon(circle(500, 320, 480)),
         "sun": polygon(circle(500, 320, 480)), "cloud": polygon(),
         "disc": polygon(circle(500, 320, 480)),
         "eyes": polygon(circle(330, 450, 90), circle(670, 450, 90),
@@ -319,6 +319,8 @@ def build_colr():
             x0=500, y0=320, r0=450, x1=600, y1=400, r1=80)),
         "single": shape("disc", gradient(
             radial, [(0, 1, 1.0)], "reflect", x0=300, y0=200, r0=220, x1=650, y1=450, r1=60)),
+        "nothing": shape("disc", gradient(
+            sweep, [(0, 1, 1.0)], "repeat", centerX=500, centerY=320, startAngle=90, endAngle=90)),
     }
     builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(list(glyphs))
@@ -327,7 +329,7 @@ def build_colr():
                                0x2600: "sun", **{c: "cloud" for c in range(0x2601, 0x260E)},
                                0x1F534: "multiply", 0x1F535: "screen",
                                0x1F7E0: "sweep", 0x1F7E1: "cone", 0x1F7E2: "touching",
-                               0x1F7E3: "nested", 0x1F7E4: "single",
+                               0x1F7E3: "nested", 0x1F7E4: "single", 0x1F7E5: "nothing",
                                0x2B50: "A", 0x31: "A", 0x20E3: "skintone",
                                0x1F3FD: "skintone"})
     builder.setupGlyf(glyphs)
