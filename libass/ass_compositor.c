@@ -1076,6 +1076,13 @@ const ASS_Frame *ass_compositor_render(ASS_Compositor *comp, ASS_Track *track,
     ASS_Image *images = ass_render_frame(renderer, track, now, NULL);
     renderer->settings.hdr_to_sdr = hdr_to_sdr;
     memset(renderer->role_sizes, 0, sizeof(renderer->role_sizes));
+    if (renderer->start_failed) {
+        ass_msg(renderer->library, MSGL_ERR, "Failed to render frame: size or fonts "
+                "not set, track of another library, or size for a role too large");
+        if (detect_change)
+            *detect_change = 2;
+        return NULL;
+    }
     if (comp->render_id != renderer->render_id)
         forget_frame(comp);
 

@@ -3446,23 +3446,30 @@ static bool init_role_frame(FrameGeometry *dst, const FrameGeometry *frame, ASS_
 
 /**
  * \brief Start a new frame
+ * \return false if there is nothing to render, or if it isn't possible. Only the
+ * latter sets start_failed.
  */
 static bool
 ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
                 long long now)
 {
+    render_priv->start_failed = true;
+
     if (!render_priv->settings.frame_width
         && !render_priv->settings.frame_height)
         return false;               // library not initialized
-
-    if (!render_priv->frame.content_width || !render_priv->frame.content_height)
-        return false;               // invalid video rectangle
 
     if (!render_priv->fontselect)
         return false;
 
     if (render_priv->library != track->library)
         return false;
+
+    render_priv->start_failed = false;
+
+    // Can happen for a moment while a window is resized
+    if (!render_priv->frame.content_width || !render_priv->frame.content_height)
+        return false;               // invalid video rectangle
 
     if (track->n_events == 0)
         return false;               // nothing to do
@@ -3499,8 +3506,10 @@ ass_start_frame(ASS_Renderer *render_priv, ASS_Track *track,
 
     for (int role = 0; role < N_ROLES; role++)
         if (!init_role_frame(&render_priv->role_frames[role], &render_priv->frame,
-                             render_priv->role_sizes[role]))
+                             render_priv->role_sizes[role])) {
+            render_priv->start_failed = true;
             return false;
+        }
 
     render_priv->prev_images_root = render_priv->images_root;
     render_priv->images_root = NULL;

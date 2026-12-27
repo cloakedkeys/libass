@@ -743,6 +743,80 @@ static void test_shared_renderer(ASS_Library *lib, ASS_Renderer *renderer)
     ass_free_track(track2);
 }
 
+/**
+ * \brief Check whether rendering works.
+ * \param n_regions expected number of regions, or -1 if it has to fail
+ */
+static void check_result(int line, ASS_Compositor *comp, ASS_Track *track,
+                         int n_regions, int expected_change)
+{
+    int change = -1;
+    const ASS_Frame *frame = ass_compositor_render(comp, track, 0, &change);
+    int n = frame ? count_regions(frame) : -1;
+    if (n != n_regions || change != expected_change) {
+        printf("%s:%d: %d regions and change %d instead of %d and %d\n", __FILE__, line,
+               n, change, n_regions, expected_change);
+        failures++;
+    }
+    ass_frame_unref(frame);
+}
+
+/**
+ * \brief Test that failures are different from frames without regions.
+ */
+static void test_failures(ASS_Library *lib, const char *font)
+{
+#define CHECK_RESULT(track, n_regions, change) \
+    check_result(__LINE__, comp, track, n_regions, change)
+    static const char event[] = ROLE_EVENT("00", "01", "{ts}{\\an7\\p1" TOP_BOX);
+    ASS_Library *other_lib = check_alloc(ass_library_init());
+    ass_set_message_cb(other_lib, msg_callback, NULL);
+    ASS_Track *track = create_track(lib, event);
+    ASS_Track *other = create_track(other_lib, event);
+    ASS_Track *empty = create_track(lib, "");
+    ASS_Renderer *renderer = check_alloc(ass_renderer_init(lib));
+    ASS_Compositor *comp = check_alloc(ass_compositor_new(renderer, ASS_PIXFMT_RGBA8));
+
+    // Even if the track is empty, it doesn't work without these
+    CHECK_RESULT(empty, -1, 2);
+    ass_set_frame_size(renderer, WIDTH, HEIGHT);
+    CHECK_RESULT(track, -1, 2);
+    CHECK_RESULT(empty, -1, 2);
+    ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
+    CHECK_RESULT(empty, 0, 2);
+    CHECK_RESULT(empty, 0, 0);
+    CHECK_RESULT(track, 1, 2);
+
+    // Compared with the last frame, no matter what failed in between
+    CHECK_RESULT(other, -1, 2);
+    CHECK_RESULT(track, 1, 0);
+
+    // No space for the video
+    ass_set_margins(renderer, HEIGHT, 0, 0, 0);
+    CHECK_RESULT(track, 0, 2);
+    CHECK_RESULT(track, 0, 0);
+
+    // Only too large together with margins
+    ass_set_margins(renderer, 0, 0, 0, 0);
+    CHECK(!ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 40000, 40000));
+    CHECK_RESULT(empty, 0, 2);
+    ass_set_margins(renderer, 0, 0, WIDTH / 2, 0);
+    CHECK_RESULT(track, -1, 2);
+    CHECK(!ass_compositor_set_role_size(comp, ASS_ROLE_TYPESETTING, 0, 0));
+    CHECK_RESULT(track, 1, 2);
+
+    ass_set_frame_size(renderer, 0, 0);
+    CHECK_RESULT(track, -1, 2);
+
+    ass_compositor_free(comp);
+    ass_renderer_done(renderer);
+    ass_free_track(track);
+    ass_free_track(other);
+    ass_free_track(empty);
+    ass_library_done(other_lib);
+#undef CHECK_RESULT
+}
+
 static bool add_font(ASS_Library *lib, const char *dir, const char *name)
 {
     char path[4096];
@@ -1703,6 +1777,7 @@ int main(int argc, char *argv[])
     test_role_changes(lib, renderer);
     test_changes(lib, renderer);
     test_shared_renderer(lib, renderer);
+    test_failures(lib, font);
     test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA8);
     test_reused_memory(lib, renderer, ASS_PIXFMT_RGBA16);
     if (has_color_font) {

@@ -375,6 +375,7 @@ struct ass_renderer {
     ASS_Settings settings;
     unsigned renderer_id;       // unique within the library
     int render_id;              // changes with settings
+    bool start_failed;          // last frame couldn't be rendered, unlike an empty one
 
     ASS_Image *images_root;     // rendering result is stored here
     ASS_Image *prev_images_root;
