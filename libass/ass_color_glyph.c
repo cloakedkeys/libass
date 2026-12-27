@@ -1169,11 +1169,12 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
             float size = 0, max_slope = 1;
             const DistanceField *field =
                 get_field(render_priv, src, border, &level, pad, &size, &max_slope);
-            for (int i = 0; i < 2; i++)
-                for (int j = 0; j < 3; j++)
-                    inv[i][j] = ldexp(inv[i][j], -level) + pad[i] * inv[2][j];
-            if (field)
+            if (field) {
+                for (int i = 0; i < 2; i++)
+                    for (int j = 0; j < 3; j++)
+                        inv[i][j] = ldexp(inv[i][j], -level) + pad[i] * inv[2][j];
                 draw_border(engine, bm, field, size, max_slope, inv);
+            }
         } else {
             draw_glyph(engine, bm, src, level, inv);
         }
