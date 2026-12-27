@@ -873,7 +873,8 @@ static void test_role_colors(ASS_Library *lib, ASS_Renderer *renderer)
 #define MULTIPLY  "\xF0\x9F\x94\xB4" // U+1F534
 #define SCREEN    "\xF0\x9F\x94\xB5" // U+1F535
 
-static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
+// Returns false if there are no color glyphs
+static bool test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
 {
     static const struct {
         const char *text;
@@ -897,7 +898,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
         if (!i && !max) {
             printf("Color glyphs are missing, FreeType may lack support for PNG\n");
             free(pixels);
-            return;
+            return false;
         }
         if (error > 0.1 / 255) {
             printf("%s: error of %.3f/255\n", variants[i].text, 255 * error);
@@ -987,6 +988,7 @@ static void test_color_glyphs(ASS_Library *lib, ASS_Renderer *renderer)
             break;
         }
     free(pixels);
+    return true;
 }
 
 /**
@@ -1756,12 +1758,12 @@ int main(int argc, char *argv[])
         test_color_glyphs(lib, renderer);
         // Everything cached belongs to the old fonts
         ass_set_fonts(renderer, font, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
-        test_color_glyphs(lib, renderer);
+        if (test_color_glyphs(lib, renderer))
+            test_huge_frame(lib, font);
         test_border_below(lib, renderer, "Test CBDT");
         test_rounding(lib, renderer);
         test_tint(lib, renderer);
         test_role_colors(lib, renderer);
-        test_huge_frame(lib, font);
     }
 
     if (has_colr_font) {
