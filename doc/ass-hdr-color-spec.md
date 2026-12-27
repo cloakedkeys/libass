@@ -369,8 +369,8 @@ When upscaling video (e.g., 720p/1080p video on a 4K display), rendering adjacen
    - `(0, 0)` is the top-left corner of the video rectangle (frame without `ass_set_margins()`) and always lies on a pixel boundary; `(w, h)` is the bottom-right corner.
    - Regions extending into black bars have negative coordinates or extend past `(w, h)`. Because outer frame edges may fall inside a role pixel, regions may exceed the display frame by less than one role pixel.
    - Players draw a resized region at screen coordinates:
-     $$x = \text{left\_margin} + \text{dst\_x} \cdot \frac{\text{video\_w}}{w}, \quad \text{width} = \text{region\_w} \cdot \frac{\text{video\_w}}{w}$$
-     (and analogously for $y$, $\text{height}$), scaling with bilinear filtering (pixel centers at $+0.5$, edge clamping). Any CPU-scaled covering sign patch (Section 6.3) MUST use the same bilinear filter and half-pixel centers.
+     `x = left_margin + dst_x * video_w / w`, `width = region_w * video_w / w`
+     (and analogously for `y`, `height`), scaling with bilinear filtering (pixel centers at $+0.5$, edge clamping). Any CPU-scaled covering sign patch (Section 6.3) MUST use the same bilinear filter and half-pixel centers.
 2. **Validation & isolation:**
    - Returns `0` on success; returns `-1` without modifying state if `role` is invalid, `w < 0` or `h < 0`, only one of `w`/`h` is `0`, or `w * h` overflows `min(INT_MAX, SIZE_MAX)`. Passing `(0, 0)` restores display resolution.
    - Role sizes belong strictly to `comp` and MUST NOT leak to other compositors sharing the same `ASS_Renderer` or to `ass_render_frame()`.
@@ -393,7 +393,7 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
      - `PQ`: SMPTE ST 2084 EOTF ($10000 \cdot E_{\text{lin}}$).
      - `HLG`: ITU-R BT.2100 inverse OETF per component followed by the luminance-based display OOTF at $L_w = 1000$ cd/m², $\gamma = 1.2$: $L_i = L_w \cdot Y_s^{\gamma - 1} \cdot E_i$, where $Y_s = \sum_j w_j E_j$ uses the script primaries' D65 luminance weights.
    - **BT.2390 max-RGB EETF with knee offset `1.0`:**
-     - If $P \le W$, no compression is applied ($L_{\text{out}} = M$ where $M = \max(L_R, L_G, L_B)$).
+     - If `P <= W`, no compression is applied (`L_out = M`, where `M = max(L_R, L_G, L_B)`).
      - Otherwise, let $m = \text{PQ}(W) / \text{PQ}(P)$ and $x = \text{PQ}(\min(M, P)) / \text{PQ}(P)$. Define the knee point using **knee offset `1.0`** (matching `libplacebo`'s default, rather than ITU-R BT.2390's `0.5` knee `1.5m - 0.5`), clamped below at `0` so dark colors never crush to black under extreme $W/P$ ratios, and the slope at the knee, limited so that the curve never exceeds $m$:
        $$k_s = \max(2m - 1,\; 0), \qquad s = \min\left(1,\; \frac{3(m - k_s)}{1 - k_s}\right)$$
      - For $x > k_s$, let $t = \frac{x - k_s}{1 - k_s}$ and evaluate the Hermite roll-off:
