@@ -47,7 +47,7 @@ cc -std=c99 -O2 -Wall -Wextra -Werror \
 
 Vector `12_color_glyph_mul_tint.ass` automatically loads `color/cbdt.ttf` (or `cbdt.ttf`) from the same directory as `<font-path>` (e.g., `compare/test/color/cbdt.ttf`) and skips cleanly if no CBDT font or FreeType PNG support is available.
 
-Vector `16_emoji_presentation.ass` does the same with `colr/colr.ttf` and `color/text.ttf`, and needs HarfBuzz 7.0 or newer. Vector `15_extradata_markers.ass` requires `LIBASS_VERSION >= 0x01705006`, and the checks of pixel formats per role in vector `13` require `0x01705007`; they are skipped with older headers. A note is printed for everything that is skipped. On a full build (FreeType with PNG support, HarfBuzz >= 7.0, and `LIBASS_VERSION >= 0x01705007`), the runner executes all 572 checks with 0 skips.
+Vector `16_emoji_presentation.ass` does the same with `colr/colr.ttf` and `color/text.ttf`, and needs HarfBuzz 7.0 or newer. Vector `15_extradata_markers.ass` requires `LIBASS_VERSION >= 0x01705006`, and the checks of pixel formats per role in vector `13` require `0x01705007`; they are skipped with older headers. A note is printed for everything that is skipped. On a full build (FreeType with PNG support, HarfBuzz >= 7.0, and `LIBASS_VERSION >= 0x01705007`), the runner executes all 581 checks with 0 skips.
 
 The exit code is `0` when all conformance checks pass, and `1` if any check fails.
 

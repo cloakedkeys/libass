@@ -711,13 +711,16 @@ static void verify_11_groups(ASS_Library *lib, ASS_Renderer *renderer,
     CHECK(v, g3 && !strcmp(g3, "Logos"));
     CHECK(v, !ass_track_get_group(t, 4));
     CHECK(v, !ass_track_get_group(t, -1));
+    CHECK(v, !ass_track_get_group(NULL, 0));
 
-    /* Invalid group names must fail cleanly */
+    /* Invalid track or group names must fail cleanly */
+    CHECK(v, ass_track_set_group_hidden(NULL, "Dialogue", 1) < 0);
     CHECK(v, ass_track_set_group_hidden(t, NULL, 1) < 0);
     CHECK(v, ass_track_set_group_hidden(t, "", 1) < 0);
     CHECK(v, ass_track_set_group_hidden(t, "a=b", 1) < 0);
     CHECK(v, ass_track_set_group_hidden(t, "a\\b", 1) < 0);
     CHECK(v, ass_track_set_group_hidden(t, "a}", 1) < 0);
+    CHECK(v, ass_track_is_event_hidden(NULL, 0) == 0);
 
     /* Render t=500ms with all 4 lines visible: Song at bottom, Hello pushed above it */
     int change = -1;
@@ -1437,10 +1440,10 @@ static void find_colors(const float *canvas, bool *visible, bool *white, bool *c
     *visible = *white = *colored = false;
     for (size_t i = 0; i < 320 * 180 * 4; i += 4) {
         const float *p = canvas + i;
-        if (p[3] < 0.9f)
+        if (p[3] < 0.5f)
             continue;
         *visible = true;
-        if (p[0] < p[3] - 0.2f || p[1] < p[3] - 0.2f || p[2] < p[3] - 0.2f)
+        if (p[0] < p[3] - 0.15f || p[1] < p[3] - 0.15f || p[2] < p[3] - 0.15f)
             *colored = true;
         else
             *white = true;
@@ -1464,6 +1467,7 @@ static void verify_16_emoji(const char *dir, const char *font_path)
         MIXED,      /* 9s: U+1F601 U+2764 */
         COLORED,    /* 10s: U+1F600 U+1F3FD, the requested font only has the first */
         COLORED,    /* 11s: U+1F600 of a substitute for a missing font */
+        COLORED,    /* 12s: U+1F600 of a substitute sharing a prefix with a missing font */
     };
     const int n = sizeof(expected) / sizeof(expected[0]);
     const size_t size = 320 * 180 * 4 * sizeof(float);

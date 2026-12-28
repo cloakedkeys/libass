@@ -12,6 +12,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 Style: Other,No Such Font,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
 Style: Requested,Test Text,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
 Style: Color,Test COLR,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
+Style: Prefix,Test Text Extra,60,&H00FFFFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -39,3 +40,5 @@ Dialogue: 0,0:00:09.00,0:00:10.00,Other,,0,0,0,,😁❤
 Dialogue: 0,0:00:10.00,0:00:11.00,Requested,,0,0,0,,😀🏽
 ; t=11.0s: "Test Text" also replaces the missing font, but wasn't requested -> colors
 Dialogue: 0,0:00:11.00,0:00:12.00,Other,,0,0,0,,😀
+; t=12.0s: missing font sharing a prefix with fallback "Test Text" wasn't requested -> colors
+Dialogue: 0,0:00:12.00,0:00:13.00,Prefix,,0,0,0,,😀

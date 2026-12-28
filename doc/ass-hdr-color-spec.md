@@ -2,7 +2,7 @@
 
 **Version:** 1.3 (Draft)  
 **Status:** Experimental Reference Specification — currently implemented only in the `cloakedkeys` reference forks (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`, `cloakedkeys/Aegisub`), not yet upstream  
-**Date:** 2026-12-26  
+**Date:** 2026-12-28  
 
 ---
 
@@ -191,14 +191,14 @@ Content groups allow players to independently hide or show categories of lines (
 3. **Enumeration API (`ass_track_get_group(track, index)`):**
    - Index `0` MUST always return `"Dialogue"` and index `1` MUST always return `"Signs"` (even on an empty track).
    - Custom groups follow at indices `2..` in discovery order (case of first occurrence preserved), up to a cap of `256` custom groups.
-   - Negative indices or out-of-range indices MUST return `NULL`. Returned pointers MUST remain valid and indices stable until `ass_free_track(track)`.
+   - `track == NULL`, negative indices, or out-of-range indices MUST return `NULL`. Returned pointers MUST remain valid and indices stable until `ass_free_track(track)`.
 4. **Hiding API (`ass_track_set_group_hidden(track, name, hidden)`):**
-   - Returns `0` on success, negative on invalid name (`NULL`, empty, or containing `=`, `\`, `}`) or allocation failure.
+   - Returns `0` on success, negative if `track == NULL`, the name is invalid (`NULL`, empty, or containing `=`, `\`, `}`), or on allocation failure.
    - MAY be called before the group has been seen in the track (essential for streaming/Matroska) and after manual track edits.
    - Hidden events MUST be skipped prior to layout and collision placement so remaining lines render identically to a track omitting those events.
    - Changing the hidden set MUST reset stored event collision positions (`render_priv`) and report `detect_change = 2` on the next affected render (both `ass_render_frame()` and `ass_compositor_render()`).
 5. **Event visibility query & stepping (`LIBASS_VERSION >= 0x01705003`):**
-   - `ass_track_is_event_hidden(track, index)` MUST return `1` if `track->events[index]` belongs to a currently hidden group and `0` otherwise. Invalid indices (`index < 0` or `index >= track->n_events`) MUST return `0`. An event with `Text == NULL` MUST be treated like empty text (still resolving its style's group or default `"Dialogue"`).
+   - `ass_track_is_event_hidden(track, index)` MUST return `1` if `track->events[index]` belongs to a currently hidden group and `0` otherwise. `track == NULL` or invalid indices (`index < 0` or `index >= track->n_events`) MUST return `0`. An event with `Text == NULL` MUST be treated like empty text (still resolving its style's group or default `"Dialogue"`).
    - `ass_step_sub()` MUST skip hidden events when stepping forward or backward, and MUST stay at the last visible event rather than wrapping if fewer than `|movement|` visible events remain.
    - Players exposing plaintext/timing features (e.g., `sub-text`, `sub-start`/`sub-end`, `sub-lines`, `sub-seek`, `--sub-fix-timing`, `--sub-ass=no`, `--sub-ass-override=strip`) SHOULD consult `ass_track_is_event_hidden()` so hidden groups are omitted consistently.
 
@@ -267,7 +267,7 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
 
 When `ASS_FEATURE_COLOR_GLYPHS` is enabled on an `ASS_Track` (off by default in the library to preserve legacy compatibility; players drawing with `ASS_Compositor` SHOULD enable it by default, see Section 6.2):
 
-1. **Supported OpenType tables:** `CBDT`/`CBLC` (PNG bitmap strikes), `sbix` (PNG bitmap strikes), `COLR`v0 (layered palette glyphs), and `COLR`v1 (paint graph with linear/radial/sweep gradients, transforms, clips, all 28 Porter-Duff/separable/non-separable blend modes, and `0xFFFF` foreground text color).
+1. **Supported OpenType tables:** `CBDT`/`CBLC` (PNG bitmap strikes), `sbix` (PNG bitmap strikes), `COLR`v0 (layered palette glyphs), and `COLR`v1 (paint graph with linear/radial/sweep gradients, transforms, clips, all 28 Porter-Duff/separable/non-separable blend modes, and `0xFFFF` foreground text color). In `COLR`v1, `PaintComposite` groups suspend enclosing clip masks while painting children and composite using `(1 - m) * dst + m * composite(mode, dst, src)` on pop; inverted or empty `ClipBox` rectangles clip out all content, and non-integer axis-aligned `ClipBox` edges are antialiased.
 2. **Color source tagging:** Inherent font colors are always sRGB (`ASS_COLOR_FONT`) and MUST NOT be subject to `YCbCr Matrix` color mangling. Script-colored text, borders, shadows, and COLR `0xFFFF` layers remain `ASS_COLOR_SCRIPT` (except inside non-linear COLRv1 blend modes, where `0xFFFF` blends in sRGB prior to player color conversion).
 3. **Unicode emoji handling:** Variation selectors `U+FE0E` (monochrome text preference) and `U+FE0F` (emoji color preference), ZWJ sequences, Fitzpatrick skin-tone modifiers, regional indicator flags, and keycap sequences MUST be kept intact across shaping runs (including emoji-only lines).
 4. **Legacy API:** `ass_render_frame()` continues to return monochrome masks only; color glyphs require `ASS_Compositor`.
@@ -301,7 +301,7 @@ The first matching rule applies:
 
 1. **Symbols remain unchanged:** Many existing scripts use symbols such as `★`, `♥`, or `♪` in complex signs. For the final row, fonts MUST be searched in the same order as when the feature is disabled, even if an emoji font is already active for another character.
 2. **No invisible glyphs:** If the glyph selected by these rules has no visible outline without its inherent colors, or if no monochrome glyph exists, the color glyph MUST be used, even with `U+FE0E`. This applies to bitmap fonts and to `COLR` fonts with empty monochrome outlines (such as newer versions of Noto Color Emoji).
-3. **Requested font:** This rule applies only if the requested font actually exists; a fallback substitute for a missing font is not considered requested by name. Consequently, `Fontname: DejaVu Sans` retains DejaVu Sans's monochrome 😀, whereas a font lacking that character falls back to a color glyph.
+3. **Requested font:** This rule applies only if font selection actually matched the requested font (not a prefix heuristic against a substitute's family name); a fallback substitute for a missing font MUST NOT be considered requested by name, even when the missing font shares a name prefix with the substitute (or when the substitute is a hybrid monochrome/`COLR` font). Consequently, `Fontname: DejaVu Sans` retains DejaVu Sans's monochrome 😀, whereas a missing font or a font lacking that character falls back to a color glyph.
 4. **Extended emoji range:** Renderers MAY treat all code points in `U+1F1E6`..`U+1FAFF` as `Emoji_Presentation=Yes`. The reference implementation does so because the remaining code points in that range are either commonly shown as emoji or rarely present in emoji fonts.
 5. **Selective compositor activation:** Players that use the compositor only for certain scripts (Section 6.2) SHOULD check specifically for the characters in the fifth row and for `U+FE0F`. A broader search (e.g., for all symbols) would trigger unnecessary overhead on complex signs without benefit.
 
