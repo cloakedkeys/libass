@@ -52,7 +52,7 @@ static inline void add_sample(uint64_t sum[2], const ColorSampler *s, int32_t x,
     int32_t x0 = x >> 8, y0 = y >> 8;
     if (x0 > s->max_x || y0 > s->max_y)
         return;
-    const uint8_t *pix = s->pixels + y0 * s->stride + SRC_SIZE * x0;
+    const uint8_t *pix = s->pixels + y0 * s->stride + (ptrdiff_t) SRC_SIZE * x0;
     uint64_t tl = read_pixel(pix), tr = read_pixel(pix + SRC_SIZE);
     pix += s->stride;
     uint64_t bl = read_pixel(pix), br = read_pixel(pix + SRC_SIZE);
@@ -77,12 +77,12 @@ void ass_sample_color_c(uint8_t *const dst[N_SAMPLED_PLANES],
         for (int j = 0; j < count; j++)
             add_sample(sum, sampler, pos_x[i] + samples->x[j], pos_y[i] + samples->y[j]);
 
-        uint8_t res[SRC_SIZE];
+        uint8_t res[N_SAMPLED_PLANES];
         uint16_t parts[2][4];
         memcpy(parts, sum, sizeof(parts));
         const uint16_t one = 1;
         bool little_endian = *(const uint8_t *) &one;
-        for (int j = 0; j < SRC_SIZE; j++)
+        for (int j = 0; j < N_SAMPLED_PLANES; j++)
             res[j] = (parts[little_endian ? j & 1 : ~j & 1][j >> 1] + count / 2) >> samples->order;
 
         // Both parts of alpha were rounded separately
@@ -121,7 +121,7 @@ void ass_sample_border_c(uint8_t *dst, const DistanceSampler *sampler,
     for (size_t i = 0; i < n; i++) {
         int32_t x = pos_x[i], y = pos_y[i], grad[2];
         int32_t depth = (params->size - sample_distance(sampler, x, y)) >> params->depth_shift;
-        if (abs(depth) >= MAX_BORDER_DEPTH) {
+        if (depth <= -MAX_BORDER_DEPTH || depth >= MAX_BORDER_DEPTH) {
             dst[i] = depth > 0 ? 255 : 0;
             continue;
         }
