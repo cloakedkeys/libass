@@ -21,6 +21,7 @@
 
 #include "checkasm.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #define MAX_WIDTH 70
@@ -57,7 +58,7 @@ static void check_sample_color(SampleColorFunc func)
     }
     SamplePattern samples;
     ColorSampler sampler = { .pixels = src, .stride = STRIDE, .max_x = W, .max_y = H };
-    int32_t pos_x[COLOR_BLOCK_SIZE], pos_y[COLOR_BLOCK_SIZE];
+    int32_t pos_x[COLOR_BLOCK_SIZE + 1], pos_y[COLOR_BLOCK_SIZE + 1];
     declare_func(void,
                  uint8_t *const *dst,
                  const ColorSampler *sampler, const SamplePattern *samples,
@@ -71,21 +72,28 @@ static void check_sample_color(SampleColorFunc func)
                 else
                     memset(src, 255, sizeof(src));
                 samples = (SamplePattern) { .order = order };
-                int spread = round % 5 ? 512 : 1 << 28;
+                bool all_inside = round % 4 == 0;
+                int spread = all_inside ? 256 : round % 5 ? 512 : 1 << 28;
                 for (int i = 0; i < 1 << order; i++) {
                     samples.x[i] = (int) (rnd() & (2 * spread - 1)) - spread;
                     samples.y[i] = (int) (rnd() & (2 * spread - 1)) - spread;
                 }
-                // Also positions outside of the source
+                // Include rounds where all 8 pixels stay inside (unmasked fast path)
+                // as well as positions outside of the source
                 for (int i = 0; i < COLOR_BLOCK_SIZE; i++) {
-                    pos_x[i] = (int) ((unsigned) rnd() % (256 * (W + 8))) - 256 * 4;
-                    pos_y[i] = (int) ((unsigned) rnd() % (256 * (H + 8))) - 256 * 4;
+                    if (all_inside) {
+                        pos_x[i + 1] = 256 + (int) ((unsigned) rnd() % (256 * (W - 2)));
+                        pos_y[i + 1] = 256 + (int) ((unsigned) rnd() % (256 * (H - 2)));
+                    } else {
+                        pos_x[i + 1] = (int) ((unsigned) rnd() % (256 * (W + 8))) - 256 * 4;
+                        pos_y[i + 1] = (int) ((unsigned) rnd() % (256 * (H + 8))) - 256 * 4;
+                    }
                 }
                 size_t n = round % 3 ? COLOR_BLOCK_SIZE : (unsigned) rnd() % COLOR_BLOCK_SIZE;
                 fill_random(dst_ref, sizeof(dst_ref));
                 memcpy(dst_new, dst_ref, sizeof(dst_ref));
-                call_ref(ref, &sampler, &samples, pos_x, pos_y, n);
-                call_new(new, &sampler, &samples, pos_x, pos_y, n);
+                call_ref(ref, &sampler, &samples, pos_x + 1, pos_y + 1, n);
+                call_new(new, &sampler, &samples, pos_x + 1, pos_y + 1, n);
                 if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                     fail();
                     break;
@@ -109,7 +117,7 @@ static void check_sample_border(SampleBorderFunc func)
     enum { MAX_W = 40, MAX_H = 20 };
     int16_t dist[MAX_W * MAX_H];
     uint8_t dst_ref[COLOR_BLOCK_SIZE + 4], dst_new[COLOR_BLOCK_SIZE + 4];
-    int32_t pos_x[COLOR_BLOCK_SIZE], pos_y[COLOR_BLOCK_SIZE];
+    int32_t pos_x[COLOR_BLOCK_SIZE + 1], pos_y[COLOR_BLOCK_SIZE + 1];
     DistanceSampler sampler = { .dist = dist, .w = MAX_W, .h = MAX_H };
     BorderParams params;
     declare_func(void,
@@ -149,22 +157,22 @@ static void check_sample_border(SampleBorderFunc func)
                 params.size >>= rnd() & 7;
             if (round % 11 == 0)
                 params.size = ((round & 2 ? 0 : 100) << 16) + (rnd() & 0xFF);
-            params.shift = 8 + (unsigned) rnd() % 24;
-            params.depth_shift = params.shift - (unsigned) rnd() % 9;
+            params.shift = (unsigned) rnd() % 32;
+            params.depth_shift = params.shift - (unsigned) rnd() % (params.shift < 9 ? params.shift + 1 : 9);
             for (int i = 0; i < 2; i++) {
                 int spread = round % 7 ? 512 : 1 << 28;
                 params.dx[i] = (int) (rnd() & (2 * spread - 1)) - spread;
                 params.dy[i] = (int) (rnd() & (2 * spread - 1)) - spread;
             }
             for (int i = 0; i < COLOR_BLOCK_SIZE; i++) {
-                pos_x[i] = (int) ((unsigned) rnd() % (256 * (MAX_W + 8))) - 256 * 4;
-                pos_y[i] = (int) ((unsigned) rnd() % (256 * (MAX_H + 8))) - 256 * 4;
+                pos_x[i + 1] = (int) ((unsigned) rnd() % (256 * (MAX_W + 8))) - 256 * 4;
+                pos_y[i + 1] = (int) ((unsigned) rnd() % (256 * (MAX_H + 8))) - 256 * 4;
             }
             size_t n = round % 3 ? COLOR_BLOCK_SIZE : (unsigned) rnd() % COLOR_BLOCK_SIZE;
             fill_random(dst_ref, sizeof(dst_ref));
             memcpy(dst_new, dst_ref, sizeof(dst_ref));
-            call_ref(dst_ref + 1, &sampler, &params, pos_x, pos_y, n);
-            call_new(dst_new + 1, &sampler, &params, pos_x, pos_y, n);
+            call_ref(dst_ref + 1, &sampler, &params, pos_x + 1, pos_y + 1, n);
+            call_new(dst_new + 1, &sampler, &params, pos_x + 1, pos_y + 1, n);
             if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                 fail();
                 break;
@@ -215,10 +223,15 @@ static void check_add_color_planes(AddColorPlanesFunc func)
                     dst_ref[1][pos + 1] = 200;
                     src[1][pos + 3] = 100;
                     src[0][pos + 3] = text ? 100 : 0;
+                } else if (round % 7 == 0) {
+                    // Exercise all-zero SIMD fast-skip for both text and color modes
+                    memset(src, 0, sizeof(src));
                 }
                 memcpy(dst_new, dst_ref, sizeof(dst_ref));
-                for (int i = 0; i < 5; i++)
-                    in[i] = i && text ? NULL : src[i] + 3;
+                in[0] = src[0] + 3;
+                in[1] = text ? NULL : src[1] + 3;
+                for (int i = 2; i < 5; i++)
+                    in[i] = !in[1] || (round % 11 == 0 && (rnd() & 1)) ? NULL : src[i] + 3;
                 size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
                 call_ref(ref, in, width);
                 call_new(new, in, width);
@@ -227,11 +240,12 @@ static void check_add_color_planes(AddColorPlanesFunc func)
                     break;
                 }
             }
-            memset(dst_new, 0, sizeof(dst_new));
+            for (int i = 0; i < 5; i++)
+                in[i] = i && text ? NULL : src[i] + 3;
             memset(src, 1, sizeof(src));
             if (!text)
                 memset(src[0], 0, sizeof(src[0]));
-            bench_new(new, in, 64);
+            bench_new_prepare(memset(dst_new, 0, sizeof(dst_new)), new, in, 64);
         }
     }
     report("add_color_planes");
@@ -260,9 +274,18 @@ static void check_blend_mask(BlendMaskFunc func)
             size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
             size_t height = (unsigned) rnd() % (HEIGHT + 1);
             int offset = 1 + (rnd() & 3);
-            call_ref(dst_ref + offset, 4 * (MAX_WIDTH + 3), src + 1, MAX_WIDTH + 5,
+            ptrdiff_t dst_stride = 4 * (MAX_WIDTH + 3);
+            ptrdiff_t src_stride = MAX_WIDTH + 5;
+            size_t dst_start = offset, src_start = 1;
+            if (round % 5 == 0) {
+                dst_start += (HEIGHT - 1) * (size_t) dst_stride;
+                src_start += (HEIGHT - 1) * (size_t) src_stride;
+                dst_stride = -dst_stride;
+                src_stride = -src_stride;
+            }
+            call_ref(dst_ref + dst_start, dst_stride, src + src_start, src_stride,
                      width, height, color, opacity);
-            call_new(dst_new + offset, 4 * (MAX_WIDTH + 3), src + 1, MAX_WIDTH + 5,
+            call_new(dst_new + dst_start, dst_stride, src + src_start, src_stride,
                      width, height, color, opacity);
             if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                 fail();
@@ -292,8 +315,9 @@ static void check_mix_colors(MixColorsFunc func)
             memcpy(dst_new, dst_ref, sizeof(dst_ref));
             fill_random_16bit(color, 4);
             size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
-            call_ref(dst_ref + 4, in, color, width);
-            call_new(dst_new + 4, in, color, width);
+            int offset = 1 + (rnd() & 3);
+            call_ref(dst_ref + offset, in, color, width);
+            call_new(dst_new + offset, in, color, width);
             if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                 fail();
                 break;
@@ -322,7 +346,7 @@ static void check_add_converted_colors(AddConvertedColorsFunc func)
     static const char *const names[] = {
         "add_converted_colors", "add_converted_colors_opaque", "add_converted_colors_empty",
     };
-    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    static const int steps[3] = COLOR_TABLE_STEPS;
     for (int type = 0; type < 3; type++) {
         if (check_func(func, "%s", names[type])) {
             for (int round = 0; round < 10 * ROUNDS; round++) {
@@ -330,11 +354,18 @@ static void check_add_converted_colors(AddConvertedColorsFunc func)
                     fill_random_16bit(table, 4 * TABLE_SIZE);
                     for (int i = 0; i < TABLE_SIZE; i++)
                         table[4 * i + 3] = 0;
-                    fill_random_16bit(positions.root[0], 3 * 256);
+                    for (int c = 0; c < 3; c++)
+                        fill_random_16bit(positions.root[c], 256);
                     fill_random_16bit(positions.inverse_root, 256);
-                    for (int i = 0; i < 3 * 256; i++)
-                        positions.opaque[i / 256][i % 256] =
-                            get_color_position(positions.root[i / 256][i % 256], steps[i / 256]);
+                    // Explicitly exercise the 0x7FFF / 0x8000 piecewise threshold
+                    positions.inverse_root[1] = 4096;
+                    positions.root[0][1] = 0x7FFF;
+                    positions.root[1][1] = 0x8000;
+                    positions.root[2][1] = 0x8001;
+                    for (int c = 0; c < 3; c++)
+                        for (int v = 0; v < 256; v++)
+                            positions.opaque[c][v] =
+                                get_color_position(positions.root[c][v], steps[c]);
                 }
                 fill_random(src, sizeof(src));
                 // Same fractions, and pixels which are handled differently
@@ -343,11 +374,16 @@ static void check_add_converted_colors(AddConvertedColorsFunc func)
                 for (int x = 0; x < MAX_WIDTH + 1; x++)
                     if (type || (rnd() & 1))
                         src[0][x] = type ? type == 1 ? 255 : 0 : rnd() & 1 ? 255 : 0;
+                if (!type && round % 13 == 0) {
+                    for (int i = 0; i < 4; i++)
+                        src[i][1] = 1;
+                }
                 fill_random_16bit(dst_ref, 4 * (MAX_WIDTH + 2));
                 memcpy(dst_new, dst_ref, sizeof(dst_ref));
                 size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
-                call_ref(dst_ref + 4, in, table, &positions, width);
-                call_new(dst_new + 4, in, table, &positions, width);
+                int offset = 1 + (rnd() & 3);
+                call_ref(dst_ref + offset, in, table, &positions, width);
+                call_new(dst_new + offset, in, table, &positions, width);
                 if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                     fail();
                     break;
@@ -361,28 +397,29 @@ static void check_add_converted_colors(AddConvertedColorsFunc func)
 
 static void check_blend_pixels(BlendPixelsFunc func)
 {
-    uint16_t src[4 * (MAX_WIDTH + 1)], opacity[MAX_WIDTH + 1];
+    uint16_t src[4 * (MAX_WIDTH + 2)], opacity[MAX_WIDTH + 1];
     uint16_t dst_ref[4 * (MAX_WIDTH + 2)], dst_new[4 * (MAX_WIDTH + 2)];
     declare_func(void,
                  uint16_t *dst, const uint16_t *src, const uint16_t *opacity, size_t width);
 
     if (check_func(func, "blend_pixels")) {
         for (int round = 0; round < 10 * ROUNDS; round++) {
-            fill_random_16bit(src, 4 * (MAX_WIDTH + 1));
+            fill_random_16bit(src, 4 * (MAX_WIDTH + 2));
             if (round & 1)
                 memset(src + 4 * (rnd() & 31), 0, 128);
             fill_random_16bit(opacity, MAX_WIDTH + 1);
             fill_random_16bit(dst_ref, 4 * (MAX_WIDTH + 2));
             memcpy(dst_new, dst_ref, sizeof(dst_ref));
             size_t width = (unsigned) rnd() % (MAX_WIDTH + 1);
-            call_ref(dst_ref + 4, src + 4, opacity + 1, width);
-            call_new(dst_new + 4, src + 4, opacity + 1, width);
+            int offset = 1 + (rnd() & 3);
+            call_ref(dst_ref + offset, src + offset, opacity + 1, width);
+            call_new(dst_new + offset, src + offset, opacity + 1, width);
             if (memcmp(dst_ref, dst_new, sizeof(dst_ref))) {
                 fail();
                 break;
             }
         }
-        fill_random_16bit(src, 4 * (MAX_WIDTH + 1));
+        fill_random_16bit(src, 4 * (MAX_WIDTH + 2));
         bench_new(dst_new, src, opacity, 64);
     }
     report("blend_pixels");

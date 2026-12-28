@@ -658,7 +658,7 @@ static bool init_conversion(ASS_Compositor *comp, ASS_RegionRole role, const uin
             positions->inverse_root[alpha] = sqrtf(255.f / alpha) * (1 << 12) + 0.5f;
     }
 
-    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    static const int steps[3] = COLOR_TABLE_STEPS;
     for (int i = 0; i < 3; i++) {
         if (comp->positions && comp->positions_mul[i] == mul[i])
             continue;

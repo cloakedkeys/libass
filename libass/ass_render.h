@@ -369,12 +369,6 @@ static inline bool is_screen_geometry(const FrameGeometry *frame)
     return frame->scale_x == 1 && frame->scale_y == 1 && !frame->offset_x && !frame->offset_y;
 }
 
-static inline bool is_hdr_track(const ASS_Track *track)
-{
-    return track->TransferFunction == ASS_TRANSFER_PQ ||
-           track->TransferFunction == ASS_TRANSFER_HLG;
-}
-
 struct ass_renderer {
     ASS_Library *library;
     FT_Library ftlibrary;
@@ -409,6 +403,8 @@ struct ass_renderer {
     CacheStore cache;
 
     BitmapEngine engine;
+    void *colr_paint_funcs;     // cached immutable hb_paint_funcs_t for rendering
+    void *colr_bounds_funcs;    // cached immutable hb_paint_funcs_t for bounds
 
     ASS_Style user_override_style;
 };

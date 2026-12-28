@@ -154,6 +154,8 @@ INIT_YMM avx2
     %define selectors select_dword
 cglobal sample_color, 6,10,16, 3 * 32
     DECLARE_REG_TMP 6,7
+    test r5, r5
+    jz .ret
 %else
     %define sums(i)   [rsp + (3 + i) * 32]
     %define zero      [rsp +  7 * 32]
@@ -167,6 +169,8 @@ cglobal sample_color, 6,10,16, 3 * 32
     %define count     r4
 cglobal sample_color, 5,6,8, 17 * 32
     DECLARE_REG_TMP 0,5
+    cmp dword r5m, 0
+    jz .ret
     movu m0, [r3]
     movu m1, [r4]
     mova [pos_x], m0
@@ -295,7 +299,7 @@ cglobal sample_color, 5,6,8, 17 * 32
     mov r5, r5m
 %endif
     cmp r5, 8
-    jl .partial
+    jb .partial
     mov r1, [r0 + 0 * gprsize]
     mov r2, [r0 + 1 * gprsize]
     mov r3, [r0 + 2 * gprsize]
@@ -308,6 +312,7 @@ cglobal sample_color, 5,6,8, 17 * 32
     mov r2, [r0 + 5 * gprsize]
     movq   [r1], xm2
     movhps [r2], xm2
+.ret:
     RET
 
 .partial:
@@ -380,9 +385,13 @@ cglobal sample_color, 5,6,8, 17 * 32
 %if ARCH_X86_64
 cglobal sample_border, 6,8,8, 4 * 32
     DECLARE_REG_TMP 6,7
+    test r5, r5
+    jz .ret
 %else
 cglobal sample_border, 5,6,8, 4 * 32
     DECLARE_REG_TMP 0,5
+    cmp dword r5m, 0
+    jz .ret
 %endif
     LEA t1, border_consts
     vpbroadcastd m0, [r1 + gprsize]
@@ -479,8 +488,9 @@ cglobal sample_border, 5,6,8, 4 * 32
     mov r5, r5m
 %endif
     cmp r5, 8
-    jl .partial
+    jb .partial
     movq [r0], xm0
+.ret:
     RET
 
 .partial:
@@ -522,7 +532,7 @@ cglobal add_color_planes, 3,7,4
 .width_loop:
     lea t2, [r3 + mmsize]
     cmp t2, width
-    jg .rest
+    ja .rest
     mov t0, [src_array]
     mov t1, [src_array + gprsize]
     movu m0, [t0 + r3]
@@ -573,7 +583,7 @@ cglobal add_color_planes, 3,7,4
 .rest:
     mov limit, width
     cmp r3, limit
-    jl .pixel_loop
+    jb .pixel_loop
     RET
 
     ; Overlapping glyphs, which is rare
@@ -621,7 +631,7 @@ cglobal add_color_planes, 3,7,4
 .next_pixel:
     inc r3
     cmp r3, limit
-    jl .pixel_loop
+    jb .pixel_loop
     jmp .width_loop
 %endmacro
 
@@ -740,18 +750,12 @@ cglobal blend_mask, 6,7,8
     mov r6, r6mp
     BCASTQ 5, [r6]
     ; (opacity * (257 << 8) + 127) / 255
-    imul r6d, dword r7m, 258
-    movd xm6, r6d
-    mov r6d, r7m
-    add r6d, 64
-    shr r6d, 7
-    movd xm0, r6d
-    paddd xm6, xm0
-%if mmsize == 32
-    vpbroadcastd m6, xm6
-%else
-    pshufd m6, m6, q0000
-%endif
+    mov t0d, r7m
+    imul r6d, t0d, 258
+    add t0d, 64
+    shr t0d, 7
+    add r6d, t0d
+    BCASTD 6, r6d
     LOAD_7FFF 7
     lea r0, [r0 + 8 * r4]
     add r2, r4
@@ -803,7 +807,7 @@ cglobal blend_mask, 6,7,8
     add r0, r1
     add r2, r3
     dec r5mp
-    jg .height_loop
+    jnz .height_loop
 .end:
     RET
 %endmacro
@@ -828,15 +832,10 @@ cglobal mix_colors, 4,7,8
     DECLARE_REG_TMP 0
 %endif
     ; The factor for alpha is always 1
-    movq xm6, [r2]
-    pcmpeqw xm0, xm0
-    psllq xm0, 48
-    por xm6, xm0
-%if mmsize == 32
-    vpbroadcastq m6, xm6
-%else
-    punpcklqdq m6, m6
-%endif
+    BCASTQ 6, [r2]
+    pcmpeqw m0, m0
+    psllq m0, 48
+    por m6, m0
     LOAD_7FFF 7
 
     lea r0, [r0 + 8 * r3]

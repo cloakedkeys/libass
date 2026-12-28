@@ -982,18 +982,22 @@ static char *select_font(ASS_FontSelector *priv,
  * \param code: the character that should be present in the font, can be 0
  * \param color_only in: only look for fonts with inherent colors, regardless of name;
  *                   out: set if nothing else was found
+ * \param is_requested out: optional, set if the requested font name matched directly
  * \return font file path
 */
 char *ass_font_select(ASS_FontSelector *priv,
                       const ASS_Font *font, int *index, char **postscript_name,
                       int *uid, ASS_FontStream *data, uint32_t code,
-                      bool *color_only)
+                      bool *color_only, bool *is_requested)
 {
     char *res = 0;
     const char *family = font->desc.family.str;  // always zero-terminated
     unsigned bold = font->desc.bold;
     unsigned italic = font->desc.italic;
     ASS_FontProvider *default_provider = priv->default_provider;
+
+    if (is_requested)
+        *is_requested = false;
 
     // Fonts which have nothing but colors are the last resort, unless requested by name
     ASS_FontDesc desc = font->desc;
@@ -1006,9 +1010,12 @@ char *ass_font_select(ASS_FontSelector *priv,
             return NULL;    // will be called again without color_only
     }
 
-    if (!res && family && *family)
+    if (!res && family && *family) {
         res = select_font(priv, family, false, &desc, index,
                 postscript_name, uid, data, code);
+        if (res && is_requested)
+            *is_requested = true;
+    }
 
     if (!res && priv->family_default) {
         res = select_font(priv, priv->family_default, false,

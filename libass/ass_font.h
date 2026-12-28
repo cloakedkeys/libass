@@ -59,6 +59,7 @@ struct ass_font {
     // color glyphs were disabled, so some of the others may only be used for emoji.
     int text_faces[ASS_FONT_MAX_FACES];
     int n_text_faces;
+    bool is_requested;          // whether faces[0] matched desc.family directly
     // Results for text, only used if color glyphs are enabled. The index is a hash;
     // the size is a prime, as many emoji and symbols only differ in higher bits.
     struct {

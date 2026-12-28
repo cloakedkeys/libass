@@ -297,7 +297,7 @@ void checkasm_stack_clobber(uint64_t clobber, ...);
 
 /* Benchmark the function */
 #ifdef readtime
-#define bench_new(...)\
+#define bench_new_prepare(prep, ...)\
     do {\
         if (checkasm_bench_func()) {\
             func_type *const tfunc = func_new;\
@@ -305,6 +305,7 @@ void checkasm_stack_clobber(uint64_t clobber, ...);
             uint64_t tsum = 0;\
             int tcount = 0;\
             for (int ti = 0; ti < BENCH_RUNS; ti++) {\
+                prep;\
                 uint64_t t = readtime();\
                 int talt = 0; (void)talt;\
                 tfunc(__VA_ARGS__);\
@@ -324,10 +325,13 @@ void checkasm_stack_clobber(uint64_t clobber, ...);
             checkasm_update_bench(tcount, tsum);\
         } else {\
             const int talt = 0; (void)talt;\
+            prep;\
             call_new(__VA_ARGS__);\
         }\
     } while (0)
+#define bench_new(...) bench_new_prepare((void) 0, __VA_ARGS__)
 #else
+#define bench_new_prepare(prep, ...) do {} while (0)
 #define bench_new(...) do {} while (0)
 #endif
 

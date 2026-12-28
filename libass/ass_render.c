@@ -30,6 +30,7 @@
 #endif
 
 #include "ass.h"
+#include "ass_colr.h"
 #include "ass_outline.h"
 #include "ass_render.h"
 #include "ass_color_glyph.h"
@@ -201,6 +202,8 @@ void ass_renderer_done(ASS_Renderer *render_priv)
     ass_cache_done(render_priv->cache.face_size_metrics_cache);
     ass_cache_done(render_priv->cache.metrics_cache);
     ass_cache_done(render_priv->cache.font_cache);
+
+    ass_colr_done(render_priv);
 
     if (render_priv->fontselect)
         ass_fontselect_free(render_priv->fontselect);
@@ -3002,7 +3005,7 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     }
 
     int bord = ass_be_padding(k->filter.be);
-    if (!bord && n_bm == 1) {
+    if (!bord && n_bm == 1 && !has_clip) {
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
         v->bm.left += last->pos.x;
         v->bm.top  += last->pos.y;
@@ -3130,12 +3133,9 @@ static void convert_to_sdr(const ASS_Track *track, ASS_ImagePriv *img)
         rgb[i] = img->rgb[i] / 65535.f;
     ass_track_color_to_sdr(track, rgb);
 
-    uint32_t color = _a(img->result.color);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3; i++)
         img->rgb[i] = lrintf(rgb[i] * 65535);
-        color |= (uint32_t) lrintf(rgb[i] * 255) << (24 - 8 * i);
-    }
-    img->result.color = color;
+    img->result.color = rgb16_to_color(img->rgb, img->result.color);
 }
 
 /**

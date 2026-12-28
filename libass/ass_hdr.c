@@ -22,7 +22,6 @@
 #include <math.h>
 
 #include "ass.h"
-#include "ass_render.h"
 #include "ass_utils.h"
 
 // SMPTE ST 2084

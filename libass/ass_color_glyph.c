@@ -119,10 +119,18 @@ static void halve_level(uint8_t *dst, ptrdiff_t dst_stride,
                         const uint8_t *src, ptrdiff_t src_stride, int w, int h)
 {
     for (int y = 0; y < h; y++) {
-        for (int x = 0; x < SRC_SIZE * w; x++) {
-            const uint8_t *pix = src + 2 * (x & -SRC_SIZE) + (x & (SRC_SIZE - 1));
-            dst[x] = (pix[0] + pix[SRC_SIZE] +
-                      pix[src_stride] + pix[src_stride + SRC_SIZE] + 2) >> 2;
+        for (int x = 0; x < w; x++) {
+            const uint8_t *pix = src + (ptrdiff_t) 2 * SRC_SIZE * x;
+            uint8_t *out = dst + (ptrdiff_t) SRC_SIZE * x;
+            for (int c = 0; c < N_SAMPLED_PLANES; c++)
+                out[c] = (pix[c] + pix[SRC_SIZE + c] +
+                          pix[src_stride + c] + pix[src_stride + SRC_SIZE + c] + 2) >> 2;
+            // Independent rounding can exceed text + alpha <= 255 across levels
+            uint8_t alpha = FFMIN(out[SRC_ALPHA], 255 - out[SRC_TEXT]);
+            out[SRC_ALPHA] = alpha;
+            out[SRC_RED]   = FFMIN(out[SRC_RED],   alpha);
+            out[SRC_GREEN] = FFMIN(out[SRC_GREEN], alpha);
+            out[SRC_BLUE]  = FFMIN(out[SRC_BLUE],  alpha);
         }
         dst += dst_stride;
         src += 2 * src_stride;
@@ -185,6 +193,8 @@ static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
                 ": FreeType was built without support for PNG" : "");
         return 0;
     }
+    if (face->glyph->format != FT_GLYPH_FORMAT_BITMAP)
+        return 0;
     const FT_Bitmap *bitmap = &face->glyph->bitmap;
     if (!bitmap->width || !bitmap->rows)
         return 0;   // e.g. space
@@ -220,11 +230,6 @@ static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
     return size;
 }
 
-static inline uint8_t to_8bit(uint16_t val)
-{
-    return (val * 255u + 32895) >> 16;      // round(val / 257)
-}
-
 static size_t render_colr(ASS_Renderer *render_priv, const ColorSourceHashKey *k,
                           ColorSource *v)
 {
@@ -251,15 +256,15 @@ static size_t render_colr(ASS_Renderer *render_priv, const ColorSourceHashKey *k
         for (int y = 0; y < v->h; y++) {
             uint8_t *dst = pixels + y * stride;
             for (int x = 0; x < v->w; x++, src += 4, dst += SRC_SIZE) {
-                int alpha = to_8bit(src[3]);
+                int alpha = round_16_to_8(src[3]);
                 if (text) {
-                    dst[SRC_TEXT] = FFMIN(to_8bit(text[x]), alpha);
+                    dst[SRC_TEXT] = FFMIN(round_16_to_8(text[x]), alpha);
                     alpha -= dst[SRC_TEXT];
                 }
                 dst[SRC_ALPHA] = alpha;
-                dst[SRC_RED]   = FFMIN(to_8bit(src[0]), alpha);
-                dst[SRC_GREEN] = FFMIN(to_8bit(src[1]), alpha);
-                dst[SRC_BLUE]  = FFMIN(to_8bit(src[2]), alpha);
+                dst[SRC_RED]   = FFMIN(round_16_to_8(src[0]), alpha);
+                dst[SRC_GREEN] = FFMIN(round_16_to_8(src[1]), alpha);
+                dst[SRC_BLUE]  = FFMIN(round_16_to_8(src[2]), alpha);
             }
             if (text)
                 text += v->w;
@@ -330,8 +335,8 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
             color->src_max[0] = color->src_min[0] + src->w * scale;
             color->src_max[1] = color->src_min[1] + src->h * scale;
         }
-    } else if (!ass_colr_get_bounds(key->font, key->face_index, key->glyph_index,
-                                    color->src_min, color->src_max,
+    } else if (!ass_colr_get_bounds(render_priv, key->font, key->face_index,
+                                    key->glyph_index, color->src_min, color->src_max,
                                     &color->needs_text_color)) {
         return false;
     }
@@ -346,7 +351,11 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
     color->present = true;
     color->map[0][0] = color->map[1][1] = ass_face_get_em_size(face);
     ASS_Vector offs;
-    if (key->flags & DECO_ROTATE && ass_get_rotation_offset(face, &offs)) {
+    if (key->flags & DECO_ROTATE) {
+        if (!ass_get_rotation_offset(face, &offs)) {
+            ass_outline_free(&v->outline[0]);
+            return false;
+        }
         // same as ass_outline_rotate_90
         double (*map)[3] = color->map;
         for (int i = 0; i < 3; i++) {
@@ -1070,7 +1079,7 @@ static void add_text(Bitmap *bm, const Bitmap *text)
         const uint8_t *src = text->buffer + y * text->stride;
         ptrdiff_t offs = (y + text->top - bm->top) * bm->stride + text->left + x0 - bm->left;
         for (int x = x0; x < x1; x++, offs++) {
-            bm->buffer[offs] = FFMAX(bm->buffer[offs], src[x]);
+            bm->buffer[offs] = src[x] + (bm->buffer[offs] * (255 - src[x]) + 127) / 255;
             if (!bm->color)
                 continue;
             for (int i = 0; i < N_COLOR_PLANES; i++) {
@@ -1162,7 +1171,16 @@ bool ass_color_glyph_to_bitmap(RenderContext *state, Bitmap *bm,
         goto fail;
     }
     SourcePos center;
-    if (src && get_source_pos(inv, center_x, center_y, &center)) {
+    bool has_center = src && get_source_pos(inv, center_x, center_y, &center);
+    if (src && !has_center) {
+        // Steep perspective can put the clamped bbox midpoint behind the camera
+        double proj[2];
+        project(full, 0.5 * src->w, 0.5 * src->h, proj);
+        has_center = get_source_pos(inv, proj[0], proj[1], &center) ||
+                     get_source_pos(inv, 0.5 * (rect.x_min + rect.x_max),
+                                    0.5 * (rect.y_min + rect.y_max), &center);
+    }
+    if (has_center) {
         int level = choose_level(src, &center);
         if (is_border) {
             int pad[2];
@@ -1258,11 +1276,18 @@ bool ass_is_translucent(const Bitmap *bm)
     // Opaque glyphs often have gaps between their layers which are hardly visible.
     // If the edges of two of them share a pixel, at least 3/4 of it are opaque.
     // Hence, areas which are more transparent than that can be smaller.
+    enum {
+        TRANSLUCENT_MAX_ALPHA    = 249,
+        TRANSLUCENT_STRONG_ALPHA = 175,
+        TRANSLUCENT_SMALL_SIZE   = 2,
+        TRANSLUCENT_LARGE_SIZE   = 3,
+    };
     for (int y = 0; y < bm->h; y++)
         for (int x = 0; x < bm->w; x++)
             // Most pixels are opaque, so don't check them for both sizes
-            if (is_pixel_translucent(bm, y * bm->stride + x, 249) &&
-                    (is_area_translucent(bm, x, y, 2, 175) || is_area_translucent(bm, x, y, 3, 249)))
+            if (is_pixel_translucent(bm, y * bm->stride + x, TRANSLUCENT_MAX_ALPHA) &&
+                    (is_area_translucent(bm, x, y, TRANSLUCENT_SMALL_SIZE, TRANSLUCENT_STRONG_ALPHA) ||
+                     is_area_translucent(bm, x, y, TRANSLUCENT_LARGE_SIZE, TRANSLUCENT_MAX_ALPHA)))
                 return true;
     return false;
 }

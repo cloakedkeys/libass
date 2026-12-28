@@ -82,10 +82,11 @@ enum { SRC_ALPHA, SRC_RED, SRC_GREEN, SRC_BLUE, SRC_SHAPE, SRC_TEXT };
 
 typedef struct {
     // Including one empty pixel on each side. Positions are 24.8 fixed point
-    // and relative to the center of the first one.
+    // and relative to the center of the first one. Offsets within pixels must fit
+    // in int32_t (< 2 GiB).
     const uint8_t *pixels;
     ptrdiff_t stride;
-    int32_t max_x, max_y;       // largest valid integer part of positions
+    int32_t max_x, max_y;       // largest valid integer part of positions (>= 0)
 } ColorSampler;
 
 // Offsets of all samples within a pixel, their number is a power of two
@@ -106,7 +107,7 @@ typedef void SampleColorFunc(uint8_t *const dst[N_SAMPLED_PLANES],
 
 typedef struct {
     // Positions are 24.8 fixed point and relative to the center of the first
-    // pixel. Positions outside are moved to the edge.
+    // pixel. Positions outside are moved to the edge. w * h must fit in int32_t.
     const int16_t *dist;        // rows without gaps
     int32_t w, h;               // at least 2
 } DistanceSampler;
@@ -139,7 +140,10 @@ typedef void SampleBorderFunc(uint8_t *dst, const DistanceSampler *sampler,
 /**
  * \brief Add coverage and colors of a glyph below what is there already.
  * \param dst, src text, alpha, red, green, blue. All except for the first
- * one of src can be NULL. Text and alpha of a pixel must not exceed 255 together.
+ * one of src can be NULL (if src[1] is NULL, src[2..4] must be NULL as well);
+ * dst[0..1] must be non-NULL, and dst[2..4] must be non-NULL whenever the
+ * corresponding src[i] is non-NULL. Text and alpha of a pixel must not exceed
+ * 255 together, and premultiplied RGB components must not exceed alpha.
  */
 typedef void AddColorPlanesFunc(uint8_t *const dst[5], const uint8_t *const src[5],
                                 size_t width);
@@ -158,7 +162,7 @@ typedef void BlendMaskFunc(uint16_t *restrict dst, ptrdiff_t dst_stride,
 /**
  * \brief Convert planes to premultiplied 16-bit pixels.
  * \param src text, alpha, and color components in the order of dst
- * \param color color of the text
+ * \param color color of the text (all 4 entries must be readable; color[3] is ignored)
  */
 typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
                            const uint16_t color[4], size_t width);
@@ -179,6 +183,7 @@ typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
  * doesn't match.
  */
 #define COLOR_TABLE_SIZE 33     // entries per component
+#define COLOR_TABLE_STEPS { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 }
 
 // Position of a component between two entries of a table
 typedef struct {
@@ -233,10 +238,16 @@ typedef void BlendPixelsFunc(uint16_t *restrict dst, const uint16_t *restrict sr
 typedef void RoundTo8BitFunc(uint8_t *restrict dst, const uint16_t *restrict src,
                              size_t n);
 
+// Exact division by 65535, rounded to nearest, for val <= 65535 * 65535
+static inline uint32_t div_65535(uint32_t val)
+{
+    val += 32767;
+    return (val + (val >> 16) + 1) >> 16;
+}
+
 static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
 {
-    uint32_t val = a * b + 32767;
-    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
+    return div_65535(a * b);
 }
 
 typedef struct {

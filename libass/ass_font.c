@@ -559,8 +559,9 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
     if (font->n_faces == ASS_FONT_MAX_FACES)
         return -1;
 
+    bool is_requested = false;
     path = ass_font_select(fontsel, font, &index,
-            &postscript_name, &uid, &stream, ch, &color_only);
+            &postscript_name, &uid, &stream, ch, &color_only, &is_requested);
 
     if (!path)
         return -1;
@@ -610,6 +611,8 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch,
     }
 
     ret = font->n_faces++;
+    if (!ret)
+        font->is_requested = is_requested;
     if (!color_only)
         add_text_face(font, ret);
 
@@ -640,6 +643,7 @@ size_t ass_font_construct(void *key, void *value, void *priv)
     font->ftlibrary = render_priv->ftlibrary;
     font->n_faces = 0;
     font->n_text_faces = 0;
+    font->is_requested = false;
     memset(font->text_symbols, 0, sizeof(font->text_symbols));
     font->desc.family = desc->family;
     font->desc.bold = desc->bold;
@@ -843,20 +847,6 @@ static int get_glyph_index(FT_Face face, uint32_t symbol)
     return symbol ? FT_Get_Char_Index(face, symbol) : 0;
 }
 
-/**
- * \brief Check whether the first face really is what was requested by name,
- * and not a substitute. Falling back to a different font is fine then.
- */
-static bool is_requested_font(const ASS_Font *font)
-{
-    const char *name = font->faces[0]->family_name;
-    size_t len = name ? strlen(name) : 0;
-    ASS_StringView family = font->desc.family;
-    // The request can also contain a style
-    return len && family.len >= len && !ass_strncasecmp(family.str, name, len) &&
-        (family.len == len || family.str[len] == ' ');
-}
-
 // Visible characters which are parts of emoji sequences.
 // Their glyphs often have no colors, only those for the whole sequence do.
 static bool is_emoji_component(uint32_t symbol)
@@ -1029,7 +1019,7 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
         color_index = get_color_glyph(font, preferred_face, symbol);
     }
     if (presentation == PRESENTATION_DEFAULT && is_emoji(symbol) &&
-            !(is_requested_font(font) && get_glyph_index(font->faces[0], symbol)))
+            !(font->is_requested && get_glyph_index(font->faces[0], symbol)))
         presentation = PRESENTATION_COLOR;
     if (!color_index && presentation == PRESENTATION_COLOR)
         get_color_index(fontsel, font, symbol, &color_face, &color_index);
@@ -1052,7 +1042,7 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
         *glyph_index = color_index;
     } else {
         *use_color = font->text_symbols[hash].needs_color ||
-            (!*face_index && presentation != PRESENTATION_TEXT);
+            (!*face_index && font->is_requested && presentation != PRESENTATION_TEXT);
     }
 
     return 1;
