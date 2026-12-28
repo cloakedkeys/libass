@@ -877,6 +877,7 @@ void ass_compositor_set_color_func(ASS_Compositor *comp,
  *
  * Only this compositor is affected, but no others using the same renderer, and
  * not ass_render_frame(). The next frame reports changed content.
+ * Available since LIBASS_VERSION 0x01705004.
  * \param comp compositor
  * \param role role to change
  * \param w, h size of the video in pixels, or both 0 for the same resolution as
@@ -990,6 +991,7 @@ int ass_track_set_feature(ASS_Track *track, ASS_Feature feature, int enable);
  *    "Style Group: Songs=Opening,Ending".
  *  - "Dialogue" or "Signs", depending on the role (see ASS_RegionRole).
  * In names of groups, the case of ASCII letters doesn't matter.
+ * Available since LIBASS_VERSION 0x01705002.
  * \param track track
  * \param index 0 is always "Dialogue" and 1 is always "Signs", even if the track
  * is empty. Those in the script follow in the order they were found in, up to a
@@ -1007,6 +1009,7 @@ const char *ass_track_get_group(const ASS_Track *track, int index);
  * This can be changed at any time, but not while the track is being rendered.
  * Positions of events avoiding each other are then determined again, like after
  * seeking. The next frame reports changes as usual.
+ * Available since LIBASS_VERSION 0x01705002.
  * \param track track
  * \param name name of the group, doesn't have to be in the track (yet)
  * \param hidden whether to hide the group
@@ -1019,6 +1022,7 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden);
  * \brief Check whether an event is hidden because of its group.
  * This is for applications which use the text or timing of events themselves.
  * Rendering and ass_step_sub() already skip hidden events. No renderer is needed.
+ * Available since LIBASS_VERSION 0x01705003.
  * \param track track
  * \param eid index of the event in track->events
  * \return 1 if its group is hidden, otherwise 0. This is also returned if track

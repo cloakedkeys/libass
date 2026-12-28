@@ -57,7 +57,7 @@ AX_APPEND_COMPILE_FLAGS([/clang:-fno-math-errno])
 
 ## Positions and sizes can overflow with absurd values in scripts. The result
 ## doesn't matter, but this must not be undefined. Sanitizers still report it.
-AS_CASE(["$CC $CFLAGS"], [*-fsanitize*], [], [
+AS_CASE(["$CC $CFLAGS"], [*-fsanitize=*undefined*], [], [
     AX_APPEND_COMPILE_FLAGS([-fwrapv])
     AX_APPEND_COMPILE_FLAGS([/clang:-fwrapv])
 ])
