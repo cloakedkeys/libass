@@ -25,7 +25,7 @@ The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **
 - **ITU-R BT.2100-3** — *Image parameter values for high dynamic range television for use in production and international programme exchange* (PQ / HLG, BT.2020 primaries, 10- and 12-bit integer coding).
 - **SMPTE ST 2084** — *High Dynamic Range Electro-Optical Transfer Function of Mastering Reference Displays* (PQ, 0–10,000 cd/m²).
 - **ITU-R BT.2408** — *Guidance for operational practices in HDR television production* (203 cd/m² SDR diffuse white; 75% HLG reference white).
-- **ITU-R BT.2124-0** — *Objective metric for the assessment of the potential visibility of colour differences in television* ($\Delta E_{ITP}$).
+- **ITU-R BT.2124-0** — *Objective metric for the assessment of the potential visibility of colour differences in television* (ΔE<sub>ITP</sub>).
 - **ITU-R BT.2390** — *High dynamic range television for production and international programme exchange* (EETF tone mapping).
 - **ITU-R BT.1886** — *Reference electro-optical transfer function for flat panel displays used in HDTV studio production*.
 - **ITU-R BT.709-6**, **ITU-R BT.601-7**, **SMPTE RP 431-2 / EG 432-1 (Display P3)**, **IEC 61966-2-1 (sRGB)**.
@@ -218,8 +218,8 @@ color16-value = [ "&" ("H" / "h") ] 12HEXDIG [ "&" ]
 - **Byte/channel order:** Blue (`B`), Green (`G`), Red (`R`), matching ASS's native `&HBBGGRR&` order (`\1c&H80A0C0&` ↔ `\1hc&H8012A034C056&`).
 - **Exact digit count:** After removing optional leading `&H`/`&h` and optional trailing `&`, there MUST be **exactly 12 hexadecimal digits** (`[0-9A-Fa-f]`). Shorter/longer values, internal whitespace, signs, `0x` prefixes, or extra `&` characters are invalid.
 - **Bit-depth mapping (ITU-R BT.2100 full range):**
-  - From $b$-bit integer ($b \in \{8, 10, 12\}$), $v \in [0, 2^b - 1]$:
-    $$c_{16} = \operatorname{round}\!\left(\frac{v \cdot 65535}{2^b - 1}\right)$$
+  - From $b$-bit integer ($b \in \lbrace 8, 10, 12 \rbrace$), $v \in [0, 2^b - 1]$:
+    $$c_{16} = \operatorname{round}\left(\frac{v \cdot 65535}{2^b - 1}\right)$$
     Note that for $b = 8$, $c_{16} = 257 \cdot v$ exactly.
   - Normalized float passed to `ASS_Compositor`: $c_f = c_{16} / 65535.0$. For 8-bit colors, $(257 \cdot v) / 65535.0 = v / 255.0$ bit-identically.
   - Nearest 8-bit fallback color (for `ass_render_frame()` and legacy renderers):
@@ -363,7 +363,7 @@ When a pre-color-management typesetting region $S$ (premultiplied in video encod
 
 1. Blend $S$ onto $V$ pre-mapping: $V_1 = S + (1 - \alpha_S) V$, then map to $T(V_1)$.
 2. For each pixel where $\alpha_D > 0$ and $\alpha_S > 0$, composite the overlapping stack post-mapping so the final pixel satisfies the exact `SRC_ATOP` decomposition:
-   $$P = \alpha_D\, S_{\text{disp}} + (1 - \alpha_S)\, D + (1 - \alpha_D)\, T\big(S + (1 - \alpha_S)\, V\big)$$
+   $$P = \alpha_D S_{\text{disp}} + (1 - \alpha_S) D + (1 - \alpha_D) T\big(S + (1 - \alpha_S) V\big)$$
    Equivalently, using plain hardware `OVER`:
    - Scale each underlying `after` layer's effective weight by $\frac{1 - \alpha_S}{1 - \alpha_D \alpha_S}$ (or `0` when $1 - \alpha_D \alpha_S \le 10^{-6}$), and
    - Emit a covering sign patch scaled by $\alpha_D$ (premultiplied color $\alpha_D S$, alpha $\alpha_D \alpha_S$) on top.
@@ -378,7 +378,7 @@ When upscaling video (e.g., 720p/1080p video on a 4K display), rendering adjacen
    - Regions extending into black bars have negative coordinates or extend past `(w, h)`. Because outer frame edges may fall inside a role pixel, regions may exceed the display frame by less than one role pixel.
    - Players draw a resized region at screen coordinates:
      `x = left_margin + dst_x * video_w / w`, `width = region_w * video_w / w`
-     (and analogously for `y`, `height`), scaling with bilinear filtering (pixel centers at $+0.5$, edge clamping). Any CPU-scaled covering sign patch (Section 6.3) MUST use the same bilinear filter and half-pixel centers.
+     (and analogously for `y`, `height`), scaling with bilinear filtering (pixel centers at `+0.5`, edge clamping). Any CPU-scaled covering sign patch (Section 6.3) MUST use the same bilinear filter and half-pixel centers.
 2. **Validation & isolation:**
    - Returns `0` on success; returns `-1` without modifying state if `role` is invalid, `w < 0` or `h < 0`, only one of `w`/`h` is `0`, or `w * h` overflows `min(INT_MAX, SIZE_MAX)`. Passing `(0, 0)` restores display resolution.
    - Role sizes belong strictly to `comp` and MUST NOT leak to other compositors sharing the same `ASS_Renderer` or to `ass_render_frame()`.
@@ -403,11 +403,11 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
    - **BT.2390 max-RGB EETF with knee offset `1.0`:**
      - If `P <= W`, no compression is applied (`L_out = M`, where `M = max(L_R, L_G, L_B)`).
      - Otherwise, let $m = \text{PQ}(W) / \text{PQ}(P)$ and $x = \text{PQ}(\min(M, P)) / \text{PQ}(P)$. Define the knee point using **knee offset `1.0`** (matching `libplacebo`'s default, rather than ITU-R BT.2390's `0.5` knee `1.5m - 0.5`), clamped below at `0` so dark colors never crush to black under extreme $W/P$ ratios, and the slope at the knee, limited so that the curve never exceeds $m$:
-       $$k_s = \max(2m - 1,\; 0), \qquad s = \min\left(1,\; \frac{3(m - k_s)}{1 - k_s}\right)$$
+       $$k_s = \max(2m - 1, 0), \qquad s = \min\left(1, \frac{3(m - k_s)}{1 - k_s}\right)$$
      - For $x > k_s$, let $t = \frac{x - k_s}{1 - k_s}$ and evaluate the Hermite roll-off:
-       $$x' = (2t^3 - 3t^2 + 1)\,k_s + (t^3 - 2t^2 + t)\,s\,(1 - k_s) + (3t^2 - 2t^3)\,m$$
+       $$x' = (2t^3 - 3t^2 + 1) k_s + (t^3 - 2t^2 + t) s (1 - k_s) + (3t^2 - 2t^3) m$$
        then $L_{\text{out}} = \text{PQ}^{-1}(x' \cdot \text{PQ}(P))$.
-     - The slope $s$ is exactly `1` for $m \ge 1/3$ (e.g., $W \ge 15.2$ cd/m² for $P = 10000$ cd/m²). Below that, $k_s = 0$ and $s = 3m$, so the curve becomes $x' = m\,(1 - (1 - t)^3)$. Before rounding, results MUST increase strictly up to $P$, and only $P$ itself MUST map to white.
+     - The slope $s$ is exactly `1` for $m \ge 1/3$ (e.g., $W \ge 15.2$ cd/m² for $P = 10000$ cd/m²). Below that, $k_s = 0$ and $s = 3m$, so the curve becomes $x' = m (1 - (1 - t)^3)$. Before rounding, results MUST increase strictly up to $P$, and only $P$ itself MUST map to white.
      - Scale linear RGB uniformly by $L_{\text{out}} / (M \cdot W)$ (or `0` if $M = 0$) to preserve hue.
    - **Gamut & sRGB encoding:** Multiply by the $3 \times 3$ D65 matrix from the script's declared primaries to BT.709, clamp each component to `[0, 1]`, and apply the IEC 61966-2-1 (sRGB) OETF.
    - **Role restriction:** Callers using `ass_compositor_set_color_func()` MUST invoke `ass_track_color_to_sdr()` only when `source == ASS_COLOR_SCRIPT && role == ASS_ROLE_TYPESETTING`; dialogue and inherent font colors (`ASS_COLOR_FONT`) are already sRGB.
