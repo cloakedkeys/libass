@@ -1,4 +1,11 @@
-> This is an LLM/AI assisted experimental fork of [libass](https://github.com/libass/libass) implementing `ASS_Compositor`, HDR / wide color gamut metadata, role separation, 16-bit colors, and color glyphs (`CBDT`/`sbix`/`COLR`v0/v1). See [`doc/compositor.md`](doc/compositor.md) for an overview, and [`doc/ass-hdr-color-spec.md`](https://github.com/cloakedkeys/libass/blob/spec/ass-hdr-color-conformance/doc/ass-hdr-color-spec.md) on the `spec/ass-hdr-color-conformance` branch for the full specification and conformance suite.
+> [!NOTE]
+> This is an LLM/AI-assisted experimental fork of [libass](https://github.com/libass/libass) implementing `ASS_Compositor`, HDR / wide color gamut metadata, role separation, content groups, 16-bit colors, and color glyphs (`CBDT`/`sbix`/`COLR`v0/v1).
+>
+> - **Upstream RFC:** [libass/libass#1010](https://github.com/libass/libass/discussions/1010)
+> - **Docs & tests:** [`doc/compositor.md`](doc/compositor.md) · [Specification (`doc/ass-hdr-color-spec.md`)](https://github.com/cloakedkeys/libass/blob/spec/ass-hdr-color-conformance/doc/ass-hdr-color-spec.md) · [Conformance suite](https://github.com/cloakedkeys/libass/tree/spec/ass-hdr-color-conformance/conformance) *(on the `spec/ass-hdr-color-conformance` branch)*
+> - **Companion reference forks:** [mpv](https://github.com/cloakedkeys/mpv) · [FFmpeg](https://github.com/cloakedkeys/FFmpeg) · [VLC](https://github.com/cloakedkeys/vlc) · [Aegisub](https://github.com/cloakedkeys/Aegisub)
+>
+> *Please do not report issues specific to this fork to upstream `libass`.*
 
 libass [![Coverity scan build status](https://scan.coverity.com/projects/3531/badge.svg)](https://scan.coverity.com/projects/3531) [![Build status](https://github.com/libass/libass/actions/workflows/ghci.yml/badge.svg?branch=master&event=push)](https://github.com/libass/libass/actions/workflows/ghci.yml?query=branch%3Amaster+event%3Apush)
 ======
