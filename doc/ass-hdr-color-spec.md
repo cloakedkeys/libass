@@ -319,6 +319,10 @@ The first matching rule applies:
   - Returns `0` on success, or `-1` without modifying state if `role` or `format` is invalid. There is no special value for the default (`ASS_PIXFMT_RGBA8` is `0`): pass the format of the compositor instead.
   - Changing the format MUST trigger `detect_change = 2` on the next `ass_compositor_render()` (setting the identical format MUST NOT). It MUST NOT affect other compositors sharing the same `ASS_Renderer`.
 - For HDR typesetting (`PQ` or `HLG`) and pre-color-management SDR blending, players MUST use `ASS_PIXFMT_RGBA16` and blend in the video's transfer encoding (not linear light under 8-bit glyph/blur masks). *(Rationale: with 8-bit masks, linear-light blending of a 1,000-nit glow jumps from 0 to 3.92 nits = `166.3 ΔE_ITP` at `alpha = 1/255`, whereas 16-bit PQ blending gives a smooth `2.12 ΔE_ITP` transition and `≤ 0.3` of a 10-bit step precision.)*
+- **Player SPU alpha-mode sanitization, fallback & buffer immutability (`cloakedkeys/vlc` reference model):**
+  - Subpicture region formats derived from the destination video format (`RegionFormat()`) MUST explicitly reset `alpha_mode = ALPHA_MODE_STRAIGHT` for non-compositor (`ass_render_frame()`) regions rather than inheriting `p_fmt_dst->alpha_mode`, while `ASS_Compositor` regions override `alpha_mode = ALPHA_MODE_PREMULTIPLIED`.
+  - When a display backend does not advertise premultiplied subpicture support (`can_premultiplied_subpictures`) or requires software scaling/chroma conversion, the fallback unpremultiplication pass (`SpuUnpremultiply()`) is defined strictly over packed 8-bit `RGBA`/`BGRA` premultiplied regions and MUST fail safely (log an error, release the source picture, and return `NULL` without passing an unconverted premultiplied region downstream) on unsupported chromas.
+  - Once queued, pixel buffers (`p_pixels`) of `ALPHA_MODE_PREMULTIPLIED` subpicture `picture_t` instances (backed by immutable reference-counted `ASS_Frame` bitmaps) MUST remain immutable for the lifetime of the picture, enabling display backends (such as Direct3D 11's `IsUploaded()` cache) to skip redundant GPU texture re-uploads by buffer pointer identity.
 
 ### 6.2 Player Color-Space Mapping Matrix
 
@@ -346,6 +350,10 @@ Outputs that only accept SDR subtitles MAY convert HDR typesetting with `ass_tra
 | On the GPU (one mask per image) | Only where needed (see above) | Uploading large regions can take longer than blending masks on the GPU | `cloakedkeys/mpv` |
 
 - Events can arrive during playback (e.g., from Matroska). GPU-blending players SHOULD inspect each incoming event for emoji using `ass_track_event_has_emoji()` (Section 5.2) and MAY continue using the compositor for the remainder of the track.
+- **Row 3 (`SDR (declared headers)` on HDR video) & `"Automatic"` compositor activation:**
+  - Under default `"Enable"` mode (e.g., `cloakedkeys/vlc` `--ssa-compositor=1`), `ASS_Compositor` is always active and dynamically attaches the declared-SDR-to-sRGB conversion callback (`ConvertGenericColor`) whenever the target video format is HDR (`IsHdrFormat(p_fmt_dst)` is true) and resets the callback to `NULL` whenever `p_fmt_dst` is SDR.
+  - Under selective `"Automatic"` mode (e.g., `cloakedkeys/vlc` `--ssa-compositor=-1`), subtitle decoders MUST NOT eagerly instantiate `ASS_Compositor` or enable `ASS_FEATURE_COLOR_GLYPHS` at track/decoder initialization solely because a script matches Row 3 (declared SDR primaries or `Linear` transfer, neither HDR nor `Color Match: Generic`), because the target video's HDR/SDR state (`p_fmt_dst`) is unknown at SPU decoder open and eager creation would falsely activate the compositor on SDR-on-SDR playback where Row 3 requires untouched colors.
+  - Instead, `"Automatic"` mode MUST defer compositor creation and lazily instantiate `ASS_Compositor` (and apply `ASS_FEATURE_COLOR_GLYPHS` when `ass_library_version() >= 0x01705006`) inside `SubpictureUpdate()` only when a Row 3 track actually encounters an HDR target (`IsHdrFormat(p_fmt_dst)`), leveraging `libass`'s guarantee that `ass_compositor_new()` on an active `ASS_Renderer` and toggling `ASS_FEATURE_COLOR_GLYPHS` after initial frame rendering are both valid (Section 5, Section 7).
 - `ass_render_frame()` itself MUST remain bit-identical to legacy behavior for scripts that do not use these extensions. Rendering such scripts with the compositor is not bit-identical only because it is more accurate: blending individual 8-bit masks accumulates rounding errors of up to 5 out of 255 in the `cloakedkeys/FFmpeg` fork, whereas the compositor stays within 0.5 out of 255 of a 16-bit reference result.
 - Players SHOULD provide options to disable the compositor and color glyphs independently.
 
@@ -427,7 +435,7 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 - **Multi-renderer track reuse:** Each `ASS_Renderer` MUST carry an atomically allocated `renderer_id` unique within its `ASS_Library` so reusing an `ASS_Track` across sequential or concurrent renderers never reuses stale cached collision positions (`event->render_priv`).
 - **Thread safety & lifetimes:**
   - `ASS_Frame` is immutable and atomically reference-counted (`ass_frame_ref` / `ass_frame_unref` are safe on any thread and may outlive `ASS_Compositor`, `ASS_Renderer`, and `ASS_Library`).
-  - `ASS_Compositor` MUST be freed before its `ASS_Renderer`. Multiple compositors MAY share one `ASS_Renderer` sequentially (not concurrently).
+  - `ASS_Compositor` MUST be freed before its `ASS_Renderer`. `ass_compositor_new()` MAY be called on an active `ASS_Renderer` after frames have already been rendered with `ass_render_frame()`, and multiple compositors MAY share one `ASS_Renderer` sequentially (not concurrently).
   - `ass_compositor_render()` sets `detect_change` to `0` (identical), `1` (positions only, identical region `id`s and stacking order), or `2` (content, role, role size, role format, z-order, hidden groups, `\mul` on color glyphs, or 16-bit color changed).
 
 ---
