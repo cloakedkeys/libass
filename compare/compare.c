@@ -69,17 +69,18 @@ static void blend_image(Image8 *frame, int32_t x0, int32_t y0,
     }
 }
 
-// Copy to a frame with inverted alpha as used by blend_image
-static void copy_region(Image8 *frame, const ASS_Region *region)
+// Blend onto a frame with inverted alpha as used by blend_image
+static void blend_region(Image8 *frame, const ASS_Region *region)
 {
     size_t stride = 4 * (size_t) frame->width;
     uint8_t *dst = frame->buffer + region->dst_y * stride + 4 * (size_t) region->dst_x;
     const uint8_t *src = region->bitmap;
     for (int y = 0; y < region->h; y++) {
         for (int x = 0; x < region->w; x++) {
+            uint32_t inv_a = 255 - src[4 * x + 3];
             for (int k = 0; k < 3; k++)
-                dst[4 * x + k] = src[4 * x + k];
-            dst[4 * x + 3] = 255 - src[4 * x + 3];
+                dst[4 * x + k] = src[4 * x + k] + (dst[4 * x + k] * inv_a + 127) / 255;
+            dst[4 * x + 3] = (dst[4 * x + 3] * inv_a + 127) / 255;
         }
         dst += stride;
         src += region->stride;
@@ -99,9 +100,8 @@ static void blend_all(Image8 *frame, int32_t x0, int32_t y0,
     }
     for (; img; img = img->next)
         blend_image(frame, x0, y0, img);
-    // regions currently never overlap, so there is no need for blending
     for (; regions; regions = regions->next)
-        copy_region(frame, regions);
+        blend_region(frame, regions);
 }
 
 inline static uint16_t abs_diff(uint16_t a, uint16_t b)

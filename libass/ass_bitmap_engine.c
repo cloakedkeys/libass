@@ -209,6 +209,7 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     if (flags & ASS_CPU_FLAG_X86_AVX2) {
         ALL_PROTOTYPES(32, avx2)
         ALL_FUNCTIONS(5, 32, avx2)
+#if !(ARCH_X86_64 && defined(__ILP32__))   // color.asm assumes pointers have the same size as GPRs, unlike x32
         SAMPLE_PROTOTYPES(avx2)
         SAMPLE_FUNCTIONS(avx2)
         COLOR_PROTOTYPES(avx2)
@@ -217,15 +218,18 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
         CONVERSION_PROTOTYPE(avx2)
         CONVERSION_FUNCTION(avx2)
 #endif
+#endif
         return engine;
     } else if (flags & ASS_CPU_FLAG_X86_SSE2) {
         ALL_PROTOTYPES(16, sse2)
         ALL_FUNCTIONS(4, 16, sse2)
+#if !(ARCH_X86_64 && defined(__ILP32__))
         COLOR_PROTOTYPES(sse2)
         COLOR_FUNCTIONS(sse2)
 #if ARCH_X86_64
         CONVERSION_PROTOTYPE(sse2)
         CONVERSION_FUNCTION(sse2)
+#endif
 #endif
         if (flags & ASS_CPU_FLAG_X86_SSSE3) {
             ALL_PROTOTYPES(16, ssse3)

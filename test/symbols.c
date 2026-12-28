@@ -309,6 +309,11 @@ int main(int argc, char *argv[])
     res &= check(all, "Test COLR", PLAIN, "", EMOJI AS_TEXT, SAME);
     res &= check(all, NULL, "Test COLR", "", HEART, COLOR);
     res &= check(all, NULL, "Test COLR", HEART, HEART AS_TEXT, SAME);
+    res &= check(all, "Test COLR", "Test COLR", "", HEART, COLOR);
+    // Missing font falling back to a hybrid COLR font stays monochrome, even on name prefix collision
+    res &= check(all, "Test COLR", "Missing Font", "", HEART, SAME);
+    res &= check(all, "Test COLR", "Test COLR Extra", "", HEART, SAME);
+    res &= check(all, "Test COLR", "Test", "", HEART, SAME);
 
     // Otherwise, nothing would be visible
     res &= check(all, "Test COLR", PLAIN, "", CLOUD, COLOR);

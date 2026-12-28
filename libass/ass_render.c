@@ -3002,7 +3002,7 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     }
 
     int bord = ass_be_padding(k->filter.be);
-    if (!bord && n_bm == 1) {
+    if (!bord && n_bm == 1 && !has_clip) {
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
         v->bm.left += last->pos.x;
         v->bm.top  += last->pos.y;
