@@ -257,8 +257,69 @@ static bool check_switching(const char *fonts, const char *fallback, const char 
     return res;
 }
 
+/**
+ * \brief Test ass_track_event_has_emoji(), which doesn't need any fonts
+ */
+static bool check_events(void)
+{
+    static const struct {
+        const char *text;
+        int expected;
+    } events[] = {
+        { "", 0 }, { "Text", 0 }, { EMOJI, 1 }, { "Text " EMOJI2 " text", 1 },
+        { "\xE2\x8C\x9A", 1 },                       // U+231A, the first one
+        { "\xF0\x9F\xAB\xBF", 1 },                   // U+1FAFF, the last one
+        { "\xE2\x8C\x99\xF0\x9F\xAC\x80", 0 },      // U+2319 and U+1FB00
+        { "\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA", 1 },  // flag
+        // Selectors
+        { HEART, 0 }, { SUN CLOUD "\xE2\x98\x85\xE2\x99\xAA", 0 }, { HEART AS_EMOJI, 1 },
+        { EMOJI AS_TEXT, 0 }, { EMOJI AS_TEXT EMOJI2, 1 }, { HEART AS_TEXT HEART, 0 },
+        { "1" AS_EMOJI "\xE2\x83\xA3", 1 }, { "1\xE2\x83\xA3", 0 },
+        { "\xE2\x9B\xB9\xE2\x80\x8D\xE2\x99\x82", 1 },      // joined by U+200D
+        { "\xE0\xA4\x95\xE0\xA5\x8D\xE2\x80\x8D", 0 },      // same, but Devanagari
+        // Comments and tags aren't visible
+        { "{" EMOJI "}Text", 0 }, { "Text{" HEART AS_EMOJI "}", 0 }, { "{\\fn" EMOJI "}Text", 0 },
+        { "{" EMOJI "}{" EMOJI "}" EMOJI, 1 }, { "{\\b1}" EMOJI "{\\b0}", 1 },
+        { EMOJI "{\\b1}" AS_TEXT, 0 }, { HEART "{comment}" AS_EMOJI, 1 },
+        // These don't start a comment
+        { "{" EMOJI, 1 }, { "\\{" EMOJI "}", 1 }, { "{a}{" EMOJI, 1 }, { "\\N\\h" EMOJI, 1 },
+        { "\\\\{" EMOJI "}", 1 }, { "\\a{" EMOJI "}", 0 },
+        // Broken UTF-8
+        { "\xF0\x9F\x98", 0 }, { "\xF0\x9F" EMOJI, 1 }, { "Text\\", 0 },
+    };
+    enum { N_EVENTS = sizeof(events) / sizeof(events[0]) };
+
+    ASS_Library *library = ass_library_init();
+    ASS_Track *track = library ? ass_new_track(library) : NULL;
+    bool res = track && !ass_track_event_has_emoji(NULL, 0) && !ass_track_event_has_emoji(track, 0);
+    // Add an event without text at the end
+    for (int i = 0; res && i <= N_EVENTS; i++) {
+        res = ass_alloc_event(track) == i;
+        if (res && i < N_EVENTS)
+            res = (track->events[i].Text = strdup(events[i].text));
+    }
+    if (!res)
+        printf("Events can't be tested\n");
+    for (int i = -1; res && i <= N_EVENTS + 1; i++) {
+        bool valid = i >= 0 && i < N_EVENTS;
+        int has_emoji = ass_track_event_has_emoji(track, i);
+        if (has_emoji != (valid ? events[i].expected : 0)) {
+            printf("Event %d ('%s'): has_emoji is %d\n", i, valid ? events[i].text : "", has_emoji);
+            res = false;
+        }
+    }
+    if (track)
+        ass_free_track(track);
+    if (library)
+        ass_library_done(library);
+    return res;
+}
+
 int main(int argc, char *argv[])
 {
+    if (!check_events())
+        return 1;
+
     // Automake doesn't support arguments, but sets srcdir
     char path[3072];
     font_dir = argc > 1 ? argv[1] : NULL;

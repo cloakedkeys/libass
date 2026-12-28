@@ -880,24 +880,24 @@ static void ass_shaper_skip_characters(GlyphInfo *glyphs, size_t len)
 /**
  * \brief Find out if a character is supposed to be shown as emoji
  * All parts of an emoji sequence have to use the same font to be combined.
+ * \param prev previous character, or 0
+ * \param next next character, or 0
  */
-static Presentation get_presentation(const GlyphInfo *glyphs, size_t len, size_t i)
+Presentation ass_get_presentation(unsigned prev, unsigned symbol, unsigned next)
 {
     enum {
         ZWJ = 0x200D, KEYCAP = 0x20E3,
         TEXT_SELECTOR = 0xFE0E, EMOJI_SELECTOR = 0xFE0F,
         FIRST_SKIN_TONE = 0x1F3FB, LAST_SKIN_TONE = 0x1F3FF,
     };
-    unsigned next = i + 1 < len ? glyphs[i + 1].symbol : 0;
     if (next == TEXT_SELECTOR)
         return PRESENTATION_TEXT;
     if (next == EMOJI_SELECTOR || (next >= FIRST_SKIN_TONE && next <= LAST_SKIN_TONE))
         return PRESENTATION_COLOR;
-    unsigned prev = i ? glyphs[i - 1].symbol : 0;
     if (prev == ZWJ || next == ZWJ ||
-            (glyphs[i].symbol == KEYCAP && prev == EMOJI_SELECTOR))
+            (symbol == KEYCAP && prev == EMOJI_SELECTOR))
         // ZWJ is also used by several scripts
-        return glyphs[i].symbol >= KEYCAP ? PRESENTATION_COLOR : PRESENTATION_DEFAULT;
+        return symbol >= KEYCAP ? PRESENTATION_COLOR : PRESENTATION_DEFAULT;
     return PRESENTATION_DEFAULT;
 }
 
@@ -934,7 +934,9 @@ void ass_shaper_find_runs(ASS_Shaper *shaper, ASS_Renderer *render_priv,
         if (!info->drawing_text.str && !info->skip) {
             // get font face and glyph index
             ass_font_get_index(render_priv->fontselect, info->font,
-                    info->symbol, get_presentation(glyphs, len, i),
+                    info->symbol,
+                    ass_get_presentation(i ? glyphs[i - 1].symbol : 0, info->symbol,
+                                         i + 1 < len ? glyphs[i + 1].symbol : 0),
                     get_sequence_face(glyphs, i),
                     &info->face_index, &info->glyph_index, &info->use_color);
         }

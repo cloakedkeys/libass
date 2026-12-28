@@ -749,6 +749,12 @@ ASS_RegionRole ass_track_get_event_role(const ASS_Track *track, int eid)
     return ass_event_role(track, event, ass_event_is_explicit(event));
 }
 
+int ass_track_event_has_emoji(const ASS_Track *track, int eid)
+{
+    return track && eid >= 0 && eid < track->n_events &&
+           ass_event_has_emoji(track->events + eid);
+}
+
 /**
  * \brief Parse the tail of Dialogue line
  * \param track track

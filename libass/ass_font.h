@@ -88,6 +88,7 @@ typedef enum {
     PRESENTATION_COLOR,
 } Presentation;
 
+bool ass_is_emoji(uint32_t symbol);
 int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
                        uint32_t symbol, Presentation presentation, int preferred_face,
                        int *face_index, int *glyph_index, bool *use_color);

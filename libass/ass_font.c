@@ -814,7 +814,7 @@ static void ass_glyph_italicize(FT_Face face)
 }
 
 // Characters which are shown as emoji unless something else is requested
-static bool is_emoji(uint32_t symbol)
+bool ass_is_emoji(uint32_t symbol)
 {
     // Characters with Emoji_Presentation=Yes according to Unicode 18
     static const struct { uint32_t first, last; } ranges[] = {
@@ -1018,7 +1018,7 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
         color_face = preferred_face;
         color_index = get_color_glyph(font, preferred_face, symbol);
     }
-    if (presentation == PRESENTATION_DEFAULT && is_emoji(symbol) &&
+    if (presentation == PRESENTATION_DEFAULT && ass_is_emoji(symbol) &&
             !(font->is_requested && get_glyph_index(font->faces[0], symbol)))
         presentation = PRESENTATION_COLOR;
     if (!color_index && presentation == PRESENTATION_COLOR)
