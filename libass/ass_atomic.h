@@ -37,6 +37,7 @@
 #ifdef __ATOMIC_RELAXED   // GCC, Clang and compatible compilers
 
 typedef unsigned ASS_RefCount;
+typedef ASS_RefCount ASS_Counter;
 
 static inline void ass_refcount_init(ASS_RefCount *count)
 {
@@ -58,7 +59,7 @@ static inline bool ass_refcount_is_unique(ASS_RefCount *count)
     return __atomic_load_n(count, __ATOMIC_ACQUIRE) == 1;
 }
 
-static inline unsigned ass_counter_next(ASS_RefCount *count)
+static inline unsigned ass_counter_next(ASS_Counter *count)
 {
     return __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
 }
@@ -68,6 +69,7 @@ static inline unsigned ass_counter_next(ASS_RefCount *count)
 #include <intrin.h>
 
 typedef volatile long ASS_RefCount;
+typedef ASS_RefCount ASS_Counter;
 
 static inline void ass_refcount_init(ASS_RefCount *count)
 {
@@ -89,7 +91,7 @@ static inline bool ass_refcount_is_unique(ASS_RefCount *count)
     return _InterlockedCompareExchange(count, 1, 1) == 1;
 }
 
-static inline unsigned ass_counter_next(ASS_RefCount *count)
+static inline unsigned ass_counter_next(ASS_Counter *count)
 {
     return _InterlockedIncrement(count);
 }
@@ -99,6 +101,7 @@ static inline unsigned ass_counter_next(ASS_RefCount *count)
 #include <stdatomic.h>
 
 typedef atomic_uint ASS_RefCount;
+typedef ASS_RefCount ASS_Counter;
 
 static inline void ass_refcount_init(ASS_RefCount *count)
 {
@@ -120,7 +123,7 @@ static inline bool ass_refcount_is_unique(ASS_RefCount *count)
     return atomic_load_explicit(count, memory_order_acquire) == 1;
 }
 
-static inline unsigned ass_counter_next(ASS_RefCount *count)
+static inline unsigned ass_counter_next(ASS_Counter *count)
 {
     return atomic_fetch_add_explicit(count, 1, memory_order_relaxed) + 1;
 }
@@ -128,6 +131,7 @@ static inline unsigned ass_counter_next(ASS_RefCount *count)
 #elif defined(__TINYC__) && (defined(__i386__) || defined(__x86_64__))
 
 typedef volatile unsigned ASS_RefCount;
+typedef ASS_RefCount ASS_Counter;
 
 static inline unsigned ass_refcount_add(ASS_RefCount *count, unsigned val)
 {
@@ -155,7 +159,7 @@ static inline bool ass_refcount_is_unique(ASS_RefCount *count)
     return ass_refcount_add(count, 0) == 1;
 }
 
-static inline unsigned ass_counter_next(ASS_RefCount *count)
+static inline unsigned ass_counter_next(ASS_Counter *count)
 {
     return ass_refcount_add(count, 1) + 1;
 }

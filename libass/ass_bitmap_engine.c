@@ -20,9 +20,42 @@
 #include "ass_compat.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "ass_bitmap_engine.h"
 #include "x86/cpuid.h"
+
+// Compile-time checks for struct layouts hardcoded in x86/color.asm and aarch64/color.S
+#if CONFIG_ASM && ((ARCH_X86 && !(ARCH_X86_64 && defined(__ILP32__))) || \
+                   (ARCH_AARCH64 && !defined(__AARCH64EB__)))
+#define CHECK_LAYOUT(name, cond) \
+    typedef char ass_layout_check_ ## name[(cond) ? 1 : -1]
+
+CHECK_LAYOUT(ptr_stride,       sizeof(void *) == sizeof(ptrdiff_t));
+CHECK_LAYOUT(color_sampler_0,  offsetof(ColorSampler, pixels) == 0);
+CHECK_LAYOUT(color_sampler_1,  offsetof(ColorSampler, stride) == sizeof(void *));
+CHECK_LAYOUT(color_sampler_2,  offsetof(ColorSampler, max_x)  == 2 * sizeof(void *));
+CHECK_LAYOUT(color_sampler_3,  offsetof(ColorSampler, max_y)  == 2 * sizeof(void *) + 4);
+CHECK_LAYOUT(sample_pat_0,     offsetof(SamplePattern, order) == 0);
+CHECK_LAYOUT(sample_pat_1,     offsetof(SamplePattern, x)     == 4);
+CHECK_LAYOUT(sample_pat_2,     offsetof(SamplePattern, y)     == 4 + 1024);
+CHECK_LAYOUT(dist_sampler_0,   offsetof(DistanceSampler, dist) == 0);
+CHECK_LAYOUT(dist_sampler_1,   offsetof(DistanceSampler, w)    == sizeof(void *));
+CHECK_LAYOUT(dist_sampler_2,   offsetof(DistanceSampler, h)    == sizeof(void *) + 4);
+CHECK_LAYOUT(border_params_0,  offsetof(BorderParams, size)        == 0);
+CHECK_LAYOUT(border_params_1,  offsetof(BorderParams, dx)          == 4);
+CHECK_LAYOUT(border_params_2,  offsetof(BorderParams, dy)          == 12);
+CHECK_LAYOUT(border_params_3,  offsetof(BorderParams, shift)       == 20);
+CHECK_LAYOUT(border_params_4,  offsetof(BorderParams, depth_shift) == 24);
+CHECK_LAYOUT(color_pos_0,      offsetof(ColorPosition, frac_step) == 0);
+CHECK_LAYOUT(color_pos_1,      offsetof(ColorPosition, index)     == 4);
+CHECK_LAYOUT(color_pos_size,   sizeof(ColorPosition)              == 8);
+CHECK_LAYOUT(color_positions_0, offsetof(ColorPositions, opaque)       == 0);
+CHECK_LAYOUT(color_positions_1, offsetof(ColorPositions, root)         == 3 * 256 * 8);
+CHECK_LAYOUT(color_positions_2, offsetof(ColorPositions, inverse_root) == 3 * 256 * 8 + 3 * 256 * 2);
+CHECK_LAYOUT(color_table_size, COLOR_TABLE_SIZE == 33);
+#undef CHECK_LAYOUT
+#endif
 
 
 #define RASTERIZER_PROTOTYPES(tile_size, suffix) \
@@ -196,11 +229,11 @@ BitmapEngine ass_bitmap_engine_init(unsigned mask)
     BLUR_PROTOTYPES(32, c)
     SAMPLE_PROTOTYPES(c)
     COLOR_PROTOTYPES(c)
+    CONVERSION_PROTOTYPE(c)
     BitmapEngine engine = {0};
     engine.tile_order = mask & ASS_FLAG_LARGE_TILES ? 5 : 4;
     SAMPLE_FUNCTIONS(c)
     COLOR_FUNCTIONS(c)
-    CONVERSION_PROTOTYPE(c)
     CONVERSION_FUNCTION(c)
 
 #if CONFIG_ASM

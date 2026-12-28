@@ -162,11 +162,8 @@ void ass_blend_mask_c(uint16_t *restrict dst, ptrdiff_t dst_stride,
     for (size_t y = 0; y < height; y++) {
         for (size_t x = 0; x < width; x++) {
             uint32_t k = src[x] * mul >> 8;
-            for (int i = 0; i < 4; i++) {
-                uint32_t val = dst[4 * x + i] * (65535 - k) + color[i] * k + 32767;
-                // equivalent to val / 65535
-                dst[4 * x + i] = (val + (val >> 16) + 1) >> 16;
-            }
+            for (int i = 0; i < 4; i++)
+                dst[4 * x + i] = div_65535(dst[4 * x + i] * (65535 - k) + color[i] * k);
         }
         dst += dst_stride;
         src += src_stride;
@@ -188,7 +185,7 @@ void ass_add_converted_colors_c(uint16_t *restrict dst, const uint8_t *const src
                                 const uint16_t *restrict table,
                                 const ColorPositions *restrict positions, size_t width)
 {
-    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    static const int steps[3] = COLOR_TABLE_STEPS;
     for (size_t x = 0; x < width; x++) {
         uint32_t alpha = src[0][x];
         if (!alpha)
@@ -239,5 +236,5 @@ void ass_blend_pixels_c(uint16_t *restrict dst, const uint16_t *restrict src,
 void ass_round_to_8bit_c(uint8_t *restrict dst, const uint16_t *restrict src, size_t n)
 {
     for (size_t i = 0; i < n; i++)
-        dst[i] = (src[i] * 255u + 32895) >> 16;     // round(src / 257)
+        dst[i] = round_16_to_8(src[i]);
 }
