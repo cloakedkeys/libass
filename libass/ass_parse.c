@@ -1293,6 +1293,48 @@ bool ass_event_is_explicit(const ASS_Event *event)
 }
 
 /**
+ * \brief Get the next character outside of override blocks, 0 at the end.
+ * Mirrors ass_get_next_char, but doesn't need any state.
+ */
+static unsigned get_visible_char(const char **str)
+{
+    const char *p = *str, *end;
+    while (*p == '{' && (end = strchr(p, '}')))
+        p = end + 1;
+    unsigned symbol = ' ';
+    if (*p == '\\' && p[1] && strchr("Nnh{}", p[1]))
+        p += 2;     // whitespace or a brace, the difference doesn't matter
+    else if (*p)
+        symbol = ass_utf8_get_char((char **) &p);
+    else
+        symbol = 0;
+    *str = p;
+    return symbol;
+}
+
+/**
+ * \brief Check whether color glyphs are preferred for any part of an event,
+ * using the same rules as ass_font_get_index().
+ */
+bool ass_event_has_emoji(const ASS_Event *event)
+{
+    const char *p = event->Text;
+    if (!p)
+        return false;
+    unsigned prev = 0, symbol = get_visible_char(&p);
+    while (symbol) {
+        unsigned next = get_visible_char(&p);
+        Presentation presentation = ass_get_presentation(prev, symbol, next);
+        if (presentation == PRESENTATION_COLOR ||
+                (presentation == PRESENTATION_DEFAULT && ass_is_emoji(symbol)))
+            return true;
+        prev = symbol;
+        symbol = next;
+    }
+    return false;
+}
+
+/**
  * \brief Remove spaces around the name of a group, and check if it's valid.
  */
 bool ass_parse_group_name(const char *str, const char *end, ASS_StringView *name)
