@@ -1,6 +1,6 @@
 # ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification
 
-**Version:** 1.3 (Draft)  
+**Version:** 1.4 (Draft)  
 **Status:** Experimental Reference Specification — currently implemented only in the `cloakedkeys` reference forks (`cloakedkeys/libass`, `cloakedkeys/mpv`, `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`, `cloakedkeys/Aegisub`), not yet upstream  
 **Date:** 2026-12-28  
 
@@ -14,7 +14,7 @@ This specification defines a backward-compatible extension suite for SubStation 
 2. **Dialogue vs. typesetting role separation** (`{dialogue}`, `{ts}`, `[Script Info]` `Style Role:`, and automatic classification) integrated with selective style overrides while preserving layout and stacking order.
 3. **Toggleable event content groups** (`{group:...}`, `[Script Info]` `Style Group:`, `ass_track_get_group()`, `ass_track_set_group_hidden()`, `ass_track_is_event_hidden()`, and hidden-aware `ass_step_sub()`).
 4. **16-bit per-channel script colors** (`\1hc`..`\4hc` override tags, and Aegisub-safe `[Script Info]` `Style *Colour16:` headers), lossless for 8-, 10-, and 12-bit ITU-R BT.2100 signals.
-5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management, and rules for which characters are drawn in color.
+5. **Color glyphs & RGB tinting** (OpenType `CBDT`/`CBLC`, `sbix`, `COLR`v0, `COLR`v1, and `\mul&HBBGGRR&`) with separate sRGB font color management, rules for which characters are drawn in color, and event-level emoji detection (`ass_track_event_has_emoji()`).
 6. **Reference compositor & player rendering model**, including 16-bit premultiplied compositing, split-resolution typesetting (`ass_compositor_set_role_size()`), pre-color-management blending for both HDR and color-managed SDR typesetting (ICC profiles, LUTs, gamut/transfer conversion), exact multi-layer dialogue overlap, and normative HDR→SDR adaptation (`ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()`).
 7. **Guidance for editors**, so that markers, headers, and 16-bit colors survive editing (Section 9).
 
@@ -303,7 +303,7 @@ The first matching rule applies:
 2. **No invisible glyphs:** If the glyph selected by these rules has no visible outline without its inherent colors, or if no monochrome glyph exists, the color glyph MUST be used, even with `U+FE0E`. This applies to bitmap fonts and to `COLR` fonts with empty monochrome outlines (such as newer versions of Noto Color Emoji).
 3. **Requested font:** This rule applies only if font selection actually matched the requested font (not a prefix heuristic against a substitute's family name); a fallback substitute for a missing font MUST NOT be considered requested by name, even when the missing font shares a name prefix with the substitute (or when the substitute is a hybrid monochrome/`COLR` font). Consequently, `Fontname: DejaVu Sans` retains DejaVu Sans's monochrome 😀, whereas a missing font or a font lacking that character falls back to a color glyph.
 4. **Extended emoji range:** Renderers MAY treat all code points in `U+1F1E6`..`U+1FAFF` as `Emoji_Presentation=Yes`. The reference implementation does so because the remaining code points in that range are either commonly shown as emoji or rarely present in emoji fonts.
-5. **Selective compositor activation:** Players that use the compositor only for certain scripts (Section 6.2) SHOULD check specifically for the characters in the fifth row and for `U+FE0F`. A broader search (e.g., for all symbols) would trigger unnecessary overhead on complex signs without benefit.
+5. **Selective compositor activation (`ass_track_event_has_emoji()`):** Players that use the compositor only for certain scripts (Section 6.2) SHOULD use `ass_track_event_has_emoji(track, index)` (`LIBASS_VERSION >= 0x01705008`) instead of reimplementing Unicode scanning. It requires no renderer, ignores override blocks and comments (`{...}`), applies the exact same rules as above (including `U+FE0E`, `U+FE0F`, ZWJ, skin-tone, and keycap sequences), and returns `1` if color glyphs are preferred for any rendered character in the event or `0` otherwise (including when `track == NULL`, `index` is out of range, or `Text == NULL`). Because installed fonts are not consulted, symbols that only render in color due to an explicitly requested color font are not reported. A broader ad-hoc search (e.g., for all symbols) would trigger unnecessary overhead on complex signs without benefit.
 
 ---
 
@@ -345,7 +345,7 @@ Outputs that only accept SDR subtitles MAY convert HDR typesetting with `ass_tra
 | On the CPU | Always | More accurate, and usually faster than blending individual masks | `cloakedkeys/FFmpeg`, `cloakedkeys/vlc`, `cloakedkeys/Aegisub` |
 | On the GPU (one mask per image) | Only where needed (see above) | Uploading large regions can take longer than blending masks on the GPU | `cloakedkeys/mpv` |
 
-- Events can arrive during playback (e.g., from Matroska). GPU-blending players SHOULD inspect each incoming event for emoji (Section 5.2) and MAY continue using the compositor for the remainder of the track.
+- Events can arrive during playback (e.g., from Matroska). GPU-blending players SHOULD inspect each incoming event for emoji using `ass_track_event_has_emoji()` (Section 5.2) and MAY continue using the compositor for the remainder of the track.
 - `ass_render_frame()` itself MUST remain bit-identical to legacy behavior for scripts that do not use these extensions. Rendering such scripts with the compositor is not bit-identical only because it is more accurate: blending individual 8-bit masks accumulates rounding errors of up to 5 out of 255 in the `cloakedkeys/FFmpeg` fork, whereas the compositor stays within 0.5 out of 255 of a 16-bit reference result.
 - Players SHOULD provide options to disable the compositor and color glyphs independently.
 
@@ -414,13 +414,14 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 ## 7. Public C API & ABI Contract
 
 - **Version progression (`LIBASS_VERSION` / `ass_library_version()`):**
-  *(Note: the incremental micro-version constants `0x01705002`–`0x01705007` reflect the `cloakedkeys/libass` reference fork progression and will map to upstream `libass` release version numbers upon merge.)*
+  *(Note: the incremental micro-version constants `0x01705002`–`0x01705008` reflect the `cloakedkeys/libass` reference fork progression and will map to upstream `libass` release version numbers upon merge.)*
   - `0x01705002`: `ASS_Track.PeakLuminance`, `ass_track_get_group()`, `ass_track_set_group_hidden()`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705002` before reading `track->PeakLuminance` at runtime.
   - `0x01705003`: `ass_track_is_event_hidden()` and hidden-event skipping in `ass_step_sub()`.
   - `0x01705004`: `ass_compositor_set_role_size()`.
   - `0x01705005`: `ass_track_color_to_sdr()` and `ass_set_hdr_to_sdr()`.
   - `0x01705006`: `ass_track_get_event_role()`.
   - `0x01705007`: `ass_compositor_set_role_format()` and `ASS_Region.format`. Applications compiled against newer headers MUST check `ass_library_version() >= 0x01705007` before reading `region->format` at runtime.
+  - `0x01705008`: `ass_track_event_has_emoji()`.
 - **ABI-extensible structs** (new fields appended at end only): `ASS_Track` (`ColorPrimaries`, `TransferFunction`, `ColorMatch`, `ReferenceWhite`, `PeakLuminance`), `ASS_Region` (`role`, `format`), `ASS_Frame`, `ASS_Image`.
 - **ABI-frozen array element structs** (`sizeof` MUST NOT change): `ASS_Style`, `ASS_Event`.
 - **Multi-renderer track reuse:** Each `ASS_Renderer` MUST carry an atomically allocated `renderer_id` unique within its `ASS_Library` so reusing an `ASS_Track` across sequential or concurrent renderers never reuses stale cached collision positions (`event->render_priv`).
@@ -436,7 +437,7 @@ void ass_set_hdr_to_sdr(ASS_Renderer *priv, int enable);
 Three conformance profiles are defined and verified by `conformance/`:
 
 1. **Profile A — Parser Conformance:** `[Script Info]` color headers (`01`, `02`), role tags (`03`), leading extra data and `ass_track_get_event_role()` (`15`), `\1hc`..`\4hc` and `*Colour16` syntax & error handling (`05`, `06`), and `[Script Info]` `Style Role:` / `Style *Colour16:` / `Peak Luminance` and selective style overrides (`10`).
-2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group syntax/API, hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` and pixel formats per role via `ass_compositor_set_role_format()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
+2. **Profile B — Compositor & Renderer Conformance:** Role isolation & z-order (`04`), 16-bit animations/karaoke/borders/boxes (`07`), 10-bit & 12-bit ITU-R BT.2100 PQ exact round-trip (`ΔE_ITP < 0.02`, `08`), group syntax/API, hiding collision reset, `ass_track_is_event_hidden()`, `ass_step_sub()` skipping, and `detect_change = 2` (`11`), `\mul` pre-LUT sRGB color-glyph tinting (`12`), which characters are drawn in color and `ass_track_event_has_emoji()` (`16`), split-resolution typesetting via `ass_compositor_set_role_size()` and pixel formats per role via `ass_compositor_set_role_format()` (`13`), and HDR→SDR conversion via `ass_track_color_to_sdr()` / `ass_set_hdr_to_sdr()` (`14`).
 3. **Profile C — Player Conformance (Informative / Reference):** End-to-end HDR playback script (`09_hdr_player_reference.ass`) validating pre-mapping translucent HDR/SDR signs, 10-bit patch matching (`0` 10-bit step error), HDR-over-fading-dialogue z-order, and SDR-on-SDR invariance.
 
 See [`conformance/README.md`](../conformance/README.md) and [`conformance/manifest.json`](../conformance/manifest.json) for build and execution instructions.

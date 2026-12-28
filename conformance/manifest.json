@@ -1,6 +1,6 @@
 {
   "spec": "ASS HDR, Wide Color Gamut, Role Separation, Groups & Color Glyph Extension Specification",
-  "version": "1.3",
+  "version": "1.4",
   "vectors": [
     {
       "id": "01_headers_valid",
@@ -111,8 +111,8 @@
       "id": "16_emoji_presentation",
       "file": "vectors/16_emoji_presentation.ass",
       "profile": "B",
-      "spec_sections": ["5", "5.2"],
-      "description": "Color glyph selection rules: emoji by default, symbols like U+2764 identical to having the feature disabled, U+FE0F and U+FE0E, fonts requested by name, skin tones, and toggling ASS_FEATURE_COLOR_GLYPHS between frames with detect_change=2."
+      "spec_sections": ["5", "5.2", "7"],
+      "description": "Color glyph selection rules: emoji by default, symbols like U+2764 identical to having the feature disabled, U+FE0F and U+FE0E, exact requested-font matching (no prefix heuristic), skin tones, ass_track_event_has_emoji(), and toggling ASS_FEATURE_COLOR_GLYPHS between frames with detect_change=2."
     }
   ]
 }

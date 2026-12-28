@@ -1536,6 +1536,30 @@ static void verify_16_emoji(const char *dir, const char *font_path)
         CHECK(v, !memcmp(again, on, size));
     }
 
+#if LIBASS_VERSION >= 0x01705008
+    /* Section 5.2 item 5: ass_track_event_has_emoji() (0x01705008) */
+    CHECK(v, ass_library_version() >= 0x01705008);
+    CHECK(v, ass_track_event_has_emoji(NULL, 0) == 0);
+    CHECK(v, ass_track_event_has_emoji(t, -1) == 0);
+    CHECK(v, ass_track_event_has_emoji(t, t->n_events) == 0);
+    static const int expected_has_emoji[] = {
+        1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1,
+    };
+    for (int i = 0; i < n; i++)
+        CHECK(v, ass_track_event_has_emoji(t, i) == expected_has_emoji[i]);
+    /* Comments/tags are ignored and NULL text returns 0 */
+    char *saved_text = t->events[0].Text;
+    t->events[0].Text = NULL;
+    CHECK(v, ass_track_event_has_emoji(t, 0) == 0);
+    t->events[0].Text = "{\xF0\x9F\x98\x81}Plain text";
+    CHECK(v, ass_track_event_has_emoji(t, 0) == 0);
+    t->events[0].Text = "{\\b1}\xE2\x9D\xA4{comment}\xEF\xB8\x8F";
+    CHECK(v, ass_track_event_has_emoji(t, 0) == 1);
+    t->events[0].Text = saved_text;
+#else
+    printf("NOTE [%s]: LIBASS_VERSION < 0x01705008, skipping ass_track_event_has_emoji() checks\n", v);
+#endif
+
 end:
     free(off);
     free(on);
@@ -1603,7 +1627,7 @@ int main(int argc, char *argv[])
     ass_renderer_done(renderer);
     ass_library_done(lib);
 
-    printf("ASS HDR, Role Separation, Groups & Color Glyph Conformance v1.3: "
+    printf("ASS HDR, Role Separation, Groups & Color Glyph Conformance v1.4: "
            "%d checks, %d failed\n",
            g_checks, g_failures);
     return g_failures ? 1 : 0;
