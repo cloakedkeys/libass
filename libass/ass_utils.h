@@ -194,6 +194,11 @@ static inline void rskip_spaces(char **str, char *limit)
     *str = p;
 }
 
+static inline uint8_t round_16_to_8(uint16_t val)
+{
+    return (val * 255u + 32895) >> 16;  // round(val / 257)
+}
+
 // Components with 16 bits which are the same as those of a color with 8 bits
 static inline void color_to_rgb16(uint32_t color, uint16_t rgb[3])
 {
@@ -206,8 +211,14 @@ static inline uint32_t rgb16_to_color(const uint16_t rgb[3], uint32_t alpha)
 {
     uint32_t color = alpha & 0xFF;
     for (int i = 0; i < 3; i++)
-        color |= (rgb[i] * 255u + 32767) / 65535 << (24 - 8 * i);
+        color |= (uint32_t) round_16_to_8(rgb[i]) << (24 - 8 * i);
     return color;
+}
+
+static inline bool is_hdr_track(const ASS_Track *track)
+{
+    return track->TransferFunction == ASS_TRANSFER_PQ ||
+           track->TransferFunction == ASS_TRANSFER_HLG;
 }
 
 /**

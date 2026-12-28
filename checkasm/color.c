@@ -346,7 +346,7 @@ static void check_add_converted_colors(AddConvertedColorsFunc func)
     static const char *const names[] = {
         "add_converted_colors", "add_converted_colors_opaque", "add_converted_colors_empty",
     };
-    static const int steps[3] = { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 };
+    static const int steps[3] = COLOR_TABLE_STEPS;
     for (int type = 0; type < 3; type++) {
         if (check_func(func, "%s", names[type])) {
             for (int round = 0; round < 10 * ROUNDS; round++) {

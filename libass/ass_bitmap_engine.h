@@ -183,6 +183,7 @@ typedef void MixColorsFunc(uint16_t *restrict dst, const uint8_t *const src[5],
  * doesn't match.
  */
 #define COLOR_TABLE_SIZE 33     // entries per component
+#define COLOR_TABLE_STEPS { COLOR_TABLE_SIZE * COLOR_TABLE_SIZE, COLOR_TABLE_SIZE, 1 }
 
 // Position of a component between two entries of a table
 typedef struct {
@@ -237,10 +238,16 @@ typedef void BlendPixelsFunc(uint16_t *restrict dst, const uint16_t *restrict sr
 typedef void RoundTo8BitFunc(uint8_t *restrict dst, const uint16_t *restrict src,
                              size_t n);
 
+// Exact division by 65535, rounded to nearest, for val <= 65535 * 65535
+static inline uint32_t div_65535(uint32_t val)
+{
+    val += 32767;
+    return (val + (val >> 16) + 1) >> 16;
+}
+
 static inline uint32_t mul_16bit(uint32_t a, uint32_t b)
 {
-    uint32_t val = a * b + 32767;
-    return (val + (val >> 16) + 1) >> 16;   // equivalent to val / 65535
+    return div_65535(a * b);
 }
 
 typedef struct {

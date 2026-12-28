@@ -57,11 +57,23 @@
 #define BLOCK_SIZE 64
 // Costs of rasterizing a clip, expressed as a number of pixels
 #define CLIP_COST 256
+// Rasterizer uses 26.6 fixed point (64 units per pixel)
+#define OUTLINE_SCALE 64
+// Limits to keep transformed outlines, ramps, and glyph offsets in safe numeric ranges
+#define CLIP_COORD_LIMIT (1 << 24)
+#define MAX_GLYPH_OFFSET (1 << 20)
+#define MAX_RAMP_POS 1e9f
+#define BOUNDS_STOP_CHUNK 16
 
 // (x, y) -> (xx * x + xy * y + dx, yx * x + yy * y + dy)
 typedef struct {
     double xx, yx, xy, yy, dx, dy;
 } Transform;
+
+typedef struct {
+    Transform items[MAX_DEPTH];
+    int count;
+} TransformStack;
 
 typedef struct {
     ASS_Rect rect;              // empty if nothing is visible
@@ -88,10 +100,10 @@ typedef struct {
     // Everything that is left is freed at the end.
     bool failed;
 
-    Transform transforms[MAX_DEPTH];    // from font units to pixels
+    TransformStack transforms;  // from font units to pixels
     Clip clips[MAX_DEPTH];
     Layer layers[MAX_GROUPS];
-    int n_transforms, n_clips, n_layers;
+    int n_clips, n_layers;
 
     hb_color_stop_t stops[MAX_STOPS];
     // [0..ramp_size] cover [min, max]; +1 and +2 hold EXTEND_PAD colors outside [min, max]
@@ -207,25 +219,42 @@ static Transform transform_combine(const Transform *t, float xx, float yx,
     };
 }
 
+static inline const Transform *transform_stack_top(const TransformStack *stack)
+{
+    return &stack->items[stack->count - 1];
+}
+
+static void transform_stack_push(TransformStack *stack, bool *failed,
+                                 float xx, float yx, float xy, float yy,
+                                 float dx, float dy)
+{
+    if (stack->count == MAX_DEPTH)
+        *failed = true;
+    if (*failed)
+        return;
+    stack->items[stack->count] =
+        transform_combine(transform_stack_top(stack), xx, yx, xy, yy, dx, dy);
+    stack->count++;
+}
+
+static void transform_stack_pop(TransformStack *stack, bool failed)
+{
+    if (!failed)
+        stack->count--;
+}
+
 static void push_transform_func(hb_paint_funcs_t *funcs, void *data,
                                 float xx, float yx, float xy, float yy,
                                 float dx, float dy, void *user_data)
 {
     Painter *p = data;
-    if (p->n_transforms == MAX_DEPTH)
-        p->failed = true;
-    if (p->failed)
-        return;
-    p->transforms[p->n_transforms] =
-        transform_combine(&p->transforms[p->n_transforms - 1], xx, yx, xy, yy, dx, dy);
-    p->n_transforms++;
+    transform_stack_push(&p->transforms, &p->failed, xx, yx, xy, yy, dx, dy);
 }
 
 static void pop_transform_func(hb_paint_funcs_t *funcs, void *data, void *user_data)
 {
     Painter *p = data;
-    if (!p->failed)
-        p->n_transforms--;
+    transform_stack_pop(&p->transforms, p->failed);
 }
 
 static Clip clip_from_exact(const double exact[4])
@@ -299,10 +328,10 @@ static void push_outline(Painter *p, const ASS_Outline *outline)
     if (!outline->n_points || rect_is_empty(&parent->rect) || !charge(p, CLIP_COST))
         return;
 
-    const Transform *t = &p->transforms[p->n_transforms - 1];
+    const Transform *t = transform_stack_top(&p->transforms);
     const double m[2][3] = {
-        { 64 * t->xx, -64 * t->xy, 64 * t->dx },
-        { 64 * t->yx, -64 * t->yy, 64 * t->dy },
+        { OUTLINE_SCALE * t->xx, -OUTLINE_SCALE * t->xy, OUTLINE_SCALE * t->dx },
+        { OUTLINE_SCALE * t->yx, -OUTLINE_SCALE * t->yy, OUTLINE_SCALE * t->dy },
     };
     ASS_Outline transformed;
     if (!ass_outline_transform_2d(&transformed, outline, m)) {
@@ -360,17 +389,11 @@ static bool can_push_clip(Painter *p)
     return !p->failed;
 }
 
-static void push_glyph(Painter *p, hb_codepoint_t glyph)
+static void push_loaded_outline(Painter *p, const FT_Outline *src)
 {
     ASS_Outline outline;
     ass_outline_clear(&outline);
-    if (FT_Load_Glyph(p->face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP |
-                                      FT_LOAD_IGNORE_TRANSFORM)) {
-        p->failed = true;
-        return;
-    }
-    FT_Outline *src = &p->face->glyph->outline;
-    if (p->face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && src->n_points) {
+    if (src && src->n_points) {
         if (!ass_outline_alloc(&outline, 2 * src->n_points, src->n_points) ||
                 !ass_outline_convert(&outline, src)) {
             ass_outline_free(&outline);
@@ -380,6 +403,18 @@ static void push_glyph(Painter *p, hb_codepoint_t glyph)
     }
     push_outline(p, &outline);
     ass_outline_free(&outline);
+}
+
+static void push_glyph(Painter *p, hb_codepoint_t glyph)
+{
+    if (FT_Load_Glyph(p->face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP |
+                                      FT_LOAD_IGNORE_TRANSFORM)) {
+        p->failed = true;
+        return;
+    }
+    const FT_Outline *src = p->face->glyph->format == FT_GLYPH_FORMAT_OUTLINE ?
+        &p->face->glyph->outline : NULL;
+    push_loaded_outline(p, src);
 }
 
 static void push_clip_glyph_func(hb_paint_funcs_t *funcs, void *data,
@@ -403,7 +438,7 @@ static void push_clip_rectangle_func(hb_paint_funcs_t *funcs, void *data,
         return;
     }
 
-    const Transform *t = &p->transforms[p->n_transforms - 1];
+    const Transform *t = transform_stack_top(&p->transforms);
     const Clip *parent = &p->clips[p->n_clips - 1];
     if (!t->xy && !t->yx && !parent->mask) {
         // Usually this only is the bounding box, so avoid allocating a full mask
@@ -419,7 +454,7 @@ static void push_clip_rectangle_func(hb_paint_funcs_t *funcs, void *data,
         return;
     }
 
-    const double limit = 1 << 24;
+    const double limit = CLIP_COORD_LIMIT;
     int32_t x0 = FFMINMAX(x_min, -limit, limit), x1 = FFMINMAX(x_max, -limit, limit);
     int32_t y0 = FFMINMAX(-y_max, -limit, limit), y1 = FFMINMAX(-y_min, -limit, limit);
     ASS_Vector points[] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
@@ -653,7 +688,7 @@ static inline int ramp_index(const ColorLine *line, float t)
     if (line->extend == HB_PAINT_EXTEND_PAD)
         // Written such that NaN maps to size + 1 (and is masked out by fill_gradient)
         return pos >= 0 ? (pos <= size ? (int) (pos + 0.5f) : size + 2) : size + 1;
-    if (!(fabsf(pos) < 1e9f))
+    if (!(fabsf(pos) < MAX_RAMP_POS))
         return 0;
     float period = line->extend == HB_PAINT_EXTEND_REFLECT ? 2 * size : size;
     pos -= floorf(pos / period) * period;
@@ -733,7 +768,7 @@ static void get_gradient_pos(const Gradient *g, double x, double y, double dx, d
 
 static void fill_gradient(Painter *p, const Gradient *g, const ColorLine *line)
 {
-    const Transform *t = &p->transforms[p->n_transforms - 1];
+    const Transform *t = transform_stack_top(&p->transforms);
     double det = t->xx * t->yy - t->xy * t->yx;
     if (!(fabs(det) > 1e-12))
         return;
@@ -1149,9 +1184,9 @@ typedef struct {
 
 typedef struct {
     FT_Face face;
-    Transform transforms[MAX_DEPTH];
+    TransformStack transforms;
     Box clips[MAX_DEPTH];
-    int n_transforms, n_clips;
+    int n_clips;
     Box res;
     bool has_text[MAX_GROUPS];  // for each group
     int n_groups;
@@ -1174,20 +1209,13 @@ static void bounds_push_transform(hb_paint_funcs_t *funcs, void *data,
                                   float dx, float dy, void *user_data)
 {
     BoundsFinder *b = data;
-    if (b->n_transforms == MAX_DEPTH)
-        b->failed = true;
-    if (b->failed)
-        return;
-    b->transforms[b->n_transforms] =
-        transform_combine(&b->transforms[b->n_transforms - 1], xx, yx, xy, yy, dx, dy);
-    b->n_transforms++;
+    transform_stack_push(&b->transforms, &b->failed, xx, yx, xy, yy, dx, dy);
 }
 
 static void bounds_pop_transform(hb_paint_funcs_t *funcs, void *data, void *user_data)
 {
     BoundsFinder *b = data;
-    if (!b->failed)
-        b->n_transforms--;
+    transform_stack_pop(&b->transforms, b->failed);
 }
 
 static void bounds_push_box(BoundsFinder *b, float x_min, float y_min,
@@ -1203,7 +1231,7 @@ static void bounds_push_box(BoundsFinder *b, float x_min, float y_min,
         return;
     }
 
-    const Transform *t = &b->transforms[b->n_transforms - 1];
+    const Transform *t = transform_stack_top(&b->transforms);
     Box box = { { DBL_MAX, DBL_MAX }, { -DBL_MAX, -DBL_MAX }, is_clip_box };
     for (int i = 0; i < 4; i++) {
         double x = i & 1 ? x_max : x_min, y = i >> 1 ? y_max : y_min;
@@ -1296,7 +1324,7 @@ static void bounds_fill_gradient(BoundsFinder *b, hb_color_line_t *line)
 {
     if (b->failed)
         return;
-    hb_color_stop_t stops[16];
+    hb_color_stop_t stops[BOUNDS_STOP_CHUNK];
     unsigned pos = 0, n;
     bool is_text = false;
     do {
@@ -1338,13 +1366,14 @@ static void bounds_sweep_gradient(hb_paint_funcs_t *funcs, void *data,
     bounds_fill_gradient(data, color_line);
 }
 
-bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
-                         double min[2], double max[2], bool *needs_text_color)
+static hb_paint_funcs_t *get_bounds_funcs(ASS_Renderer *render_priv)
 {
+    if (render_priv->colr_bounds_funcs)
+        return render_priv->colr_bounds_funcs;
     // Returns an immutable object if running out of memory
     hb_paint_funcs_t *funcs = hb_paint_funcs_create();
     if (hb_paint_funcs_is_immutable(funcs))
-        return false;
+        return NULL;
     hb_paint_funcs_set_push_transform_func(funcs, bounds_push_transform, NULL, NULL);
     hb_paint_funcs_set_pop_transform_func(funcs, bounds_pop_transform, NULL, NULL);
     hb_paint_funcs_set_push_clip_glyph_func(funcs, bounds_push_clip_glyph, NULL, NULL);
@@ -1356,6 +1385,18 @@ bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
     hb_paint_funcs_set_sweep_gradient_func(funcs, bounds_sweep_gradient, NULL, NULL);
     hb_paint_funcs_set_push_group_func(funcs, bounds_push_group, NULL, NULL);
     hb_paint_funcs_set_pop_group_func(funcs, bounds_pop_group, NULL, NULL);
+    hb_paint_funcs_make_immutable(funcs);
+    render_priv->colr_bounds_funcs = funcs;
+    return funcs;
+}
+
+bool ass_colr_get_bounds(ASS_Renderer *render_priv, const ASS_Font *font,
+                         int face_index, int glyph_index,
+                         double min[2], double max[2], bool *needs_text_color)
+{
+    hb_paint_funcs_t *funcs = get_bounds_funcs(render_priv);
+    if (!funcs)
+        return false;
 
     FT_Face face = font->faces[face_index];
     // Font units with the y axis pointing downwards
@@ -1364,14 +1405,13 @@ bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
     };
     BoundsFinder b = {
         .face = face,
-        .transforms = { { .xx = 1, .yy = -1 } }, .n_transforms = 1,
+        .transforms = { .items = { { .xx = 1, .yy = -1 } }, .count = 1 },
         .clips = { { { -DBL_MAX, -DBL_MAX }, { DBL_MAX, DBL_MAX }, false } }, .n_clips = 1,
         .res = { { DBL_MAX, DBL_MAX }, { -DBL_MAX, -DBL_MAX }, false },
         .n_groups = 1,
     };
     hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, &b,
                         0, HB_COLOR(0, 0, 0, 255));
-    hb_paint_funcs_destroy(funcs);
     if (needs_text_color)
         *needs_text_color = !b.failed && b.needs_text_color;
 
@@ -1403,7 +1443,7 @@ static Painter *create_painter(ASS_Renderer *render_priv, FT_Face face,
         // One more pixel for rounding
         min[i] = floor(min[i] * ppem) - 1;
         max[i] = ceil(max[i] * ppem) + 1;
-        if (!(max[i] - min[i] <= max_size && fabs(min[i]) < 1 << 20))
+        if (!(max[i] - min[i] <= max_size && fabs(min[i]) < MAX_GLYPH_OFFSET))
             return NULL;
     }
 
@@ -1413,8 +1453,8 @@ static Painter *create_painter(ASS_Renderer *render_priv, FT_Face face,
     p->render_priv = render_priv;
     p->face = face;
     double scale = (double) ppem / FFMAX(face->units_per_EM, 1);
-    p->transforms[0] = (Transform) { .xx = scale, .yy = -scale };
-    p->n_transforms = 1;
+    p->transforms.items[0] = (Transform) { .xx = scale, .yy = -scale };
+    p->transforms.count = 1;
     ASS_Rect rect = { min[0], min[1], max[0], max[1] };
     p->clips[0] = (Clip) {
         .rect = rect,
@@ -1453,8 +1493,10 @@ static bool finish_painter(Painter *p, ColrImage *image)
     return res;
 }
 
-static hb_paint_funcs_t *create_funcs(void)
+static hb_paint_funcs_t *get_paint_funcs(ASS_Renderer *render_priv)
 {
+    if (render_priv->colr_paint_funcs)
+        return render_priv->colr_paint_funcs;
     // Returns an immutable object if running out of memory
     hb_paint_funcs_t *funcs = hb_paint_funcs_create();
     if (hb_paint_funcs_is_immutable(funcs))
@@ -1470,6 +1512,8 @@ static hb_paint_funcs_t *create_funcs(void)
     hb_paint_funcs_set_sweep_gradient_func(funcs, sweep_gradient_func, NULL, NULL);
     hb_paint_funcs_set_push_group_func(funcs, push_group_func, NULL, NULL);
     hb_paint_funcs_set_pop_group_func(funcs, pop_group_func, NULL, NULL);
+    hb_paint_funcs_make_immutable(funcs);
+    render_priv->colr_paint_funcs = funcs;
     return funcs;
 }
 
@@ -1478,9 +1522,9 @@ bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_i
                      ColrImage *image)
 {
     double min[2], max[2];
-    if (!ass_colr_get_bounds(font, face_index, glyph_index, min, max, NULL))
+    if (!ass_colr_get_bounds(render_priv, font, face_index, glyph_index, min, max, NULL))
         return false;
-    hb_paint_funcs_t *funcs = create_funcs();
+    hb_paint_funcs_t *funcs = get_paint_funcs(render_priv);
     if (!funcs)
         return false;
     Painter *p = create_painter(render_priv, font->faces[face_index],
@@ -1490,7 +1534,6 @@ bool ass_colr_render(ASS_Renderer *render_priv, const ASS_Font *font, int face_i
         hb_font_paint_glyph(font->hb_fonts[face_index], glyph_index, funcs, p,
                             0, HB_COLOR(0, 0, 0, 255));
     }
-    hb_paint_funcs_destroy(funcs);
     return p && finish_painter(p, image);
 }
 
@@ -1513,7 +1556,7 @@ bool ass_colr_render_text(ASS_Renderer *render_priv, const ASS_Font *font, int f
     if (!p)
         return false;
     if (!p->failed) {
-        push_glyph(p, glyph_index);
+        push_loaded_outline(p, &face->glyph->outline);
         fill_solid(p, HB_COLOR(0, 0, 0, 255), true);
     }
     return finish_painter(p, image);
@@ -1525,6 +1568,18 @@ void ass_colr_free_image(ColrImage *image)
     free(image->text);
 }
 
+void ass_colr_done(ASS_Renderer *render_priv)
+{
+    if (render_priv->colr_paint_funcs) {
+        hb_paint_funcs_destroy(render_priv->colr_paint_funcs);
+        render_priv->colr_paint_funcs = NULL;
+    }
+    if (render_priv->colr_bounds_funcs) {
+        hb_paint_funcs_destroy(render_priv->colr_bounds_funcs);
+        render_priv->colr_bounds_funcs = NULL;
+    }
+}
+
 #else
 
 bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index)
@@ -1532,7 +1587,8 @@ bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index)
     return false;
 }
 
-bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
+bool ass_colr_get_bounds(ASS_Renderer *render_priv, const ASS_Font *font,
+                         int face_index, int glyph_index,
                          double min[2], double max[2], bool *needs_text_color)
 {
     return false;
@@ -1552,6 +1608,10 @@ bool ass_colr_render_text(ASS_Renderer *render_priv, const ASS_Font *font, int f
 }
 
 void ass_colr_free_image(ColrImage *image)
+{
+}
+
+void ass_colr_done(ASS_Renderer *render_priv)
 {
 }
 

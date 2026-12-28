@@ -750,18 +750,12 @@ cglobal blend_mask, 6,7,8
     mov r6, r6mp
     BCASTQ 5, [r6]
     ; (opacity * (257 << 8) + 127) / 255
-    imul r6d, dword r7m, 258
-    movd xm6, r6d
-    mov r6d, r7m
-    add r6d, 64
-    shr r6d, 7
-    movd xm0, r6d
-    paddd xm6, xm0
-%if mmsize == 32
-    vpbroadcastd m6, xm6
-%else
-    pshufd m6, m6, q0000
-%endif
+    mov t0d, r7m
+    imul r6d, t0d, 258
+    add t0d, 64
+    shr t0d, 7
+    add r6d, t0d
+    BCASTD 6, r6d
     LOAD_7FFF 7
     lea r0, [r0 + 8 * r4]
     add r2, r4
@@ -838,15 +832,10 @@ cglobal mix_colors, 4,7,8
     DECLARE_REG_TMP 0
 %endif
     ; The factor for alpha is always 1
-    movq xm6, [r2]
-    pcmpeqw xm0, xm0
-    psllq xm0, 48
-    por xm6, xm0
-%if mmsize == 32
-    vpbroadcastq m6, xm6
-%else
-    punpcklqdq m6, m6
-%endif
+    BCASTQ 6, [r2]
+    pcmpeqw m0, m0
+    psllq m0, 48
+    por m6, m0
     LOAD_7FFF 7
 
     lea r0, [r0 + 8 * r3]

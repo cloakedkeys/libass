@@ -40,7 +40,7 @@ struct ass_library {
     size_t num_fontdata;
     void (*msg_callback)(int, const char *, va_list, void *);
     void *msg_callback_data;
-    ASS_RefCount last_renderer_id;
+    ASS_Counter last_renderer_id;
 };
 
 char *ass_load_file(struct ass_library *library, const char *fname, FileNameSource hint, size_t *bufsize);

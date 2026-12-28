@@ -44,7 +44,8 @@ bool ass_colr_has_glyph(const ASS_Font *font, int face_index, int glyph_index);
  * \param needs_text_color out: whether the text color matters for rendering,
  * as it's used within a blend mode which isn't linear. Can be NULL.
  */
-bool ass_colr_get_bounds(const ASS_Font *font, int face_index, int glyph_index,
+bool ass_colr_get_bounds(ASS_Renderer *render_priv, const ASS_Font *font,
+                         int face_index, int glyph_index,
                          double min[2], double max[2], bool *needs_text_color);
 
 /**
@@ -66,5 +67,6 @@ bool ass_colr_render_text(ASS_Renderer *render_priv, const ASS_Font *font, int f
                           int glyph_index, int ppem, int max_size, ColrImage *image);
 
 void ass_colr_free_image(ColrImage *image);
+void ass_colr_done(ASS_Renderer *render_priv);
 
 #endif /* LIBASS_COLR_H */

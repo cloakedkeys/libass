@@ -9,155 +9,60 @@ libass_test = executable(
     link_with: libass_for_tools,
 )
 
-libass_test_compositor = executable(
-    'test_compositor',
-    files('compositor.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-)
+compare_test_dir = join_paths(meson.current_source_dir(), '..', 'compare', 'test')
 
-test('compositor', libass_test_compositor, args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+# Public-API unit tests (name, needs compare/test data dir)
+public_tests = [
+    ['compositor',    true],
+    ['load_file',     false],
+    ['color_headers', false],
+    ['deep_colors',   true],
+    ['event_order',   true],
+    ['hdr_to_sdr',    true],
+    ['renderers',     true],
+    ['role_format',   true],
+    ['role_size',     true],
+    ['roles',         true],
+    ['symbols',       true],
+    ['stacked_blur',  true],
+]
 
-test('rasterizer', executable(
-    'test_rasterizer',
-    files('rasterizer.c') + config_h,
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    objects: libass.extract_all_objects(recursive: true),
-    link_with: libass_link_with,
-))
+foreach t : public_tests
+    t_name = t[0]
+    t_exe = executable(
+        'test_' + t_name,
+        files(t_name + '.c'),
+        install: false,
+        include_directories: incs,
+        dependencies: deps,
+        link_with: libass_for_tools,
+    )
+    if t[1]
+        test(t_name, t_exe, args: compare_test_dir)
+    else
+        test(t_name, t_exe)
+    endif
+endforeach
 
-test('cache', executable(
-    'test_cache',
-    files('cache.c') + config_h,
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    objects: libass.extract_all_objects(recursive: true),
-    link_with: libass_link_with,
-))
+# Internal unit tests linking against libass object files directly
+internal_tests = [
+    'rasterizer',
+    'cache',
+    'distance_field',
+    'translucent',
+]
 
-test('load_file', executable(
-    'test_load_file',
-    files('load_file.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-))
-
-test('color_headers', executable(
-    'test_color_headers',
-    files('color_headers.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-))
-
-test('deep_colors', executable(
-    'test_deep_colors',
-    files('deep_colors.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('distance_field', executable(
-    'test_distance_field',
-    files('distance_field.c') + config_h,
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    objects: libass.extract_all_objects(recursive: true),
-    link_with: libass_link_with,
-))
-
-test('event_order', executable(
-    'test_event_order',
-    files('event_order.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('hdr_to_sdr', executable(
-    'test_hdr_to_sdr',
-    files('hdr_to_sdr.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('renderers', executable(
-    'test_renderers',
-    files('renderers.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('role_format', executable(
-    'test_role_format',
-    files('role_format.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('role_size', executable(
-    'test_role_size',
-    files('role_size.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('roles', executable(
-    'test_roles',
-    files('roles.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('symbols', executable(
-    'test_symbols',
-    files('symbols.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
-
-test('translucent', executable(
-    'test_translucent',
-    files('translucent.c') + config_h,
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    objects: libass.extract_all_objects(recursive: true),
-    link_with: libass_link_with,
-))
-
-test('stacked_blur', executable(
-    'test_stacked_blur',
-    files('stacked_blur.c'),
-    install: false,
-    include_directories: incs,
-    dependencies: deps,
-    link_with: libass_for_tools,
-), args: join_paths(meson.current_source_dir(), '..', 'compare', 'test'))
+foreach t_name : internal_tests
+    test(t_name, executable(
+        'test_' + t_name,
+        files(t_name + '.c') + config_h,
+        install: false,
+        include_directories: incs,
+        dependencies: deps,
+        objects: libass.extract_all_objects(recursive: true),
+        link_with: libass_link_with,
+    ))
+endforeach
 
 if add_languages('cpp', native: false, required: false)
     test('headers_cpp', executable(

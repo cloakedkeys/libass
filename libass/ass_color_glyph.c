@@ -230,11 +230,6 @@ static size_t load_strike(const ColorSourceHashKey *k, ColorSource *v)
     return size;
 }
 
-static inline uint8_t to_8bit(uint16_t val)
-{
-    return (val * 255u + 32895) >> 16;      // round(val / 257)
-}
-
 static size_t render_colr(ASS_Renderer *render_priv, const ColorSourceHashKey *k,
                           ColorSource *v)
 {
@@ -261,15 +256,15 @@ static size_t render_colr(ASS_Renderer *render_priv, const ColorSourceHashKey *k
         for (int y = 0; y < v->h; y++) {
             uint8_t *dst = pixels + y * stride;
             for (int x = 0; x < v->w; x++, src += 4, dst += SRC_SIZE) {
-                int alpha = to_8bit(src[3]);
+                int alpha = round_16_to_8(src[3]);
                 if (text) {
-                    dst[SRC_TEXT] = FFMIN(to_8bit(text[x]), alpha);
+                    dst[SRC_TEXT] = FFMIN(round_16_to_8(text[x]), alpha);
                     alpha -= dst[SRC_TEXT];
                 }
                 dst[SRC_ALPHA] = alpha;
-                dst[SRC_RED]   = FFMIN(to_8bit(src[0]), alpha);
-                dst[SRC_GREEN] = FFMIN(to_8bit(src[1]), alpha);
-                dst[SRC_BLUE]  = FFMIN(to_8bit(src[2]), alpha);
+                dst[SRC_RED]   = FFMIN(round_16_to_8(src[0]), alpha);
+                dst[SRC_GREEN] = FFMIN(round_16_to_8(src[1]), alpha);
+                dst[SRC_BLUE]  = FFMIN(round_16_to_8(src[2]), alpha);
             }
             if (text)
                 text += v->w;
@@ -340,8 +335,8 @@ bool ass_color_glyph_init(ASS_Renderer *render_priv, const GlyphHashKey *key,
             color->src_max[0] = color->src_min[0] + src->w * scale;
             color->src_max[1] = color->src_min[1] + src->h * scale;
         }
-    } else if (!ass_colr_get_bounds(key->font, key->face_index, key->glyph_index,
-                                    color->src_min, color->src_max,
+    } else if (!ass_colr_get_bounds(render_priv, key->font, key->face_index,
+                                    key->glyph_index, color->src_min, color->src_max,
                                     &color->needs_text_color)) {
         return false;
     }
@@ -1281,11 +1276,18 @@ bool ass_is_translucent(const Bitmap *bm)
     // Opaque glyphs often have gaps between their layers which are hardly visible.
     // If the edges of two of them share a pixel, at least 3/4 of it are opaque.
     // Hence, areas which are more transparent than that can be smaller.
+    enum {
+        TRANSLUCENT_MAX_ALPHA    = 249,
+        TRANSLUCENT_STRONG_ALPHA = 175,
+        TRANSLUCENT_SMALL_SIZE   = 2,
+        TRANSLUCENT_LARGE_SIZE   = 3,
+    };
     for (int y = 0; y < bm->h; y++)
         for (int x = 0; x < bm->w; x++)
             // Most pixels are opaque, so don't check them for both sizes
-            if (is_pixel_translucent(bm, y * bm->stride + x, 249) &&
-                    (is_area_translucent(bm, x, y, 2, 175) || is_area_translucent(bm, x, y, 3, 249)))
+            if (is_pixel_translucent(bm, y * bm->stride + x, TRANSLUCENT_MAX_ALPHA) &&
+                    (is_area_translucent(bm, x, y, TRANSLUCENT_SMALL_SIZE, TRANSLUCENT_STRONG_ALPHA) ||
+                     is_area_translucent(bm, x, y, TRANSLUCENT_LARGE_SIZE, TRANSLUCENT_MAX_ALPHA)))
                 return true;
     return false;
 }
