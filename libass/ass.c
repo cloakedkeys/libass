@@ -672,7 +672,7 @@ const char *ass_track_get_group(const ASS_Track *track, int index)
     // In the order of ASS_RegionRole, whose values are used as index
     static const char *const defaults[] = { "Dialogue", "Signs" };
     const int n_defaults = sizeof(defaults) / sizeof(defaults[0]);
-    if (index < 0)
+    if (!track || index < 0)
         return NULL;
     if (index < n_defaults)
         return defaults[index];
@@ -703,10 +703,10 @@ static const char *add_group(ASS_Track *track, ASS_StringView group)
 
 int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden)
 {
-    ASS_ParserPriv *priv = track->parser_priv;
     ASS_StringView group;
-    if (!name || !ass_parse_group_name(name, name + strlen(name), &group))
+    if (!track || !name || !ass_parse_group_name(name, name + strlen(name), &group))
         return -1;
+    ASS_ParserPriv *priv = track->parser_priv;
 
     size_t i = 0;
     while (i < priv->n_hidden_groups && !ass_is_group(group, priv->hidden_groups[i]))
@@ -737,7 +737,7 @@ int ass_track_set_group_hidden(ASS_Track *track, const char *name, int hidden)
 
 int ass_track_is_event_hidden(const ASS_Track *track, int eid)
 {
-    return eid >= 0 && eid < track->n_events &&
+    return track && eid >= 0 && eid < track->n_events &&
            ass_event_is_hidden(track, track->events + eid);
 }
 

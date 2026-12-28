@@ -1074,6 +1074,11 @@ static void test_steps(void)
  */
 static void test_event_hidden(ASS_Renderer *renderer, ASS_Compositor *comp)
 {
+    CHECK(!ass_track_get_group(NULL, 0));
+    CHECK(!ass_track_get_group(NULL, -1));
+    CHECK(ass_track_set_group_hidden(NULL, "Dialogue", 1) < 0);
+    CHECK(!ass_track_is_event_hidden(NULL, 0));
+
     // No events, no renderer
     ASS_Track *track = check_alloc(ass_new_track(lib));
     CHECK(!ass_track_set_group_hidden(track, "Dialogue", 1));
